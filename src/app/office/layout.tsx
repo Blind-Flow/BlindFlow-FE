@@ -17,6 +17,12 @@ export default function OfficeLayout({
           </Link>
           <nav className="flex items-center gap-4 text-sm">
             <Link
+              href="/office/jobs/new"
+              className="text-slate-600 hover:text-[#0070ba] hover:underline"
+            >
+              Jobs
+            </Link>
+            <Link
               href="/office/templates"
               className="text-slate-600 hover:text-[#0070ba] hover:underline"
             >

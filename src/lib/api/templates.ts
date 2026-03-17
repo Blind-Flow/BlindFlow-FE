@@ -17,9 +17,29 @@ const BASE = '/office/templates';
 
 const useMock = process.env.NEXT_PUBLIC_USE_MOCK === 'true';
 
-export async function getTemplateList(): Promise<GetTemplateListResponse> {
-  if (useMock) return Promise.resolve(mockTemplateList);
-  return fetcher(BASE) as Promise<GetTemplateListResponse>;
+export interface GetTemplateListParams {
+  page?: number;
+  size?: number;
+}
+
+export async function getTemplateList(
+  params?: GetTemplateListParams
+): Promise<GetTemplateListResponse> {
+  if (useMock) {
+    const page = params?.page ?? 1;
+    const size = params?.size ?? 10;
+    const list = mockTemplateList.templates;
+    const totalCount = list.length;
+    const start = (page - 1) * size;
+    const templates = list.slice(start, start + size);
+    return Promise.resolve({ templates, totalCount });
+  }
+  const searchParams = new URLSearchParams();
+  if (params?.page != null) searchParams.set('page', String(params.page));
+  if (params?.size != null) searchParams.set('size', String(params.size));
+  const query = searchParams.toString();
+  const url = query ? `${BASE}?${query}` : BASE;
+  return fetcher(url) as Promise<GetTemplateListResponse>;
 }
 
 export async function getTemplateDetail(

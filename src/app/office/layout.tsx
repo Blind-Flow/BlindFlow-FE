@@ -1,5 +1,9 @@
 import Link from "next/link";
 
+// Tab visibility by role (to apply when auth is integrated):
+// - Staff: ROLE_MASTER (is_master office) only
+// - Clients: ROLE_MASTER, ROLE_OFFICE
+
 export default function OfficeLayout({
   children,
 }: {
@@ -17,7 +21,7 @@ export default function OfficeLayout({
           </Link>
           <nav className="flex items-center gap-4 text-sm">
             <Link
-              href="/office/jobs/new"
+              href="/office/jobs"
               className="text-slate-600 hover:text-[#0070ba] hover:underline"
             >
               Jobs
@@ -27,6 +31,18 @@ export default function OfficeLayout({
               className="text-slate-600 hover:text-[#0070ba] hover:underline"
             >
               Templates
+            </Link>
+            <Link
+              href="/office/users"
+              className="text-slate-600 hover:text-[#0070ba] hover:underline"
+            >
+              Staff
+            </Link>
+            <Link
+              href="/office/clients"
+              className="text-slate-600 hover:text-[#0070ba] hover:underline"
+            >
+              Clients
             </Link>
           </nav>
         </div>

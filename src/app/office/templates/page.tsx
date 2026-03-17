@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
-import { Plus, FileText, Pencil, ChevronRight } from "lucide-react";
+import { Plus, FileText, Pencil, ChevronRight, Search, ChevronLeft } from "lucide-react";
 import { getTemplateList } from "@/lib/api/templates";
 import type { TemplateSummaryDto } from "@/types/template";
+
+const PAGE_SIZE = 10;
 
 function formatDate(iso: string) {
   try {
@@ -23,12 +25,21 @@ export default function TemplatesListPage() {
   const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [page, setPage] = useState(1);
+
+  /** 현재 페이지 데이터만 이름으로 필터 (프론트 전용) */
+  const filteredTemplates = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return templates;
+    return templates.filter((t) => t.name.toLowerCase().includes(q));
+  }, [templates, searchQuery]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    getTemplateList()
+    getTemplateList({ page, size: PAGE_SIZE })
       .then((res) => {
         if (!cancelled) {
           setTemplates(res.templates);
@@ -46,7 +57,7 @@ export default function TemplatesListPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [page]);
 
   if (loading) {
     return (
@@ -76,22 +87,33 @@ export default function TemplatesListPage() {
             Total {totalCount}
           </p>
         </div>
-        <Link
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
+            <input
+              type="search"
+              placeholder="Search by name..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full min-w-[200px] rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba] sm:w-56"
+              aria-label="Search templates by name"
+            />
+          </div>
+          <Link
           href="/office/templates/new"
           className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#0070ba] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#005ea6] focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
         >
           <Plus className="h-4 w-4" />
           New template
         </Link>
+        </div>
       </div>
 
       {templates.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-12 text-center">
           <FileText className="mx-auto h-12 w-12 text-slate-400" />
           <p className="mt-3 font-medium text-slate-700">No templates yet</p>
-          <p className="mt-1 text-sm text-slate-500">
-            Create your first template.
-          </p>
+          <p className="mt-1 text-sm text-slate-500">Create your first template.</p>
           <Link
             href="/office/templates/new"
             className="mt-4 inline-flex items-center gap-2 text-[#0070ba] hover:underline"
@@ -100,12 +122,26 @@ export default function TemplatesListPage() {
             Add template
           </Link>
         </div>
+      ) : filteredTemplates.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-12 text-center">
+          <Search className="mx-auto h-12 w-12 text-slate-400" />
+          <p className="mt-3 font-medium text-slate-700">No templates match your search</p>
+          <p className="mt-1 text-sm text-slate-500">Try a different name or clear the search.</p>
+          <button
+            type="button"
+            onClick={() => setSearchQuery("")}
+            className="mt-4 text-sm font-medium text-[#0070ba] hover:underline"
+          >
+            Clear search
+          </button>
+        </div>
       ) : (
         <div className="overflow-hidden rounded-xl border border-slate-300 bg-white shadow-sm">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[520px] text-left text-sm">
               <thead className="bg-slate-50/80">
                 <tr className="border-b border-slate-300">
+                  <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">#</th>
                   <th className="px-4 py-3 font-medium text-slate-700">Name</th>
                   <th className="px-4 py-3 font-medium text-slate-700">Description</th>
                   <th className="px-4 py-3 font-medium text-slate-700">Status</th>
@@ -114,11 +150,14 @@ export default function TemplatesListPage() {
                 </tr>
               </thead>
               <tbody>
-                {templates.map((t) => (
+                {filteredTemplates.map((t, i) => (
                   <tr
                     key={t.templateId}
                     className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50"
                   >
+                    <td className="w-10 px-2 py-3 text-center text-xs text-slate-500">
+                      {(page - 1) * PAGE_SIZE + i + 1}
+                    </td>
                     <td className="px-4 py-3 font-medium text-slate-900">
                       {t.name}
                     </td>
@@ -172,6 +211,44 @@ title="Go"
               </tbody>
             </table>
           </div>
+          {(() => {
+            const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+            const start = (page - 1) * PAGE_SIZE + 1;
+            const end = Math.min(page * PAGE_SIZE, totalCount);
+            if (totalPages <= 1) return null;
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/50 px-4 py-3">
+                <p className="text-sm text-slate-600">
+                  Showing {start}–{end} of {totalCount}
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={page <= 1}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-50"
+                    aria-label="Previous page"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                    Prev
+                  </button>
+                  <span className="text-sm text-slate-600">
+                    Page {page} of {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={page >= totalPages}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-50"
+                    aria-label="Next page"
+                  >
+                    Next
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
     </div>

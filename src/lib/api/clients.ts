@@ -25,18 +25,32 @@ export interface GetClientsParams {
   page?: number;
   size?: number;
   sort?: string;
+  /** Filter: client code (e.g. contains). Backend may combine with name as OR for search. */
+  code?: string;
+  /** Filter: client name (e.g. contains). Backend may combine with code as OR for search. */
+  name?: string;
 }
 
 export function getClients(
   params?: GetClientsParams
 ): Promise<PageResponse<ClientResponse>> {
   if (useMock) {
-    return getMockClients({ page: params?.page, size: params?.size });
+    return getMockClients({
+      page: params?.page,
+      size: params?.size,
+      sort: params?.sort,
+      code: params?.code,
+      name: params?.name,
+    });
   }
   const searchParams = new URLSearchParams();
   if (params?.page != null) searchParams.set('page', String(params.page));
   if (params?.size != null) searchParams.set('size', String(params.size));
   if (params?.sort != null) searchParams.set('sort', params.sort);
+  if (params?.code != null && params.code.trim() !== '')
+    searchParams.set('code', params.code.trim());
+  if (params?.name != null && params.name.trim() !== '')
+    searchParams.set('name', params.name.trim());
   const query = searchParams.toString();
   const url = query ? `${BASE}?${query}` : BASE;
   return officeFetcher<PageResponse<ClientResponse>>(url);
@@ -50,6 +64,23 @@ export function getClient(clientId: number): Promise<ClientResponse> {
     });
   }
   return officeFetcher<ClientResponse>(`${BASE}/${clientId}`);
+}
+
+/**
+ * Search clients by code + name (office: one query matches code or name).
+ * Uses GET /office/clients with code and name params (same value → backend typically OR).
+ */
+export function searchClients(params?: {
+  q?: string;
+  page?: number;
+  size?: number;
+}): Promise<PageResponse<ClientResponse>> {
+  const q = (params?.q ?? '').trim();
+  return getClients({
+    page: params?.page ?? 0,
+    size: params?.size ?? 25,
+    ...(q ? { code: q, name: q } : {}),
+  });
 }
 
 export function createClient(

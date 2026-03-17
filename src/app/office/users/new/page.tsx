@@ -40,15 +40,16 @@ export default function NewUserPage() {
     (e: React.FormEvent) => {
       e.preventDefault();
       setError(null);
-      const id = clientId === "" ? undefined : clientId;
-      if (id === undefined || id === "") {
+      const id: number | undefined =
+        clientId === "" ? undefined : clientId;
+      if (id === undefined) {
         setError("Please select a client.");
         return;
       }
       const body: RegisterUserRequest = {
         email: email.trim(),
         fullName: fullName.trim(),
-        clientId: id as number,
+        clientId: id,
         role,
         isMaster,
         phone: phone.trim() || undefined,

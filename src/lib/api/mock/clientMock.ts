@@ -28,12 +28,30 @@ function toPage<T>(items: T[], page: number, size: number): PageResponse<T> {
   };
 }
 
-export function getMockClients(params?: { page?: number; size?: number; sort?: string }): Promise<PageResponse<ClientResponse>> {
+export function getMockClients(params?: {
+  page?: number;
+  size?: number;
+  sort?: string;
+  /** Filter by code (contains, case-insensitive). With name, combined as OR. */
+  code?: string;
+  /** Filter by name (contains, case-insensitive). With code, combined as OR. */
+  name?: string;
+}): Promise<PageResponse<ClientResponse>> {
   const page = params?.page ?? 0;
   const size = params?.size ?? 20;
+  const codeQ = (params?.code ?? '').trim().toLowerCase();
+  const nameQ = (params?.name ?? '').trim().toLowerCase();
+  const filtered =
+    codeQ || nameQ
+      ? mockClients.filter(
+          (c) =>
+            (codeQ && c.code.toLowerCase().includes(codeQ)) ||
+            (nameQ && c.name.toLowerCase().includes(nameQ))
+        )
+      : [...mockClients];
   const [sortBy, dir] = (params?.sort ?? 'createdAt,desc').split(',');
   const asc = dir !== 'desc';
-  const sorted = [...mockClients].sort((a, b) => {
+  const sorted = [...filtered].sort((a, b) => {
     let cmp = 0;
     if (sortBy === 'code') cmp = a.code.localeCompare(b.code);
     else if (sortBy === 'name') cmp = a.name.localeCompare(b.name);

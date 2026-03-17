@@ -40,12 +40,15 @@ export default function JobNewPage() {
   const [categories, setCategories] = useState<CategoryResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [originalFile, setOriginalFile] = useState<File | null>(null);
+  const [originalFilePreviewUrl, setOriginalFilePreviewUrl] = useState<string | null>(null);
 
   // Job 등록 폼 (기본 정보) — 확정 시각은 등록 시 입력하지 않음(확정 시 설정)
   const [jobForm, setJobForm] = useState<{
     clientId: number;
     categoryId: number;
     jobNo: string;
+    orderNo: string;
     remarks: string;
     priority: 1 | 2 | 3 | "";
     pickupType: "" | "Pick Up" | "Delivery";
@@ -55,6 +58,7 @@ export default function JobNewPage() {
     clientId: MOCK_CLIENTS[0]?.id ?? 1,
     categoryId: 0,
     jobNo: "",
+    orderNo: "",
     remarks: "",
     priority: "",
     pickupType: "",
@@ -96,6 +100,14 @@ export default function JobNewPage() {
   useEffect(() => {
     loadCategories();
   }, [loadCategories]);
+
+  useEffect(() => {
+    return () => {
+      if (originalFilePreviewUrl) {
+        URL.revokeObjectURL(originalFilePreviewUrl);
+      }
+    };
+  }, [originalFilePreviewUrl]);
 
   const activeCategories = useMemo(
     () => categories.filter((c) => c.isActive),
@@ -325,6 +337,7 @@ export default function JobNewPage() {
       clientId: jobForm.clientId,
       categoryId: jobForm.categoryId,
       jobNo: jobForm.jobNo.trim(),
+      orderNo: jobForm.orderNo.trim() || undefined,
       remarks: jobForm.remarks.trim() || undefined,
       priority:
         jobForm.priority === "" ? undefined : (jobForm.priority as 1 | 2 | 3),
@@ -366,6 +379,48 @@ export default function JobNewPage() {
           <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
             New Job
           </h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            id="job-originalFile"
+            type="file"
+            accept="application/pdf"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0] ?? null;
+              if (originalFilePreviewUrl) {
+                URL.revokeObjectURL(originalFilePreviewUrl);
+              }
+              if (file) {
+                setOriginalFile(file);
+                setOriginalFilePreviewUrl(URL.createObjectURL(file));
+              } else {
+                setOriginalFile(null);
+                setOriginalFilePreviewUrl(null);
+              }
+            }}
+          />
+          <label
+            htmlFor="job-originalFile"
+            className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            {originalFile ? "Replace file" : "Upload file"}
+          </label>
+          <button
+            type="button"
+            disabled={!originalFilePreviewUrl}
+            onClick={() => {
+              if (originalFilePreviewUrl) {
+                window.open(originalFilePreviewUrl, "_blank", "noopener,noreferrer");
+              }
+            }}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            View file
+          </button>
+          <span className="text-xs text-slate-500">
+            {originalFile?.name ?? "No file selected"}
+          </span>
         </div>
       </div>
 
@@ -446,7 +501,7 @@ export default function JobNewPage() {
               </div>
               <div className="flex flex-col gap-0.5">
                 <label htmlFor="job-jobNo" className="text-xs text-slate-600">
-                  Job No. <span className="text-red-500">*</span>
+                  Job number <span className="text-red-500">*</span>
                 </label>
                 <input
                   id="job-jobNo"
@@ -458,6 +513,22 @@ export default function JobNewPage() {
                   placeholder="e.g. JOB-2025-001"
                   maxLength={50}
                   required
+                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                />
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <label htmlFor="job-orderNo" className="text-xs text-slate-600">
+                  Order number
+                </label>
+                <input
+                  id="job-orderNo"
+                  type="text"
+                  value={jobForm.orderNo}
+                  onChange={(e) =>
+                    setJobForm((prev) => ({ ...prev, orderNo: e.target.value }))
+                  }
+                  placeholder="e.g. ORD-12345"
+                  maxLength={50}
                   className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
                 />
               </div>

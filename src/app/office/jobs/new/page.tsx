@@ -18,15 +18,27 @@ import type {
   JobCreateRequest,
   SectionCreateDto,
   TemplateDetailForGrid,
+  FieldSchemaItem,
 } from "@/types/job";
-import { mockTemplatesForGrid } from "@/lib/api/mock/jobMock";
+import { getTemplateList, getTemplateDetail } from "@/lib/api/templates";
+import type { TemplateSummaryDto, TemplateDetailDto } from "@/types/template";
+import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 
-/** 폼용 섹션 타입 (그리드 렌더링을 위해 template 보관) */
+/** Step별 작업대 (템플릿 default에서 시작, Office 조정 가능) */
+export interface StepWorkstationRow {
+  stepId: number;
+  name: string;
+  order: number;
+  workstationId: number | null;
+}
+
+/** 폼용 섹션 타입 (그리드 + Step별 작업대) */
 interface SectionFormItem {
   templateId: number;
   sectionName: string;
   template: TemplateDetailForGrid;
   items: Record<string, unknown>[];
+  stepWorkstations: StepWorkstationRow[];
 }
 
 /** Mock client list (for clientId selection) */
@@ -67,6 +79,10 @@ export default function JobNewPage() {
   });
   const [sections, setSections] = useState<SectionFormItem[]>([]);
   const [sectionTemplateId, setSectionTemplateId] = useState<string>("");
+  const [templateList, setTemplateList] = useState<TemplateSummaryDto[]>([]);
+  const [addingSection, setAddingSection] = useState(false);
+
+  const { options: workstationOptions, isLoading: workstationLoading } = useWorkstationOptions();
 
   // Category 추가 폼
   const [addForm, setAddForm] = useState<CategoryCreateRequest>({
@@ -100,6 +116,12 @@ export default function JobNewPage() {
   useEffect(() => {
     loadCategories();
   }, [loadCategories]);
+
+  useEffect(() => {
+    getTemplateList()
+      .then((res) => setTemplateList(res.templates ?? []))
+      .catch(() => setTemplateList([]));
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -208,21 +230,71 @@ export default function JobNewPage() {
     []
   );
 
+  /** TemplateDetailDto → TemplateDetailForGrid (필드 스키마만) */
+  const detailToGridTemplate = useCallback(
+    (d: TemplateDetailDto): TemplateDetailForGrid => ({
+      templateId: d.templateId,
+      name: d.name,
+      fieldsSchema: (d.fields ?? []).map(
+        (f): FieldSchemaItem => ({
+          field_id: f.name,
+          type: f.type ?? "TEXT",
+          required: f.options?.required ?? false,
+          options: [],
+        })
+      ),
+    }),
+    []
+  );
+
   const addSection = useCallback(
-    (templateId: number) => {
-      const template = mockTemplatesForGrid.find((t) => t.templateId === templateId);
-      if (!template) return;
-      setSections((prev) => [
-        ...prev,
-        {
-          templateId,
-          sectionName: "",
-          template,
-          items: [createEmptyRow(template)],
-        },
-      ]);
+    async (templateId: number) => {
+      setAddingSection(true);
+      setError(null);
+      try {
+        const detail = await getTemplateDetail(templateId);
+        const template = detailToGridTemplate(detail);
+        const stepWorkstations: StepWorkstationRow[] = (detail.steps ?? [])
+          .sort((a, b) => a.order - b.order)
+          .map((s) => ({
+            stepId: s.stepId,
+            name: s.name,
+            order: s.order,
+            workstationId: s.defaultWorkstationId ?? null,
+          }));
+        setSections((prev) => [
+          ...prev,
+          {
+            templateId,
+            sectionName: "",
+            template,
+            items: [createEmptyRow(template)],
+            stepWorkstations,
+          },
+        ]);
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Failed to load template."
+        );
+      } finally {
+        setAddingSection(false);
+      }
     },
-    [createEmptyRow]
+    [createEmptyRow, detailToGridTemplate]
+  );
+
+  const updateSectionStepWorkstation = useCallback(
+    (sectionIndex: number, stepIndex: number, workstationId: number | null) => {
+      setSections((prev) =>
+        prev.map((s, i) => {
+          if (i !== sectionIndex) return s;
+          const next = [...s.stepWorkstations];
+          next[stepIndex] = { ...next[stepIndex], workstationId };
+          return { ...s, stepWorkstations: next };
+        })
+      );
+    },
+    []
   );
 
   const updateSectionName = useCallback(
@@ -326,12 +398,16 @@ export default function JobNewPage() {
     []
   );
 
-  /** 제출 시 JobCreateRequest 조립 후 출력 (API 호출 없음) */
+  /** 제출 시 JobCreateRequest 조립 (BE 연동 시 stepWorkstations 사용) */
   const buildSubmitPayload = useCallback((): JobCreateRequest => {
     const sectionsDto: SectionCreateDto[] = sections.map((s) => ({
       templateId: s.templateId,
       sectionName: s.sectionName.trim() || undefined,
       items: s.items.map((row) => ({ itemData: { ...row } })),
+      stepWorkstations: s.stepWorkstations.map((sw) => ({
+        stepId: sw.stepId,
+        workstationId: sw.workstationId,
+      })),
     }));
     return {
       clientId: jobForm.clientId,
@@ -889,9 +965,10 @@ export default function JobNewPage() {
                     const v = e.target.value;
                     setSectionTemplateId(v === "" ? "" : v);
                   }}
+                  disabled={addingSection}
                 >
                   <option value="">Select template</option>
-                  {mockTemplatesForGrid.map((t) => (
+                  {templateList.map((t) => (
                     <option key={t.templateId} value={String(t.templateId)}>
                       {t.name}
                     </option>
@@ -899,7 +976,7 @@ export default function JobNewPage() {
                 </select>
                 <button
                   type="button"
-                  disabled={!sectionTemplateId}
+                  disabled={!sectionTemplateId || addingSection}
                   onClick={() => {
                     const id = parseInt(sectionTemplateId, 10);
                     if (!Number.isNaN(id)) {
@@ -909,6 +986,7 @@ export default function JobNewPage() {
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[#0070ba] bg-white px-3 py-1.5 text-sm font-medium text-[#0070ba] hover:bg-[#0070ba]/5 disabled:opacity-50"
                 >
+                  {addingSection ? "Loading…" : null}
                   <Plus className="h-4 w-4" />
                   Add section
                 </button>
@@ -1011,9 +1089,9 @@ export default function JobNewPage() {
                                       )
                                     }
                                     className="w-full min-w-[80px] rounded border border-slate-300 px-2 py-1 text-slate-900 focus:border-[#0070ba] focus:ring-1 focus:ring-[#0070ba]/20"
-                                  />
-                                </td>
-                              ))}
+                                    />
+                                  </td>
+                                ))}
                               <td className="py-1 text-right">
                                 <button
                                   type="button"
@@ -1043,6 +1121,57 @@ export default function JobNewPage() {
                         Add row
                       </button>
                     </div>
+
+                    {sec.stepWorkstations.length > 0 && (
+                      <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3">
+                        <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">
+                          Steps &amp; Workstations
+                        </h3>
+                        <p className="mb-3 text-xs text-slate-600">
+                          Default workstations from template. Adjust if needed for this job.
+                        </p>
+                        <ul className="space-y-2">
+                          {sec.stepWorkstations.map((step, stepIndex) => (
+                            <li
+                              key={step.stepId}
+                              className="flex flex-wrap items-center gap-2 rounded border border-slate-100 bg-slate-50/50 px-2 py-1.5"
+                            >
+                              <span className="min-w-[80px] text-xs font-medium text-slate-700">
+                                Step {stepIndex + 1}: {step.name}
+                              </span>
+                              <select
+                                value={
+                                  step.workstationId != null
+                                    ? String(step.workstationId)
+                                    : ""
+                                }
+                                onChange={(e) => {
+                                  const v = e.target.value.trim();
+                                  updateSectionStepWorkstation(
+                                    sectionIndex,
+                                    stepIndex,
+                                    v === "" ? null : Number(v)
+                                  );
+                                }}
+                                disabled={workstationLoading}
+                                className="min-w-[140px] rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-[#0070ba] focus:ring-1 focus:ring-[#0070ba]/20 disabled:bg-slate-100 disabled:text-slate-400"
+                              >
+                                <option value="">
+                                  {workstationLoading
+                                    ? "Loading..."
+                                    : "No workstation"}
+                                </option>
+                                {workstationOptions.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>

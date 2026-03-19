@@ -55,6 +55,8 @@ export interface TemplateStepDto {
   name: string;
   order: number;
   description?: string;
+  /** 이 Step을 사용할 때 기본으로 쓰는 작업대 */
+  defaultWorkstationId?: number | null;
 }
 
 export interface TemplateDetailDto {
@@ -86,6 +88,7 @@ export interface CreateTemplateStepRequest {
   name: string;
   order: number;
   description?: string;
+  defaultWorkstationId?: number | null;
 }
 
 export interface CreateTemplateRequest {
@@ -109,6 +112,7 @@ export interface UpdateTemplateStepRequest {
   name: string;
   order: number;
   description?: string;
+  defaultWorkstationId?: number | null;
 }
 
 export interface UpdateTemplateRequest {

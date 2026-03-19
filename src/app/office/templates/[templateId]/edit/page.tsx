@@ -11,6 +11,7 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { getTemplateDetail, updateTemplate } from "@/lib/api/templates";
+import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 import type {
   TemplateDetailDto,
   UpdateTemplateRequest,
@@ -53,7 +54,7 @@ function defaultField(
 }
 
 function defaultStep(order: number): UpdateTemplateStepRequest {
-  return { name: "", order, description: "" };
+  return { name: "", order, description: "", defaultWorkstationId: null };
 }
 
 function detailToFormState(detail: TemplateDetailDto): {
@@ -78,6 +79,7 @@ function detailToFormState(detail: TemplateDetailDto): {
       name: s.name,
       order: i,
       description: s.description ?? "",
+      defaultWorkstationId: s.defaultWorkstationId ?? null,
     })),
   };
 }
@@ -127,6 +129,12 @@ export default function EditTemplatePage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const {
+    options: workstationOptions,
+    isLoading: workstationLoading,
+    error: workstationError,
+  } = useWorkstationOptions();
 
   useEffect(() => {
     if (Number.isNaN(templateId)) {
@@ -483,6 +491,12 @@ export default function EditTemplatePage() {
             </button>
           </div>
 
+          {workstationError && (
+            <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+              Failed to load workstations. You can still edit steps, or retry later.
+            </div>
+          )}
+
           {steps.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-10 text-center text-sm text-slate-500">
               Add steps to define the process list for this template.
@@ -549,6 +563,37 @@ export default function EditTemplatePage() {
                       placeholder="Description (optional)"
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
                     />
+                    <div className="flex flex-col gap-1 text-sm">
+                      <label className="text-xs text-slate-600">
+                        Default workstation
+                      </label>
+                      <select
+                        value={
+                          step.defaultWorkstationId != null
+                            ? String(step.defaultWorkstationId)
+                            : ""
+                        }
+                        onChange={(e) => {
+                          const v = e.target.value.trim();
+                          updateStep(stepIndex, {
+                            defaultWorkstationId: v === "" ? null : Number(v),
+                          });
+                        }}
+                        disabled={workstationLoading}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20 disabled:bg-slate-50 disabled:text-slate-400"
+                      >
+                        <option value="">
+                          {workstationLoading
+                            ? "Loading workstations..."
+                            : "No default (optional)"}
+                        </option>
+                        {workstationOptions.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                 </li>
               ))}

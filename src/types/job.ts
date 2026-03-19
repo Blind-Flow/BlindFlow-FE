@@ -2,10 +2,18 @@
 // Job 생성 (백엔드 DTO 기준)
 // =============================================================================
 
+/** 섹션별 Step–Workstation 매핑 (Job 생성 시 Office 조정값) */
+export interface StepWorkstationAssignment {
+  stepId: number;
+  workstationId: number | null;
+}
+
 export interface SectionCreateDto {
   templateId: number;
   sectionName?: string;
   items: ItemCreateDto[];
+  /** Step별 작업대 (템플릿 default에서 시작, Office 조정 가능). BE 연동 시 사용 */
+  stepWorkstations?: StepWorkstationAssignment[];
 }
 
 export interface ItemCreateDto {
@@ -150,10 +158,16 @@ export interface JobDetailResponse {
 }
 
 /** PATCH /office/jobs/{jobId} body — 전체 행 스냅샷 */
+export interface JobItemData {
+  [key: string]: unknown;
+  /** 이 Job 아이템이 실제로 어느 작업대에서 처리되는지 */
+  workstationId?: number | null;
+}
+
 export interface JobUpdateItem {
   itemId?: number; // 없으면 새로 추가
   sectionId: number;
-  itemData: Record<string, unknown>;
+  itemData: JobItemData;
 }
 
 export interface JobUpdateRequest {

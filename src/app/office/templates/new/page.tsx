@@ -19,6 +19,7 @@ import type {
   TemplateFieldOption,
   SelectOption,
 } from "@/types/template";
+import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 
 const FIELD_TYPES: { value: TemplateFieldType; label: string }[] = [
   { value: "TEXT", label: "Text" },
@@ -45,7 +46,7 @@ function defaultField(fieldOrder: number): CreateTemplateFieldRequest {
 }
 
 function defaultStep(order: number): CreateTemplateStepRequest {
-  return { name: "", order, description: "" };
+  return { name: "", order, description: "", defaultWorkstationId: null };
 }
 
 function buildPayload(
@@ -84,6 +85,12 @@ export default function NewTemplatePage() {
   const [steps, setSteps] = useState<CreateTemplateStepRequest[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const {
+    options: workstationOptions,
+    isLoading: workstationLoading,
+    error: workstationError,
+  } = useWorkstationOptions();
 
   const addField = useCallback(() => {
     setFields((prev) => [...prev, defaultField(prev.length)]);
@@ -203,6 +210,12 @@ export default function NewTemplatePage() {
         {error && (
           <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
             {error}
+          </div>
+        )}
+
+        {workstationError && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+            Failed to load workstations. You can still create a template without default workstations.
           </div>
         )}
 
@@ -368,7 +381,7 @@ Required
           )}
         </section>
 
-        {/* 공정 (필드 없음, 이름/설명만) */}
+        {/* 공정 (이름/설명 + 기본 작업대) */}
         <section>
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-sm font-medium text-slate-700">Steps</h2>
@@ -448,6 +461,37 @@ Required
                       placeholder="Description (optional)"
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
                     />
+                    <div className="flex flex-col gap-1 text-sm">
+                      <label className="text-xs text-slate-600">
+                        Default workstation
+                      </label>
+                      <select
+                        value={
+                          step.defaultWorkstationId != null
+                            ? String(step.defaultWorkstationId)
+                            : ""
+                        }
+                        onChange={(e) => {
+                          const v = e.target.value.trim();
+                          updateStep(stepIndex, {
+                            defaultWorkstationId: v === "" ? null : Number(v),
+                          });
+                        }}
+                        disabled={workstationLoading}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20 disabled:bg-slate-50 disabled:text-slate-400"
+                      >
+                        <option value="">
+                          {workstationLoading
+                            ? "Loading workstations..."
+                            : "No default (optional)"}
+                        </option>
+                        {workstationOptions.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                 </li>
               ))}

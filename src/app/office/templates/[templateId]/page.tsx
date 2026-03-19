@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Pencil, PowerOff } from "lucide-react";
@@ -10,6 +10,7 @@ import type {
   TemplateFieldDto,
   TemplateFieldType,
 } from "@/types/template";
+import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 
 const FIELD_TYPE_LABELS: Record<TemplateFieldType, string> = {
   TEXT: "Text",
@@ -86,6 +87,20 @@ export default function TemplateDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deactivating, setDeactivating] = useState(false);
+
+  const {
+    workstations,
+    isLoading: workstationLoading,
+    error: workstationError,
+  } = useWorkstationOptions();
+
+  const workstationNameById = useMemo(() => {
+    const map = new Map<number, string>();
+    workstations.forEach((w) => {
+      map.set(w.workstationId, w.name);
+    });
+    return map;
+  }, [workstations]);
 
   useEffect(() => {
     if (Number.isNaN(templateId)) {
@@ -223,6 +238,12 @@ export default function TemplateDetailPage() {
         </div>
       </div>
 
+      {workstationError && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+          Failed to load workstations. Step default workstation names may not be shown.
+        </div>
+      )}
+
       <section className="mb-8">
         <h2 className="mb-4 text-sm font-medium text-slate-700">Required fields</h2>
         {!detail.fields?.length ? (
@@ -248,24 +269,37 @@ export default function TemplateDetailPage() {
           </p>
         ) : (
           <ul className="space-y-4">
-            {detail.steps.map((step, index) => (
-              <li
-                key={step.stepId}
-                className="rounded-xl border border-slate-300 bg-white p-5 shadow-sm"
-              >
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-medium text-slate-400">
-                    Step {index + 1}
-                  </span>
-                  <h3 className="font-medium text-slate-900">{step.name}</h3>
-                </div>
-                {step.description && (
-                  <p className="mt-2 text-sm text-slate-600">
-                    {step.description}
-                  </p>
-                )}
-              </li>
-            ))}
+            {detail.steps.map((step, index) => {
+              const wsId = step.defaultWorkstationId ?? null;
+              const wsName =
+                wsId != null ? workstationNameById.get(wsId) ?? null : null;
+              return (
+                <li
+                  key={step.stepId}
+                  className="rounded-xl border border-slate-300 bg-white p-5 shadow-sm"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-slate-400">
+                      Step {index + 1}
+                    </span>
+                    <h3 className="font-medium text-slate-900">{step.name}</h3>
+                  </div>
+                  {step.description && (
+                    <p className="mt-2 text-sm text-slate-600">
+                      {step.description}
+                    </p>
+                  )}
+                  <div className="mt-2 text-xs text-slate-600">
+                    <span className="font-medium text-slate-700">
+                      Default workstation:{" "}
+                    </span>
+                    {workstationLoading
+                      ? "Loading..."
+                      : wsName ?? "None"}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

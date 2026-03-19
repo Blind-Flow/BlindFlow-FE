@@ -869,7 +869,7 @@ export default function JobDetailPage() {
                       Object.keys(item.itemData ?? {})
                     )
                   )
-                );
+                ).filter((key) => key !== "workstationId");
 
                 // 같은 섹션의 아이템들은 같은 공정 단계를 공유한다고 가정하고,
                 // 대표 아이템(첫 번째)의 steps를 섹션 전체의 진행표로 사용.

@@ -69,8 +69,8 @@ export const mockTemplateDetails: Record<number, TemplateDetailDto> = {
       },
     ],
     steps: [
-      { stepId: 101, name: "Material check", order: 0, description: "Incoming material inspection" },
-      { stepId: 102, name: "Work complete", order: 1, description: "Step completion check" },
+      { stepId: 101, name: "Material check", order: 0, description: "Incoming material inspection", defaultWorkstationId: 1 },
+      { stepId: 102, name: "Work complete", order: 1, description: "Step completion check", defaultWorkstationId: 9 },
     ],
     createdAt: "2025-01-15T09:00:00.000Z",
     updatedAt: "2025-03-10T14:30:00.000Z",
@@ -94,7 +94,7 @@ export const mockTemplateDetails: Record<number, TemplateDetailDto> = {
       },
     ],
     steps: [
-      { stepId: 201, name: "Inspection", order: 0 },
+      { stepId: 201, name: "Inspection", order: 0, defaultWorkstationId: 10 },
     ],
     createdAt: "2025-02-01T10:00:00.000Z",
     updatedAt: "2025-03-12T11:00:00.000Z",

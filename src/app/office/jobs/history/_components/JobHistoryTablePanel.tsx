@@ -1,0 +1,530 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { ChevronDown, ChevronUp, X } from "lucide-react";
+import { getJobHistory } from "@/lib/api/jobHistory";
+import type {
+  JobHistoryTimelineItemDto,
+  JobHistoryTimelineQueryDto,
+} from "@/types/jobHistory";
+
+type Props = {
+  // 특정 Job에 대한 history만 보여줄 때 (Job별 페이지에서 사용)
+  jobNo?: string;
+  showChangedByFilter?: boolean;
+  // 전체 페이지에서 Job No 검색 필터를 보여줄지 여부
+  showJobNoFilter?: boolean;
+  // 전체(다른 job) 페이지에서 true면 row 클릭 → 해당 job의 history 페이지로 이동
+  enableItemNavigation?: boolean;
+  pageSize?: number;
+  showPagination?: boolean;
+  // Job No 컬럼(해당 변경된 job no)을 표에 표시할지 여부
+  showJobNoColumn?: boolean;
+};
+
+const DEFAULT_PAGE_SIZE = 20;
+
+function formatDisplayDateTime(iso: string): string {
+  if (!iso?.trim()) return "—";
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "—";
+    return d.toLocaleString("en-GB", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+  } catch {
+    return "—";
+  }
+}
+
+function ValueScrollBox({ value }: { value: string | null }) {
+  return (
+    <div className="max-h-[200px] overflow-y-auto rounded border border-slate-200 bg-slate-50 p-2">
+      <pre className="whitespace-pre-wrap break-words text-xs text-slate-800">
+        {value ?? "—"}
+      </pre>
+    </div>
+  );
+}
+
+function getTypeBadge(item: JobHistoryTimelineItemDto): { label: string; className: string } {
+  switch (item.eventType) {
+    case "CONTENT_CHANGED":
+      return { label: "Content changed", className: "border-sky-200 bg-sky-50 text-sky-800" };
+    case "STATUS_CHANGED":
+    default:
+      return { label: "Status changed", className: "border-emerald-200 bg-emerald-50 text-emerald-800" };
+  }
+}
+
+function collapseWhitespace(s: string): string {
+  return s.replace(/\s+/g, " ").trim();
+}
+
+function getChangedFromTo(item: JobHistoryTimelineItemDto): { from: string; to: string } {
+  if (item.eventType === "STATUS_CHANGED") {
+    return {
+      from: item.fromStatus ?? "—",
+      to: item.toStatus ?? "—",
+    };
+  }
+
+  const field = item.fieldName ?? "Field";
+  const oldV = item.oldValue ?? "—";
+  const newV = item.newValue ?? "—";
+  return {
+    from: `${field}: ${oldV}`,
+    to: `${field}: ${newV}`,
+  };
+}
+
+function getSafeFirstLine(s: string | null): string {
+  if (s == null) return "—";
+  const oneLine = s.split(/\r?\n/)[0];
+  return collapseWhitespace(oneLine);
+}
+
+export default function JobHistoryTablePanel({
+  jobNo,
+  showChangedByFilter = false,
+  showJobNoFilter = false,
+  enableItemNavigation = false,
+  pageSize = DEFAULT_PAGE_SIZE,
+  showPagination = true,
+  showJobNoColumn = false,
+}: Props) {
+  const router = useRouter();
+
+  const [page, setPage] = useState(0);
+  const [changedAtSortDir, setChangedAtSortDir] = useState<"desc" | "asc">("desc");
+  const [searchDraft, setSearchDraft] = useState("");
+  const [changedByApplied, setChangedByApplied] = useState<string | undefined>(undefined);
+  const [jobNoApplied, setJobNoApplied] = useState<string | undefined>(undefined);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [items, setItems] = useState<JobHistoryTimelineItemDto[]>([]);
+
+  const [sliceMeta, setSliceMeta] = useState<{
+    hasNext: boolean;
+    hasPrevious: boolean;
+    number: number;
+  } | null>(null);
+
+  const [selectedItem, setSelectedItem] = useState<JobHistoryTimelineItemDto | null>(null);
+
+  useEffect(() => {
+    if (!showChangedByFilter) {
+      setChangedByApplied(undefined);
+    }
+  }, [showChangedByFilter]);
+
+  useEffect(() => {
+    // jobNo 고정 페이지에서는 Job No 필터를 의미 없게 처리
+    if (jobNo != null || !showJobNoFilter) {
+      setJobNoApplied(undefined);
+      return;
+    }
+    setPage(0);
+  }, [jobNo, showJobNoFilter]);
+
+  useEffect(() => {
+    if (!showJobNoFilter) {
+      setJobNoApplied(undefined);
+    }
+  }, [showJobNoFilter]);
+
+  const query = useMemo<JobHistoryTimelineQueryDto>(() => {
+    const effectiveJobNo = jobNo != null ? jobNo : jobNoApplied;
+    return {
+      jobNo: effectiveJobNo,
+      changedBy: changedByApplied,
+      page,
+      size: pageSize,
+      sort: `changedAt,${changedAtSortDir}`,
+    };
+  }, [changedAtSortDir, changedByApplied, jobNo, jobNoApplied, page, pageSize]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+
+    getJobHistory(query)
+      .then((slice) => {
+        if (cancelled) return;
+        setItems(slice.content);
+        setSliceMeta({
+          hasNext: slice.hasNext,
+          hasPrevious: slice.hasPrevious,
+          number: slice.number,
+        });
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setItems([]);
+        setSliceMeta(null);
+        setError(e instanceof Error ? e.message : "Failed to load job history.");
+      })
+      .finally(() => {
+        if (cancelled) return;
+        setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [query]);
+
+  const applyFilters = () => {
+    setPage(0);
+    const v = searchDraft.trim();
+    if (!v) {
+      setChangedByApplied(undefined);
+      setJobNoApplied(undefined);
+      return;
+    }
+
+    // 통합 입력 규칙:
+    // - Changed by와 Job No 둘 다 보이면, 숫자면 Job No로, 나머지는 Changed by로 처리
+    // - 하나만 보이면 해당 필터로 고정
+    const onlyChangedBy = showChangedByFilter && !showJobNoFilter;
+    const onlyJobNo = showJobNoFilter && !showChangedByFilter;
+    const both = showChangedByFilter && showJobNoFilter;
+    const isNumericJobNo = /^\d+$/.test(v);
+    const looksLikeJobNo =
+      /^job[-_]?/i.test(v) || isNumericJobNo;
+
+    if (onlyChangedBy) {
+      setChangedByApplied(v);
+      setJobNoApplied(undefined);
+      return;
+    }
+
+    if (onlyJobNo) {
+      setJobNoApplied(v);
+      setChangedByApplied(undefined);
+      return;
+    }
+
+    if (both) {
+      if (looksLikeJobNo) {
+        setJobNoApplied(v);
+        setChangedByApplied(undefined);
+      } else {
+        setChangedByApplied(v);
+        setJobNoApplied(undefined);
+      }
+    }
+  };
+
+  const onRowClick = (item: JobHistoryTimelineItemDto) => {
+    if (enableItemNavigation) {
+      router.push(`/office/jobs/history/${item.jobNo}`);
+      return;
+    }
+    setSelectedItem(item);
+  };
+
+  const onPrev = () => setPage((p) => Math.max(0, p - 1));
+  const onNext = () => setPage((p) => p + 1);
+
+  const baseIndex = sliceMeta ? sliceMeta.number * pageSize : page * pageSize;
+
+  const toggleChangedAtSort = () => {
+    setPage(0);
+    setChangedAtSortDir((d) => (d === "desc" ? "asc" : "desc"));
+  };
+
+  return (
+    <div className="space-y-3">
+      {jobNo == null && (showChangedByFilter || showJobNoFilter) && (
+        <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4">
+          <div className="flex min-w-[240px] flex-1 flex-col gap-1">
+            <p className="text-xs font-medium text-slate-600">
+              {showChangedByFilter && showJobNoFilter
+                ? "Search (Changed by / Job No)"
+                : showChangedByFilter
+                  ? "Changed by"
+                  : "Job No"}
+            </p>
+            <input
+              type="text"
+              value={searchDraft}
+              onChange={(e) => setSearchDraft(e.target.value)}
+              placeholder={
+                showChangedByFilter && showJobNoFilter
+                  ? "e.g. 조앤 또는 JOB-0001"
+                  : showChangedByFilter
+                    ? "e.g. 조앤"
+                    : "e.g. JOB-0001"
+              }
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={applyFilters}
+            className="inline-flex items-center justify-center rounded-lg bg-[#0070ba] px-4 py-2 text-sm font-medium text-white hover:bg-[#005ea6]"
+          >
+            Apply
+          </button>
+        </div>
+      )}
+
+      {loading && (
+        <div className="flex min-h-[120px] items-center justify-center">
+          <p className="text-sm text-slate-500">Loading...</p>
+        </div>
+      )}
+
+      {!loading && error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+          {error}
+        </div>
+      )}
+
+      {!loading && !error && items.length === 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+          No history found.
+        </div>
+      )}
+
+      {!loading && !error && items.length > 0 && (
+        <div className="overflow-x-auto rounded-xl bg-white">
+          <table className="min-w-[1120px] w-full table-fixed border-collapse border border-slate-300 text-left">
+            <thead className="bg-slate-50">
+              <tr>
+                <th className="w-12 border-b border-r border-slate-300 px-3 py-2 text-center text-xs font-medium text-slate-600">
+                  #
+                </th>
+                <th className="w-40 border-b border-r border-slate-300 px-3 py-2 text-xs font-medium text-slate-600">
+                  Type
+                </th>
+                {showJobNoColumn && (
+                  <th className="w-32 border-b border-r border-slate-300 px-3 py-2 text-xs font-medium text-slate-600">
+                    Job No
+                  </th>
+                )}
+                <th className="w-44 border-b border-r border-slate-300 px-3 py-2 text-xs font-medium text-slate-600">
+                  Changed By
+                </th>
+                <th className="w-44 border-b border-r border-slate-300 px-3 py-2 text-xs font-medium text-slate-600">
+                  <button
+                    type="button"
+                    onClick={toggleChangedAtSort}
+                    className="inline-flex items-center gap-1 hover:text-slate-900"
+                    aria-label={`Sort by Changed At (${changedAtSortDir === "desc" ? "newest first" : "oldest first"})`}
+                  >
+                    Changed At
+                    {changedAtSortDir === "desc" ? (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </th>
+                <th className="border-b border-r border-slate-300 px-3 py-2 text-xs font-medium text-slate-600">
+                  From
+                </th>
+                <th className="border-b border-slate-300 px-3 py-2 text-xs font-medium text-slate-600">
+                  To
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item, idx) => {
+                const badge = getTypeBadge(item);
+                const { from, to } = getChangedFromTo(item);
+                const fromTitle = collapseWhitespace(from);
+                const toTitle = collapseWhitespace(to);
+                const rowIndex = baseIndex + idx + 1;
+
+                return (
+                  <tr
+                    key={item.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onRowClick(item)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") onRowClick(item);
+                    }}
+                    className="cursor-pointer hover:bg-slate-50"
+                  >
+                    <td className="border-b border-r border-slate-300 bg-white px-3 py-2 text-center text-xs text-slate-600">
+                      {rowIndex}
+                    </td>
+                    <td className="border-b border-r border-slate-300 bg-white px-3 py-2 text-xs">
+                      <span
+                        className={[
+                          "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium",
+                          badge.className,
+                        ].join(" ")}
+                      >
+                        {badge.label}
+                      </span>
+                    </td>
+                    {showJobNoColumn && (
+                      <td className="border-b border-r border-slate-300 bg-white px-3 py-2 text-xs text-slate-700">
+                        {item.jobNo}
+                      </td>
+                    )}
+                    <td className="border-b border-r border-slate-300 bg-white px-3 py-2 text-xs text-slate-700">
+                      {item.changedByName}
+                    </td>
+                    <td className="border-b border-r border-slate-300 bg-white px-3 py-2 text-xs text-slate-700">
+                      {formatDisplayDateTime(item.changedAt)}
+                    </td>
+                    <td className="border-b border-r border-slate-300 bg-white px-3 py-2 text-xs text-slate-700">
+                      <div className="max-w-[420px] truncate" title={fromTitle}>
+                        {fromTitle}
+                      </div>
+                    </td>
+                    <td className="border-b border-slate-300 bg-white px-3 py-2 text-xs text-slate-700">
+                      <div className="max-w-[420px] truncate" title={toTitle}>
+                        {toTitle}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {sliceMeta && showPagination && !loading && !error && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+          <p className="text-sm text-slate-600">Page {sliceMeta.number + 1}</p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onPrev}
+              disabled={!sliceMeta.hasPrevious}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-50"
+            >
+              Prev
+            </button>
+            <button
+              type="button"
+              onClick={onNext}
+              disabled={!sliceMeta.hasNext}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-50"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      )}
+
+      {selectedItem && !enableItemNavigation && (
+        <div
+          className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/40 px-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-3xl rounded-xl bg-white p-5 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  {(() => {
+                    const badge = getTypeBadge(selectedItem);
+                    return (
+                      <span
+                        className={[
+                          "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium",
+                          badge.className,
+                        ].join(" ")}
+                      >
+                        {badge.label}
+                      </span>
+                    );
+                  })()}
+                  <span className="text-xs text-slate-500">{formatDisplayDateTime(selectedItem.changedAt)}</span>
+                  <span className="text-xs text-slate-500">· {selectedItem.changedByName}</span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedItem(null)}
+                className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              {selectedItem.eventType === "CONTENT_CHANGED" ? (
+                <div className="space-y-3">
+                  <div className="text-xs text-slate-600">
+                    Field: <span className="font-medium text-slate-800">{selectedItem.fieldName ?? "—"}</span>
+                  </div>
+
+                  {(selectedItem.fromStatus || selectedItem.toStatus) && (
+                    <div className="text-xs text-slate-600">
+                      Status:{" "}
+                      <span className="font-medium text-slate-800">
+                        {selectedItem.fromStatus ?? "—"} → {selectedItem.toStatus ?? "—"}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    <div className="text-xs font-medium text-slate-700">Old</div>
+                    <ValueScrollBox value={selectedItem.oldValue} />
+                    <div className="text-xs font-medium text-slate-700">New</div>
+                    <ValueScrollBox value={selectedItem.newValue} />
+                  </div>
+
+                  {(selectedItem.reasonType || selectedItem.reasonDetail) && (
+                    <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                      Reason:{" "}
+                      <span className="font-medium">{selectedItem.reasonType ?? "—"}</span>
+                      {selectedItem.reasonDetail ? ` - ${selectedItem.reasonDetail}` : ""}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="text-xs text-slate-600">
+                    From{" "}
+                    <span className="font-medium text-slate-800">
+                      {selectedItem.fromStatus ?? "—"}
+                    </span>{" "}
+                    → To{" "}
+                    <span className="font-medium text-slate-800">
+                      {selectedItem.toStatus ?? "—"}
+                    </span>
+                  </div>
+
+                  {(selectedItem.reasonType || selectedItem.reasonDetail) && (
+                    <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                      Reason:{" "}
+                      <span className="font-medium">{selectedItem.reasonType ?? "—"}</span>
+                      {selectedItem.reasonDetail ? ` - ${selectedItem.reasonDetail}` : ""}
+                    </div>
+                  )}
+
+                  {(selectedItem.oldValue != null || selectedItem.newValue != null) && (
+                    <div className="space-y-2">
+                      <div className="text-xs font-medium text-slate-700">Old</div>
+                      <ValueScrollBox value={selectedItem.oldValue} />
+                      <div className="text-xs font-medium text-slate-700">New</div>
+                      <ValueScrollBox value={selectedItem.newValue} />
+                    </div>
+                  )}
+                </div>
+              )}
+
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+

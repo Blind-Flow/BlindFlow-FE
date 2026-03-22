@@ -1,5 +1,7 @@
 import Link from "next/link";
 
+import { OfficeHeaderBrand } from "./_components/OfficeHeaderBrand";
+
 // Tab visibility by role (to apply when auth is integrated):
 // - Staff: ROLE_MASTER (is_master office) only
 // - Clients: ROLE_MASTER, ROLE_OFFICE
@@ -13,18 +15,19 @@ export default function OfficeLayout({
     <div className="min-h-screen bg-[#FFFFFF] text-slate-900">
       <header className="border-b border-slate-200 bg-white px-4 py-3 md:px-6">
         <div className="flex items-center justify-between gap-4">
-          <Link
-            href="/office"
-            className="text-lg font-semibold tracking-tight text-slate-900 hover:text-[#0070ba]"
-          >
-            BlindFlow Office
-          </Link>
+          <OfficeHeaderBrand />
           <nav className="flex items-center gap-4 text-sm">
             <Link
               href="/office/jobs"
               className="text-slate-600 hover:text-[#0070ba] hover:underline"
             >
               Jobs
+            </Link>
+            <Link
+              href="/office/jobs/history"
+              className="text-slate-600 hover:text-[#0070ba] hover:underline"
+            >
+              Job History
             </Link>
             <Link
               href="/office/templates"

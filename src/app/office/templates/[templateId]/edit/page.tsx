@@ -17,20 +17,9 @@ import type {
   UpdateTemplateRequest,
   UpdateTemplateStepRequest,
   UpdateTemplateFieldRequest,
-  TemplateFieldType,
   TemplateFieldOption,
   SelectOption,
 } from "@/types/template";
-
-const FIELD_TYPES: { value: TemplateFieldType; label: string }[] = [
-  { value: "TEXT", label: "Text" },
-  { value: "TEXTAREA", label: "Textarea" },
-  { value: "NUMBER", label: "Number" },
-  { value: "DATE", label: "Date" },
-  { value: "SELECT", label: "Select" },
-  { value: "CHECKBOX", label: "Checkbox" },
-  { value: "RADIO", label: "Radio" },
-];
 
 function defaultFieldOption(order: number): TemplateFieldOption {
   return {
@@ -295,7 +284,7 @@ export default function EditTemplatePage() {
 
   return (
     <div className="animate-fade-in mx-auto max-w-3xl">
-      <div className="mb-6 flex items-center gap-4">
+      <div className="mb-3 flex items-center gap-4">
         <Link
           href={`/office/templates/${templateId}`}
           className="inline-flex items-center gap-1 text-slate-600 hover:text-[#0070ba]"
@@ -309,18 +298,18 @@ export default function EditTemplatePage() {
         Edit template
       </h1>
 
-      <form onSubmit={handleSubmit} className="mt-6 space-y-8">
+      <form onSubmit={handleSubmit} className="mt-4 space-y-5">
         {error && (
-          <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          <div className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-sm text-red-800">
             {error}
           </div>
         )}
 
-        <section className="rounded-xl border border-slate-300 bg-white p-4 shadow-sm">
-          <h2 className="mb-4 text-sm font-medium text-slate-700">
+        <section className="rounded-xl border border-slate-300 bg-white p-3 shadow-sm">
+          <h2 className="mb-2 text-sm font-medium text-slate-700">
             Basic info
           </h2>
-          <div className="space-y-3">
+          <div className="space-y-2">
             <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
               <label
                 htmlFor="template-name"
@@ -359,7 +348,7 @@ export default function EditTemplatePage() {
 
         {/* 필수 필드 (템플릿 레벨) */}
         <section>
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-2 flex items-center justify-between">
             <h2 className="text-sm font-medium text-slate-700">Required fields</h2>
             <button
               type="button"
@@ -372,17 +361,17 @@ export default function EditTemplatePage() {
           </div>
 
           {fields.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-10 text-center text-sm text-slate-500">
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-6 text-center text-sm text-slate-500">
               Add fields to define inputs for this template.
             </div>
           ) : (
-            <ul className="max-h-[480px] space-y-3 overflow-y-auto pr-1">
+            <ul className="max-h-[480px] space-y-2 overflow-y-auto pr-1">
               {fields.map((field, fieldIndex) => (
                 <li
                   key={field.fieldId ?? `new-${fieldIndex}`}
-                  className="rounded-xl border border-slate-300 bg-white p-4 shadow-sm"
+                  className="rounded-xl border border-slate-300 bg-white p-3 shadow-sm"
                 >
-                  <div className="mb-3 flex items-center justify-end gap-1">
+                  <div className="mb-2 flex items-center justify-end gap-1">
                     <button
                       type="button"
                       onClick={() => moveField(fieldIndex, "up")}
@@ -421,23 +410,8 @@ export default function EditTemplatePage() {
                         updateField(fieldIndex, { label: e.target.value })
                       }
                       placeholder="Label"
-                      className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm md:w-40"
+                      className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm md:w-44"
                     />
-                    <select
-                      value={field.type ?? "TEXT"}
-                      onChange={(e) =>
-                        updateField(fieldIndex, {
-                          type: e.target.value as TemplateFieldType,
-                        })
-                      }
-                      className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm md:w-36"
-                    >
-                      {FIELD_TYPES.map((t) => (
-                        <option key={t.value} value={t.value}>
-                          {t.label}
-                        </option>
-                      ))}
-                    </select>
                     <label className="flex items-center gap-1.5 text-sm text-slate-600 md:w-28">
                       <input
                         type="checkbox"
@@ -479,7 +453,7 @@ export default function EditTemplatePage() {
 
         {/* 공정 (필드 없음) */}
         <section>
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-2 flex items-center justify-between">
             <h2 className="text-sm font-medium text-slate-700">Steps</h2>
             <button
               type="button"
@@ -492,23 +466,23 @@ export default function EditTemplatePage() {
           </div>
 
           {workstationError && (
-            <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+            <div className="mb-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
               Failed to load workstations. You can still edit steps, or retry later.
             </div>
           )}
 
           {steps.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-10 text-center text-sm text-slate-500">
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-6 text-center text-sm text-slate-500">
               Add steps to define the process list for this template.
             </div>
           ) : (
-            <ul className="space-y-4">
+            <ul className="space-y-2">
               {steps.map((step, stepIndex) => (
                 <li
                   key={step.stepId ?? `new-${stepIndex}`}
-                  className="rounded-xl border border-slate-300 bg-white p-4 shadow-sm"
+                  className="rounded-xl border border-slate-300 bg-white p-3 shadow-sm"
                 >
-                  <div className="mb-4 flex items-center gap-2">
+                  <div className="mb-2 flex items-center gap-2">
                     <span className="text-xs font-medium text-slate-400">
                       Step {stepIndex + 1}
                     </span>
@@ -544,7 +518,7 @@ export default function EditTemplatePage() {
                       </button>
                     </div>
                   </div>
-                  <div className="space-y-3">
+                  <div className="space-y-2">
                     <input
                       type="text"
                       value={step.name}
@@ -601,7 +575,7 @@ export default function EditTemplatePage() {
           )}
         </section>
 
-        <div className="flex gap-3 border-t border-slate-200 pt-6">
+        <div className="flex gap-3 border-t border-slate-200 pt-4">
           <button
             type="submit"
             disabled={submitting}
@@ -641,7 +615,7 @@ function SelectOptionsEditor({
   };
 
   return (
-    <div className="mt-3">
+    <div className="mt-2">
       <span className="text-xs text-slate-500">Options</span>
       <ul className="mt-1 space-y-1">
         {options.map((opt, i) => (

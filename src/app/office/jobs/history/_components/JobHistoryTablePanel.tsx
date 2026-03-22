@@ -294,24 +294,24 @@ export default function JobHistoryTablePanel({
 
       {!loading && !error && items.length > 0 && (
         <div className="overflow-x-auto rounded-xl bg-white">
-          <table className="min-w-[1120px] w-full table-fixed border-collapse border border-slate-300 text-left">
+          <table className="min-w-[1120px] w-full table-fixed border-collapse border border-slate-300 text-left text-sm">
             <thead className="bg-slate-50">
               <tr>
-                <th className="w-12 border-b border-r border-slate-300 px-3 py-2 text-center text-xs font-medium text-slate-600">
+                <th className="w-12 border-b border-r border-slate-300 px-3 py-3 text-center text-xs font-medium text-slate-500">
                   #
                 </th>
-                <th className="w-40 border-b border-r border-slate-300 px-3 py-2 text-xs font-medium text-slate-600">
+                <th className="w-40 border-b border-r border-slate-300 px-3 py-3 font-medium text-slate-700">
                   Type
                 </th>
                 {showJobNoColumn && (
-                  <th className="w-32 border-b border-r border-slate-300 px-3 py-2 text-xs font-medium text-slate-600">
+                  <th className="w-32 border-b border-r border-slate-300 px-3 py-3 font-medium text-slate-700">
                     Job No
                   </th>
                 )}
-                <th className="w-44 border-b border-r border-slate-300 px-3 py-2 text-xs font-medium text-slate-600">
+                <th className="w-44 border-b border-r border-slate-300 px-3 py-3 font-medium text-slate-700">
                   Changed By
                 </th>
-                <th className="w-44 border-b border-r border-slate-300 px-3 py-2 text-xs font-medium text-slate-600">
+                <th className="w-44 border-b border-r border-slate-300 px-3 py-3 font-medium text-slate-700">
                   <button
                     type="button"
                     onClick={toggleChangedAtSort}
@@ -320,16 +320,16 @@ export default function JobHistoryTablePanel({
                   >
                     Changed At
                     {changedAtSortDir === "desc" ? (
-                      <ChevronDown className="h-3.5 w-3.5" />
+                      <ChevronDown className="h-4 w-4" />
                     ) : (
-                      <ChevronUp className="h-3.5 w-3.5" />
+                      <ChevronUp className="h-4 w-4" />
                     )}
                   </button>
                 </th>
-                <th className="border-b border-r border-slate-300 px-3 py-2 text-xs font-medium text-slate-600">
+                <th className="border-b border-r border-slate-300 px-3 py-3 font-medium text-slate-700">
                   From
                 </th>
-                <th className="border-b border-slate-300 px-3 py-2 text-xs font-medium text-slate-600">
+                <th className="border-b border-slate-300 px-3 py-3 font-medium text-slate-700">
                   To
                 </th>
               </tr>
@@ -353,10 +353,10 @@ export default function JobHistoryTablePanel({
                     }}
                     className="cursor-pointer hover:bg-slate-50"
                   >
-                    <td className="border-b border-r border-slate-300 bg-white px-3 py-2 text-center text-xs text-slate-600">
+                    <td className="border-b border-r border-slate-300 bg-white px-3 py-3 text-center text-xs text-slate-500">
                       {rowIndex}
                     </td>
-                    <td className="border-b border-r border-slate-300 bg-white px-3 py-2 text-xs">
+                    <td className="border-b border-r border-slate-300 bg-white px-3 py-3">
                       <span
                         className={[
                           "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium",
@@ -367,22 +367,22 @@ export default function JobHistoryTablePanel({
                       </span>
                     </td>
                     {showJobNoColumn && (
-                      <td className="border-b border-r border-slate-300 bg-white px-3 py-2 text-xs text-slate-700">
+                      <td className="border-b border-r border-slate-300 bg-white px-3 py-3 text-slate-600">
                         {item.jobNo}
                       </td>
                     )}
-                    <td className="border-b border-r border-slate-300 bg-white px-3 py-2 text-xs text-slate-700">
+                    <td className="border-b border-r border-slate-300 bg-white px-3 py-3 text-slate-600">
                       {item.changedByName}
                     </td>
-                    <td className="border-b border-r border-slate-300 bg-white px-3 py-2 text-xs text-slate-700">
+                    <td className="border-b border-r border-slate-300 bg-white px-3 py-3 text-slate-600">
                       {formatDisplayDateTime(item.changedAt)}
                     </td>
-                    <td className="border-b border-r border-slate-300 bg-white px-3 py-2 text-xs text-slate-700">
+                    <td className="border-b border-r border-slate-300 bg-white px-3 py-3 text-slate-600">
                       <div className="max-w-[420px] truncate" title={fromTitle}>
                         {fromTitle}
                       </div>
                     </td>
-                    <td className="border-b border-slate-300 bg-white px-3 py-2 text-xs text-slate-700">
+                    <td className="border-b border-slate-300 bg-white px-3 py-3 text-slate-600">
                       <div className="max-w-[420px] truncate" title={toTitle}>
                         {toTitle}
                       </div>

@@ -15,21 +15,9 @@ import type {
   CreateTemplateRequest,
   CreateTemplateStepRequest,
   CreateTemplateFieldRequest,
-  TemplateFieldType,
   TemplateFieldOption,
-  SelectOption,
 } from "@/types/template";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
-
-const FIELD_TYPES: { value: TemplateFieldType; label: string }[] = [
-  { value: "TEXT", label: "Text" },
-  { value: "TEXTAREA", label: "Textarea" },
-  { value: "NUMBER", label: "Number" },
-  { value: "DATE", label: "Date" },
-  { value: "SELECT", label: "Select" },
-  { value: "CHECKBOX", label: "Checkbox" },
-  { value: "RADIO", label: "Radio" },
-];
 
 function defaultFieldOption(order: number): TemplateFieldOption {
   return { required: false, order, placeholder: undefined, defaultValue: undefined };
@@ -130,17 +118,6 @@ export default function NewTemplatePage() {
     []
   );
 
-  const updateSelectOptions = useCallback(
-    (fieldIndex: number, options: SelectOption[]) => {
-      setFields((prev) =>
-        prev.map((f, i) =>
-          i === fieldIndex ? { ...f, selectOptions: options } : f
-        )
-      );
-    },
-    []
-  );
-
   const addStep = useCallback(() => {
     setSteps((prev) => [...prev, defaultStep(prev.length)]);
   }, []);
@@ -192,7 +169,7 @@ export default function NewTemplatePage() {
 
   return (
     <div className="animate-fade-in mx-auto max-w-3xl">
-      <div className="mb-6 flex items-center gap-4">
+      <div className="mb-3 flex items-center gap-4">
         <Link
           href="/office/templates"
           className="inline-flex items-center gap-1 text-slate-600 hover:text-[#0070ba]"
@@ -206,25 +183,25 @@ export default function NewTemplatePage() {
         New template
       </h1>
 
-      <form onSubmit={handleSubmit} className="mt-6 space-y-8">
+      <form onSubmit={handleSubmit} className="mt-4 space-y-5">
         {error && (
-          <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          <div className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-sm text-red-800">
             {error}
           </div>
         )}
 
         {workstationError && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
             Failed to load workstations. You can still create a template without default workstations.
           </div>
         )}
 
         {/* 템플릿 메타 */}
-        <section className="rounded-xl border border-slate-300 bg-white p-4 shadow-sm">
-          <h2 className="mb-4 text-sm font-medium text-slate-700">
+        <section className="rounded-xl border border-slate-300 bg-white p-3 shadow-sm">
+          <h2 className="mb-2 text-sm font-medium text-slate-700">
             Basic info
           </h2>
-          <div className="space-y-3">
+          <div className="space-y-2">
             <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
               <label
                 htmlFor="template-name"
@@ -263,7 +240,7 @@ export default function NewTemplatePage() {
 
         {/* 필수 필드 (템플릿 레벨) */}
         <section>
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-2 flex items-center justify-between">
             <h2 className="text-sm font-medium text-slate-700">Required fields</h2>
             <button
               type="button"
@@ -276,17 +253,17 @@ export default function NewTemplatePage() {
           </div>
 
           {fields.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-10 text-center text-sm text-slate-500">
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-6 text-center text-sm text-slate-500">
               Add fields to define inputs for this template.
             </div>
           ) : (
-            <ul className="max-h-[480px] space-y-3 overflow-y-auto pr-1">
+            <ul className="max-h-[480px] space-y-2 overflow-y-auto pr-1">
               {fields.map((field, fieldIndex) => (
                 <li
                   key={fieldIndex}
-                  className="rounded-xl border border-slate-300 bg-white p-4 shadow-sm"
+                  className="rounded-xl border border-slate-300 bg-white p-3 shadow-sm"
                 >
-                  <div className="mb-3 flex items-center justify-end gap-1">
+                  <div className="mb-2 flex items-center justify-end gap-1">
                     <button
                       type="button"
                       onClick={() => moveField(fieldIndex, "up")}
@@ -325,23 +302,8 @@ export default function NewTemplatePage() {
                         updateField(fieldIndex, { label: e.target.value })
                       }
                       placeholder="Label"
-                      className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm md:w-40"
+                      className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm md:w-44"
                     />
-                    <select
-                      value={field.type ?? "TEXT"}
-                      onChange={(e) =>
-                        updateField(fieldIndex, {
-                          type: e.target.value as TemplateFieldType,
-                        })
-                      }
-                      className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm md:w-36"
-                    >
-                      {FIELD_TYPES.map((t) => (
-                        <option key={t.value} value={t.value}>
-                          {t.label}
-                        </option>
-                      ))}
-                    </select>
                     <label className="flex items-center gap-1.5 text-sm text-slate-600 md:w-28">
                       <input
                         type="checkbox"
@@ -353,8 +315,8 @@ export default function NewTemplatePage() {
                         }
                         className="rounded border-slate-300"
                       />
-Required
-                              </label>
+                      Required
+                    </label>
                     <input
                       type="text"
                       value={field.options.placeholder ?? ""}
@@ -367,14 +329,6 @@ Required
                       className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm md:w-40"
                     />
                   </div>
-                  {(field.type === "SELECT" || field.type === "RADIO") && (
-                    <SelectOptionsEditor
-                      options={field.selectOptions ?? []}
-                      onChange={(opts) =>
-                        updateSelectOptions(fieldIndex, opts)
-                      }
-                    />
-                  )}
                 </li>
               ))}
             </ul>
@@ -383,7 +337,7 @@ Required
 
         {/* 공정 (이름/설명 + 기본 작업대) */}
         <section>
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-2 flex items-center justify-between">
             <h2 className="text-sm font-medium text-slate-700">Steps</h2>
             <button
               type="button"
@@ -396,17 +350,17 @@ Required
           </div>
 
           {steps.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-10 text-center text-sm text-slate-500">
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-6 text-center text-sm text-slate-500">
               Add steps to define the process list for this template.
             </div>
           ) : (
-            <ul className="space-y-4">
+            <ul className="space-y-2">
               {steps.map((step, stepIndex) => (
                 <li
                   key={stepIndex}
-                  className="rounded-xl border border-slate-300 bg-white p-4 shadow-sm"
+                  className="rounded-xl border border-slate-300 bg-white p-3 shadow-sm"
                 >
-                  <div className="mb-4 flex items-center gap-2">
+                  <div className="mb-2 flex items-center gap-2">
                     <span className="text-xs font-medium text-slate-400">
                       Step {stepIndex + 1}
                     </span>
@@ -442,7 +396,7 @@ Required
                       </button>
                     </div>
                   </div>
-                  <div className="space-y-3">
+                  <div className="space-y-2">
                     <input
                       type="text"
                       value={step.name}
@@ -499,7 +453,7 @@ Required
           )}
         </section>
 
-        <div className="flex gap-3 border-t border-slate-200 pt-6">
+        <div className="flex gap-3 border-t border-slate-200 pt-4">
           <button
             type="submit"
             disabled={submitting}
@@ -515,67 +469,6 @@ Required
           </Link>
         </div>
       </form>
-    </div>
-  );
-}
-
-function SelectOptionsEditor({
-  options,
-  onChange,
-}: {
-  options: SelectOption[];
-  onChange: (options: SelectOption[]) => void;
-}) {
-  const add = () => {
-    onChange([...options, { value: "", label: "" }]);
-  };
-  const remove = (index: number) => {
-    onChange(options.filter((_, i) => i !== index));
-  };
-  const update = (index: number, patch: Partial<SelectOption>) => {
-    onChange(
-      options.map((o, i) => (i === index ? { ...o, ...patch } : o))
-    );
-  };
-
-  return (
-    <div className="mt-3">
-      <span className="text-xs text-slate-500">Options</span>
-      <ul className="mt-1 space-y-1">
-        {options.map((opt, i) => (
-          <li key={i} className="flex items-center gap-2">
-            <input
-              type="text"
-              value={opt.value}
-              onChange={(e) => update(i, { value: e.target.value })}
-              placeholder="value"
-              className="flex-1 rounded border border-slate-300 px-2 py-1 text-sm"
-            />
-            <input
-              type="text"
-              value={opt.label}
-              onChange={(e) => update(i, { label: e.target.value })}
-              placeholder="label"
-              className="flex-1 rounded border border-slate-300 px-2 py-1 text-sm"
-            />
-            <button
-              type="button"
-              onClick={() => remove(i)}
-              className="rounded p-1 text-slate-400 hover:text-red-600"
-              aria-label="Remove"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          </li>
-        ))}
-      </ul>
-      <button
-        type="button"
-        onClick={add}
-        className="mt-1 text-xs text-[#0070ba] hover:underline"
-      >
-        + Add option
-      </button>
     </div>
   );
 }

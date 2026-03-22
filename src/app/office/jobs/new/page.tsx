@@ -23,6 +23,11 @@ import type {
 import { getTemplateList, getTemplateDetail } from "@/lib/api/templates";
 import type { TemplateSummaryDto, TemplateDetailDto } from "@/types/template";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
+import {
+  OrderInfoGroupList,
+  OrderInfoSubsection,
+} from "@/app/office/_components/OrderInfoSubsection";
+import { SearchableSelect } from "@/app/office/_components/SearchableSelect";
 
 /** Step별 작업대 (템플릿 default에서 시작, Office 조정 가능) */
 export interface StepWorkstationRow {
@@ -83,6 +88,11 @@ export default function JobNewPage() {
   const [addingSection, setAddingSection] = useState(false);
 
   const { options: workstationOptions, isLoading: workstationLoading } = useWorkstationOptions();
+
+  const clientSelectOptions = useMemo(
+    () => MOCK_CLIENTS.map((c) => ({ value: c.id, label: c.name })),
+    []
+  );
 
   // Category 추가 폼
   const [addForm, setAddForm] = useState<CategoryCreateRequest>({
@@ -443,7 +453,7 @@ export default function JobNewPage() {
 
   return (
     <div className="w-full">
-      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mb-6">
         <div>
           <Link
             href="/office/jobs"
@@ -456,48 +466,6 @@ export default function JobNewPage() {
             New Job
           </h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            id="job-originalFile"
-            type="file"
-            accept="application/pdf"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0] ?? null;
-              if (originalFilePreviewUrl) {
-                URL.revokeObjectURL(originalFilePreviewUrl);
-              }
-              if (file) {
-                setOriginalFile(file);
-                setOriginalFilePreviewUrl(URL.createObjectURL(file));
-              } else {
-                setOriginalFile(null);
-                setOriginalFilePreviewUrl(null);
-              }
-            }}
-          />
-          <label
-            htmlFor="job-originalFile"
-            className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-          >
-            {originalFile ? "Replace file" : "Upload file"}
-          </label>
-          <button
-            type="button"
-            disabled={!originalFilePreviewUrl}
-            onClick={() => {
-              if (originalFilePreviewUrl) {
-                window.open(originalFilePreviewUrl, "_blank", "noopener,noreferrer");
-              }
-            }}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            View file
-          </button>
-          <span className="text-xs text-slate-500">
-            {originalFile?.name ?? "No file selected"}
-          </span>
-        </div>
       </div>
 
       {error && (
@@ -507,220 +475,279 @@ export default function JobNewPage() {
       )}
 
       <div className="mt-6">
-          {/* 주문 기본 정보 — 한 줄에 3개씩, 메인은 섹션 */}
-          <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-            <h2 className="mb-3 text-xs font-medium uppercase tracking-wide text-slate-500">
+          <section className="rounded-xl border-2 border-slate-300 bg-white p-3 shadow-sm">
+            <h2 className="text-xs font-medium uppercase tracking-wide text-slate-500">
               Order info
             </h2>
-            <div className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
-              <div className="flex flex-col gap-0.5">
-                <label
-                  htmlFor="job-clientId"
-                  className="text-xs text-slate-600"
-                >
-                  Client <span className="text-red-500">*</span>
-                </label>
-                <select
-                  id="job-clientId"
-                  value={jobForm.clientId}
-                  onChange={(e) =>
-                    setJobForm((prev) => ({
-                      ...prev,
-                      clientId: parseInt(e.target.value, 10),
-                    }))
-                  }
-                  required
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-                >
-                  {MOCK_CLIENTS.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <label
-                  htmlFor="job-categoryId"
-                  className="text-xs text-slate-600"
-                >
-                  Category <span className="text-red-500">*</span>
-                </label>
-                <select
-                  id="job-categoryId"
-                  value={
-                    showCategoryManage ? "__manage__" : String(jobForm.categoryId || "")
-                  }
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    if (v === "__manage__") {
-                      setShowCategoryManage(true);
-                    } else {
-                      setShowCategoryManage(false);
-                      setJobForm((prev) => ({
-                        ...prev,
-                        categoryId: v === "" ? 0 : parseInt(v, 10),
-                      }));
-                    }
-                  }}
-                  required={!showCategoryManage}
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-                >
-                  <option value="">Select</option>
-                {activeCategories.map((c) => (
-                  <option key={c.categoryId} value={c.categoryId}>
-                    {c.name} ({c.code})
-                  </option>
-                ))}
-                <option value="__manage__">Manage categories...</option>
-                </select>
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <label htmlFor="job-jobNo" className="text-xs text-slate-600">
-                  Job number <span className="text-red-500">*</span>
-                </label>
-                <input
-                  id="job-jobNo"
-                  type="text"
-                  value={jobForm.jobNo}
-                  onChange={(e) =>
-                    setJobForm((prev) => ({ ...prev, jobNo: e.target.value }))
-                  }
-                  placeholder="e.g. JOB-2025-001"
-                  maxLength={50}
-                  required
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-                />
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <label htmlFor="job-orderNo" className="text-xs text-slate-600">
-                  Order number
-                </label>
-                <input
-                  id="job-orderNo"
-                  type="text"
-                  value={jobForm.orderNo}
-                  onChange={(e) =>
-                    setJobForm((prev) => ({ ...prev, orderNo: e.target.value }))
-                  }
-                  placeholder="e.g. ORD-12345"
-                  maxLength={50}
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-                />
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <label htmlFor="job-priority" className="text-xs text-slate-600">
-                  Priority
-                </label>
-                <select
-                  id="job-priority"
-                  value={jobForm.priority}
-                  onChange={(e) =>
-                    setJobForm((prev) => ({
-                      ...prev,
-                      priority: e.target.value
-                        ? (parseInt(e.target.value, 10) as 1 | 2 | 3)
-                        : "",
-                    }))
-                  }
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-                >
-                <option value="">Select</option>
-                <option value="1">1</option>
-                <option value="2">2</option>
-                <option value="3">3</option>
-              </select>
-            </div>
-              <div className="flex flex-col gap-0.5">
-                <label
-                  htmlFor="job-pickupType"
-                  className="text-xs text-slate-600"
-                >
-                  Pickup type
-                </label>
-                <select
-                  id="job-pickupType"
-                  value={jobForm.pickupType}
-                  onChange={(e) =>
-                    setJobForm((prev) => ({
-                      ...prev,
-                      pickupType: e.target.value as "" | "Pick Up" | "Delivery",
-                    }))
-                  }
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-                >
-                  <option value="">Select</option>
-                  <option value="Pick Up">Pick Up</option>
-                  <option value="Delivery">Delivery</option>
-                </select>
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <label
-                  htmlFor="job-orderAt"
-                  className="text-xs text-slate-600"
-                >
-                  Order date & time
-                </label>
-                <input
-                  id="job-orderAt"
-                  type="datetime-local"
-                  value={
-                    jobForm.orderAt
-                      ? new Date(jobForm.orderAt).toISOString().slice(0, 16)
-                      : ""
-                  }
-                  onChange={(e) =>
-                    setJobForm((prev) => ({
-                      ...prev,
-                      orderAt: e.target.value
-                        ? new Date(e.target.value).toISOString()
-                        : "",
-                    }))
-                  }
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-                />
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <label
-                  htmlFor="job-estimateDelivery"
-                  className="text-xs text-slate-600"
-                >
-                  Est. delivery
-                </label>
-                <input
-                  id="job-estimateDelivery"
-                  type="date"
-                  value={
-                    jobForm.estimateDelivery
-                      ? jobForm.estimateDelivery.slice(0, 10)
-                      : ""
-                  }
-                  onChange={(e) =>
-                    setJobForm((prev) => ({
-                      ...prev,
-                      estimateDelivery: e.target.value || "",
-                    }))
-                  }
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-                />
-              </div>
-              <div className="flex flex-col gap-0.5 sm:col-span-2 lg:col-span-3">
-                <label htmlFor="job-remarks" className="text-xs text-slate-600">
-                  Remarks
-                </label>
-                <input
-                  id="job-remarks"
-                  type="text"
-                  value={jobForm.remarks}
-                  onChange={(e) =>
-                    setJobForm((prev) => ({ ...prev, remarks: e.target.value }))
-                  }
-                  placeholder="Optional"
-                  maxLength={5000}
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-                />
-              </div>
-            </div>
+            <OrderInfoGroupList>
+              <OrderInfoSubsection title="Identification">
+                <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="flex flex-col gap-0.5">
+                    <label
+                      htmlFor="job-clientId"
+                      className="text-xs text-slate-600"
+                    >
+                      Client <span className="text-red-500">*</span>
+                    </label>
+                    <SearchableSelect
+                      id="job-clientId"
+                      options={clientSelectOptions}
+                      value={jobForm.clientId}
+                      onChange={(clientId) =>
+                        setJobForm((prev) => ({ ...prev, clientId }))
+                      }
+                      searchPlaceholder="Search client…"
+                      emptyMessage="No clients match"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <label htmlFor="job-jobNo" className="text-xs text-slate-600">
+                      Job number <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      id="job-jobNo"
+                      type="text"
+                      value={jobForm.jobNo}
+                      onChange={(e) =>
+                        setJobForm((prev) => ({ ...prev, jobNo: e.target.value }))
+                      }
+                      placeholder="e.g. JOB-2025-001"
+                      maxLength={50}
+                      required
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <label htmlFor="job-orderNo" className="text-xs text-slate-600">
+                      Order number
+                    </label>
+                    <input
+                      id="job-orderNo"
+                      type="text"
+                      value={jobForm.orderNo}
+                      onChange={(e) =>
+                        setJobForm((prev) => ({ ...prev, orderNo: e.target.value }))
+                      }
+                      placeholder="e.g. ORD-12345"
+                      maxLength={50}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                    />
+                  </div>
+                </div>
+              </OrderInfoSubsection>
+
+              <OrderInfoSubsection title="Product & handling">
+                <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="flex flex-col gap-0.5">
+                    <label
+                      htmlFor="job-categoryId"
+                      className="text-xs text-slate-600"
+                    >
+                      Category <span className="text-red-500">*</span>
+                    </label>
+                    <select
+                      id="job-categoryId"
+                      value={
+                        showCategoryManage ? "__manage__" : String(jobForm.categoryId || "")
+                      }
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (v === "__manage__") {
+                          setShowCategoryManage(true);
+                        } else {
+                          setShowCategoryManage(false);
+                          setJobForm((prev) => ({
+                            ...prev,
+                            categoryId: v === "" ? 0 : parseInt(v, 10),
+                          }));
+                        }
+                      }}
+                      required={!showCategoryManage}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                    >
+                      <option value="">Select</option>
+                      {activeCategories.map((c) => (
+                        <option key={c.categoryId} value={c.categoryId}>
+                          {c.name} ({c.code})
+                        </option>
+                      ))}
+                      <option value="__manage__">Manage categories...</option>
+                    </select>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <label htmlFor="job-priority" className="text-xs text-slate-600">
+                      Priority
+                    </label>
+                    <select
+                      id="job-priority"
+                      value={jobForm.priority}
+                      onChange={(e) =>
+                        setJobForm((prev) => ({
+                          ...prev,
+                          priority: e.target.value
+                            ? (parseInt(e.target.value, 10) as 1 | 2 | 3)
+                            : "",
+                        }))
+                      }
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                    >
+                      <option value="">Select</option>
+                      <option value="1">1</option>
+                      <option value="2">2</option>
+                      <option value="3">3</option>
+                    </select>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <label
+                      htmlFor="job-pickupType"
+                      className="text-xs text-slate-600"
+                    >
+                      Pickup type
+                    </label>
+                    <select
+                      id="job-pickupType"
+                      value={jobForm.pickupType}
+                      onChange={(e) =>
+                        setJobForm((prev) => ({
+                          ...prev,
+                          pickupType: e.target.value as "" | "Pick Up" | "Delivery",
+                        }))
+                      }
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                    >
+                      <option value="">Select</option>
+                      <option value="Pick Up">Pick Up</option>
+                      <option value="Delivery">Delivery</option>
+                    </select>
+                  </div>
+                </div>
+              </OrderInfoSubsection>
+
+              <OrderInfoSubsection title="Schedule">
+                <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="flex flex-col gap-0.5">
+                    <label
+                      htmlFor="job-orderAt"
+                      className="text-xs text-slate-600"
+                    >
+                      Order date & time
+                    </label>
+                    <input
+                      id="job-orderAt"
+                      type="datetime-local"
+                      value={
+                        jobForm.orderAt
+                          ? new Date(jobForm.orderAt).toISOString().slice(0, 16)
+                          : ""
+                      }
+                      onChange={(e) =>
+                        setJobForm((prev) => ({
+                          ...prev,
+                          orderAt: e.target.value
+                            ? new Date(e.target.value).toISOString()
+                            : "",
+                        }))
+                      }
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <label
+                      htmlFor="job-estimateDelivery"
+                      className="text-xs text-slate-600"
+                    >
+                      Est. delivery
+                    </label>
+                    <input
+                      id="job-estimateDelivery"
+                      type="date"
+                      value={
+                        jobForm.estimateDelivery
+                          ? jobForm.estimateDelivery.slice(0, 10)
+                          : ""
+                      }
+                      onChange={(e) =>
+                        setJobForm((prev) => ({
+                          ...prev,
+                          estimateDelivery: e.target.value || "",
+                        }))
+                      }
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                    />
+                  </div>
+                </div>
+              </OrderInfoSubsection>
+
+              <OrderInfoSubsection title="Remarks">
+                <div className="grid grid-cols-1 gap-x-3 gap-y-4 md:grid-cols-2">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <label htmlFor="job-remarks" className="text-xs text-slate-600">
+                      Remarks
+                    </label>
+                    <input
+                      id="job-remarks"
+                      type="text"
+                      value={jobForm.remarks}
+                      onChange={(e) =>
+                        setJobForm((prev) => ({ ...prev, remarks: e.target.value }))
+                      }
+                      placeholder="Optional"
+                      maxLength={5000}
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                    />
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-2">
+                    <p className="text-xs text-slate-600">Original document (PDF)</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        id="job-originalFile"
+                        type="file"
+                        accept="application/pdf"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] ?? null;
+                          if (originalFilePreviewUrl) {
+                            URL.revokeObjectURL(originalFilePreviewUrl);
+                          }
+                          if (file) {
+                            setOriginalFile(file);
+                            setOriginalFilePreviewUrl(URL.createObjectURL(file));
+                          } else {
+                            setOriginalFile(null);
+                            setOriginalFilePreviewUrl(null);
+                          }
+                        }}
+                      />
+                      <label
+                        htmlFor="job-originalFile"
+                        className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        {originalFile ? "Replace file" : "Upload file"}
+                      </label>
+                      <button
+                        type="button"
+                        disabled={!originalFilePreviewUrl}
+                        onClick={() => {
+                          if (originalFilePreviewUrl) {
+                            window.open(
+                              originalFilePreviewUrl,
+                              "_blank",
+                              "noopener,noreferrer"
+                            );
+                          }
+                        }}
+                        className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        View file
+                      </button>
+                    </div>
+                    <p className="truncate text-xs text-slate-500" title={originalFile?.name}>
+                      {originalFile?.name ?? "No file selected"}
+                    </p>
+                  </div>
+                </div>
+              </OrderInfoSubsection>
+            </OrderInfoGroupList>
 
             {/* 대분류 선택 옵션 중 "카테고리 관리" 선택 시에만 표시 */}
             {showCategoryManage && (

@@ -1,0 +1,204 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { ChevronDown } from "lucide-react";
+
+export type SearchableSelectOption = {
+  value: number;
+  label: string;
+};
+
+type SearchableSelectProps = {
+  id: string;
+  options: SearchableSelectOption[];
+  value: number;
+  onChange: (value: number) => void;
+  searchPlaceholder?: string;
+  emptyMessage?: string;
+  "aria-invalid"?: boolean;
+};
+
+export function SearchableSelect({
+  id,
+  options,
+  value,
+  onChange,
+  searchPlaceholder = "Search…",
+  emptyMessage = "No matches",
+  "aria-invalid": ariaInvalid,
+}: SearchableSelectProps) {
+  const listboxId = useId();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [highlightIndex, setHighlightIndex] = useState(0);
+
+  const selected = useMemo(
+    () => options.find((o) => o.value === value),
+    [options, value]
+  );
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((o) => o.label.toLowerCase().includes(q));
+  }, [options, query]);
+
+  useEffect(() => {
+    if (!open) return;
+    setHighlightIndex(0);
+    const t = requestAnimationFrame(() => searchInputRef.current?.focus());
+    return () => cancelAnimationFrame(t);
+  }, [open]);
+
+  useEffect(() => {
+    if (highlightIndex >= filtered.length) {
+      setHighlightIndex(Math.max(0, filtered.length - 1));
+    }
+  }, [filtered.length, highlightIndex]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => {
+      if (!containerRef.current?.contains(e.target as Node)) {
+        setOpen(false);
+        setQuery("");
+      }
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, [open]);
+
+  const choose = useCallback(
+    (v: number) => {
+      onChange(v);
+      setOpen(false);
+      setQuery("");
+    },
+    [onChange]
+  );
+
+  const onKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (!open) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setOpen(false);
+        setQuery("");
+        return;
+      }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setHighlightIndex((i) =>
+          filtered.length ? Math.min(i + 1, filtered.length - 1) : 0
+        );
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setHighlightIndex((i) => (filtered.length ? Math.max(i - 1, 0) : 0));
+        return;
+      }
+      if (e.key === "Enter" && filtered.length > 0) {
+        e.preventDefault();
+        const opt = filtered[highlightIndex];
+        if (opt) choose(opt.value);
+      }
+    },
+    [open, filtered, highlightIndex, choose]
+  );
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        id={id}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={open ? listboxId : undefined}
+        aria-invalid={ariaInvalid}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (!open && (e.key === "ArrowDown" || e.key === "Enter")) {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+        className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-left text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
+      >
+        <span className={selected ? "" : "text-slate-400"}>
+          {selected?.label ?? "Select client"}
+        </span>
+        <ChevronDown
+          className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${open ? "rotate-180" : ""}`}
+          aria-hidden
+        />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 right-0 z-50 mt-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
+          <div className="border-b border-slate-100 p-1.5">
+            <input
+              ref={searchInputRef}
+              type="search"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setHighlightIndex(0);
+              }}
+              onKeyDown={onKeyDown}
+              placeholder={searchPlaceholder}
+              autoComplete="off"
+              aria-autocomplete="list"
+              aria-controls={listboxId}
+              className="w-full rounded-md border border-slate-200 px-2 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
+            />
+          </div>
+          <ul
+            id={listboxId}
+            role="listbox"
+            aria-label="Options"
+            className="max-h-48 overflow-y-auto py-1"
+          >
+            {filtered.length === 0 ? (
+              <li className="px-2.5 py-2 text-sm text-slate-500">
+                {emptyMessage}
+              </li>
+            ) : (
+              filtered.map((opt, idx) => {
+                const isSelected = opt.value === value;
+                const isActive = idx === highlightIndex;
+                return (
+                  <li key={opt.value} role="presentation">
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      id={`${listboxId}-opt-${opt.value}`}
+                      className={`flex w-full px-2.5 py-1.5 text-left text-sm ${
+                        isActive ? "bg-slate-100" : ""
+                      } ${isSelected ? "font-medium text-[#0070ba]" : "text-slate-900"}`}
+                      onMouseEnter={() => setHighlightIndex(idx)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => choose(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  </li>
+                );
+              })
+            )}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}

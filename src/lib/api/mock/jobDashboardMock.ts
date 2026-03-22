@@ -320,14 +320,43 @@ export function getJobsMock(
       return jp === p;
     });
   }
-  // Keyword: Job No or Order No only (no remarks)
+  // Keyword + keywordField (생략 시 기존처럼 전 필드 OR 매칭)
   if (params?.keyword?.trim()) {
-    const k = params.keyword.trim().toLowerCase();
-    filtered = filtered.filter(
-      (j) =>
-        j.jobNo?.toLowerCase().includes(k) ||
-        (j.orderNo != null && String(j.orderNo).toLowerCase().includes(k))
-    );
+    const raw = params.keyword.trim();
+    const k = raw.toLowerCase();
+    const bayFromPhrase = raw.match(/(?:^|\s)bay\s*(?:no\.?|number\.?|#)?\s*(\d+)/i)?.[1];
+    const field = params.keywordField;
+    if (field === "jobNo") {
+      filtered = filtered.filter((j) => j.jobNo?.toLowerCase().includes(k));
+    } else if (field === "orderNo") {
+      filtered = filtered.filter(
+        (j) => j.orderNo != null && String(j.orderNo).toLowerCase().includes(k)
+      );
+    } else if (field === "bay") {
+      filtered = filtered.filter(
+        (j) =>
+          j.bayNumber != null &&
+          (String(j.bayNumber).toLowerCase().includes(k) ||
+            (bayFromPhrase != null && String(j.bayNumber) === bayFromPhrase))
+      );
+    } else if (field === "clientName") {
+      filtered = filtered.filter((j) =>
+        `Client ${j.clientId}`.toLowerCase().includes(k)
+      );
+    } else {
+      filtered = filtered.filter((j) => {
+        const clientLabel = `Client ${j.clientId}`.toLowerCase();
+        const jobOrder =
+          j.jobNo?.toLowerCase().includes(k) ||
+          (j.orderNo != null && String(j.orderNo).toLowerCase().includes(k));
+        const client = clientLabel.includes(k);
+        const bay =
+          j.bayNumber != null &&
+          (String(j.bayNumber).toLowerCase().includes(k) ||
+            (bayFromPhrase != null && String(j.bayNumber) === bayFromPhrase));
+        return jobOrder || client || bay;
+      });
+    }
   }
 
   const priorityOrder = (p: string | undefined): number => {

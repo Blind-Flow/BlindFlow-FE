@@ -39,6 +39,7 @@ function buildListQuery(params?: OfficeJobListRequest): string {
   if (params?.category != null) searchParams.set('category', params.category);
   if (params?.priority != null) searchParams.set('priority', params.priority);
   if (params?.keyword != null) searchParams.set('keyword', params.keyword);
+  if (params?.keywordField != null) searchParams.set('keywordField', params.keywordField);
   if (params?.bayNumber != null) searchParams.set('bayNumber', String(params.bayNumber));
   if (params?.dueStartDate != null) searchParams.set('dueStartDate', params.dueStartDate);
   if (params?.dueEndDate != null) searchParams.set('dueEndDate', params.dueEndDate);

@@ -61,6 +61,9 @@ export interface TemplateDetailForGrid {
 // Office Job 대시보드 — 리스트/상세/수정/상태
 // =============================================================================
 
+/** GET /office/jobs — keyword 검색 대상 (keyword와 함께 사용) */
+export type JobListKeywordField = "jobNo" | "orderNo" | "bay" | "clientName";
+
 /** GET /office/jobs 쿼리 파라미터 */
 export interface OfficeJobListRequest {
   status?: string[];
@@ -68,6 +71,8 @@ export interface OfficeJobListRequest {
   category?: string;
   priority?: string;
   keyword?: string;
+  /** keyword가 적용될 필드. 생략 시 백엔드 기본(또는 전체 검색) 처리 */
+  keywordField?: JobListKeywordField;
   bayNumber?: number;
   dueStartDate?: string; // ISO 8601 date
   dueEndDate?: string; // ISO 8601 date

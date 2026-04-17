@@ -1,6 +1,7 @@
 # See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 
-# dependencies
+# dependencies (루트·하위 어디든 이름이 node_modules인 폴더 무시)
+node_modules/
 /node_modules
 /.pnp
 .pnp.*
@@ -14,8 +15,13 @@
 /coverage
 
 # next.js
+.next/
 /.next/
+out/
 /out/
+
+# turbopack / 기타 캐시
+.turbo/
 
 # production
 /build

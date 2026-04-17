@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { OfficeAuthDock } from "./_components/OfficeAuthDock";
 import { OfficeHeaderBrand } from "./_components/OfficeHeaderBrand";
 
 // Tab visibility by role (to apply when auth is integrated):
@@ -12,7 +13,7 @@ export default function OfficeLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-h-screen bg-[#FFFFFF] text-slate-900">
+    <div className="flex min-h-screen flex-col bg-[#FFFFFF] text-slate-900">
       <header className="border-b border-slate-200 bg-white px-4 py-3 md:px-6">
         <div className="flex items-center justify-between gap-4">
           <OfficeHeaderBrand />
@@ -50,7 +51,8 @@ export default function OfficeLayout({
           </nav>
         </div>
       </header>
-      <main className="px-4 py-6 md:px-6">{children}</main>
+      <main className="flex-1 px-4 py-6 md:px-6">{children}</main>
+      <OfficeAuthDock />
     </div>
   );
 }

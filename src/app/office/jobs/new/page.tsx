@@ -9,11 +9,13 @@ import {
   updateCategory,
   deleteCategory,
 } from "@/lib/api/categories";
+import { getClients } from "@/lib/api/clients";
 import type {
   CategoryResponse,
   CategoryCreateRequest,
   CategoryUpdateRequest,
 } from "@/types/category";
+import type { ClientResponse } from "@/types/client";
 import type {
   JobCreateRequest,
   SectionCreateDto,
@@ -46,15 +48,9 @@ interface SectionFormItem {
   stepWorkstations: StepWorkstationRow[];
 }
 
-/** Mock client list (for clientId selection) */
-const MOCK_CLIENTS = [
-  { id: 1, name: "Client A" },
-  { id: 2, name: "Client B" },
-  { id: 3, name: "Client C" },
-];
-
 export default function JobNewPage() {
   const [categories, setCategories] = useState<CategoryResponse[]>([]);
+  const [clients, setClients] = useState<ClientResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [originalFile, setOriginalFile] = useState<File | null>(null);
@@ -72,7 +68,7 @@ export default function JobNewPage() {
     orderAt: string;
     estimateDelivery: string;
   }>({
-    clientId: MOCK_CLIENTS[0]?.id ?? 1,
+    clientId: 0,
     categoryId: 0,
     jobNo: "",
     orderNo: "",
@@ -90,8 +86,12 @@ export default function JobNewPage() {
   const { options: workstationOptions, isLoading: workstationLoading } = useWorkstationOptions();
 
   const clientSelectOptions = useMemo(
-    () => MOCK_CLIENTS.map((c) => ({ value: c.id, label: c.name })),
-    []
+    () =>
+      clients.map((c) => ({
+        value: c.clientId,
+        label: c.name || c.code,
+      })),
+    [clients]
   );
 
   // Category 추가 폼
@@ -123,9 +123,22 @@ export default function JobNewPage() {
     }
   }, []);
 
+  const loadClients = useCallback(async () => {
+    try {
+      const res = await getClients({ page: 0, size: 100 });
+      setClients(res.content ?? []);
+    } catch {
+      setClients([]);
+    }
+  }, []);
+
   useEffect(() => {
     loadCategories();
   }, [loadCategories]);
+
+  useEffect(() => {
+    loadClients();
+  }, [loadClients]);
 
   useEffect(() => {
     getTemplateList()
@@ -155,6 +168,15 @@ export default function JobNewPage() {
       }));
     }
   }, [activeCategories, jobForm.categoryId]);
+
+  useEffect(() => {
+    if (clients.length > 0 && jobForm.clientId === 0) {
+      setJobForm((prev) => ({
+        ...prev,
+        clientId: clients[0].clientId,
+      }));
+    }
+  }, [clients, jobForm.clientId]);
 
   const handleAddCategory = useCallback(
     async (e: React.FormEvent) => {

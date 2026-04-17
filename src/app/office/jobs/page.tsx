@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -12,17 +12,13 @@ import {
   ChevronDown,
   ChevronsUpDown,
   ExternalLink,
-  X,
 } from "lucide-react";
 import { getJobs } from "@/lib/api/jobs";
-import { searchClients, getClient } from "@/lib/api/clients";
 import { getCategoryList } from "@/lib/api/categories";
-import type { JobSummaryResponse } from "@/types/job";
-import type { ClientResponse } from "@/types/client";
+import type { JobListKeywordField, JobSummaryResponse } from "@/types/job";
 import type { CategoryResponse } from "@/types/category";
 
 const PAGE_SIZE = 20;
-const CLIENT_SEARCH_SIZE = 20;
 type SortDir = "asc" | "desc";
 type SortBy = "createdAt" | "orderAt" | "jobNo" | "estimateDelivery" | "confirmAt" | "priority";
 
@@ -39,21 +35,32 @@ const PRIORITY_OPTIONS: { value: string; label: string }[] = [
   { value: "LOW", label: "Low" },
 ];
 
+const KEYWORD_FIELD_OPTIONS: { value: JobListKeywordField; label: string }[] = [
+  { value: "jobNo", label: "Job No." },
+  { value: "orderNo", label: "Order No." },
+  { value: "bay", label: "Bay" },
+  { value: "clientName", label: "Client" },
+];
+
+const KEYWORD_PLACEHOLDER: Record<JobListKeywordField, string> = {
+  jobNo: "Search Job No…",
+  orderNo: "Search Order No…",
+  bay: "Bay number or e.g. Bay 3",
+  clientName: "Search Client…",
+};
+
 export default function OfficeJobsListPage() {
   const [page, setPage] = useState(0);
   const [sortBy, setSortBy] = useState<SortBy>("priority");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [priorityFilter, setPriorityFilter] = useState<string>("");
-  const [clientIdFilter, setClientIdFilter] = useState<number | "">("");
-  const [selectedClientName, setSelectedClientName] = useState<string>("");
-  const [clientSearchQuery, setClientSearchQuery] = useState("");
-  const [clientSearchResults, setClientSearchResults] = useState<ClientResponse[]>([]);
-  const [clientSearchOpen, setClientSearchOpen] = useState(false);
-  const clientSearchRef = useRef<HTMLDivElement>(null);
   const [categoryFilter, setCategoryFilter] = useState<number | "">("");
   const [keyword, setKeyword] = useState("");
+  const [keywordField, setKeywordField] = useState<JobListKeywordField>("jobNo");
   const [appliedKeyword, setAppliedKeyword] = useState("");
+  const [appliedKeywordField, setAppliedKeywordField] =
+    useState<JobListKeywordField>("jobNo");
   const [data, setData] = useState<{
     content: JobSummaryResponse[];
     totalPages: number;
@@ -66,28 +73,6 @@ export default function OfficeJobsListPage() {
   const [categoryOptions, setCategoryOptions] = useState<CategoryResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  // Load selected client name when clientIdFilter is set (e.g. after refresh)
-  useEffect(() => {
-    if (clientIdFilter === "" || selectedClientName !== "") return;
-    getClient(Number(clientIdFilter))
-      .then((c) => c && setSelectedClientName(c.name))
-      .catch(() => {});
-  }, [clientIdFilter, selectedClientName]);
-
-  // Debounced client search
-  useEffect(() => {
-    if (!clientSearchQuery.trim()) {
-      setClientSearchResults([]);
-      return;
-    }
-    const t = setTimeout(() => {
-      searchClients({ q: clientSearchQuery.trim(), page: 0, size: CLIENT_SEARCH_SIZE })
-        .then((res) => setClientSearchResults(res.content))
-        .catch(() => setClientSearchResults([]));
-    }, 300);
-    return () => clearTimeout(t);
-  }, [clientSearchQuery]);
 
   useEffect(() => {
     getCategoryList()
@@ -105,9 +90,9 @@ export default function OfficeJobsListPage() {
       sortDir,
       status: statusFilter ? [statusFilter] : undefined,
       priority: priorityFilter || undefined,
-      clientId: clientIdFilter !== "" ? Number(clientIdFilter) : undefined,
       category: categoryFilter !== "" ? String(categoryFilter) : undefined,
       keyword: appliedKeyword.trim() || undefined,
+      keywordField: appliedKeyword.trim() ? appliedKeywordField : undefined,
     })
       .then((res) => {
         setData({
@@ -124,7 +109,16 @@ export default function OfficeJobsListPage() {
         setError(err instanceof Error ? err.message : "Failed to load jobs.");
       })
       .finally(() => setLoading(false));
-  }, [page, sortBy, sortDir, statusFilter, priorityFilter, clientIdFilter, categoryFilter, appliedKeyword]);
+  }, [
+    page,
+    sortBy,
+    sortDir,
+    statusFilter,
+    priorityFilter,
+    categoryFilter,
+    appliedKeyword,
+    appliedKeywordField,
+  ]);
 
   const handleSort = (field: SortBy) => {
     if (sortBy === field) {
@@ -136,37 +130,9 @@ export default function OfficeJobsListPage() {
     setPage(0);
   };
 
-  const selectClient = useCallback((c: ClientResponse) => {
-    setClientIdFilter(c.clientId);
-    setSelectedClientName(c.name);
-    setClientSearchQuery("");
-    setClientSearchResults([]);
-    setClientSearchOpen(false);
-    setPage(0);
-  }, []);
-
-  const clearClientFilter = useCallback(() => {
-    setClientIdFilter("");
-    setSelectedClientName("");
-    setClientSearchQuery("");
-    setClientSearchResults([]);
-    setClientSearchOpen(false);
-    setPage(0);
-  }, []);
-
-  // Click outside to close client search dropdown
-  useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (clientSearchRef.current && !clientSearchRef.current.contains(e.target as Node)) {
-        setClientSearchOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, []);
-
   const applyFilters = () => {
     setAppliedKeyword(keyword);
+    setAppliedKeywordField(keywordField);
     setPage(0);
   };
 
@@ -255,7 +221,10 @@ export default function OfficeJobsListPage() {
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
             Jobs
           </h1>
-          <p className="mt-1 text-sm text-slate-500">
+          <p className="mt-1 max-w-xl text-sm leading-relaxed text-slate-500">
+            Dashboard for jobs currently in progress.
+          </p>
+          <p className="mt-2 text-sm text-slate-500">
             Total {totalElements}
           </p>
         </div>
@@ -312,68 +281,6 @@ export default function OfficeJobsListPage() {
             ))}
           </select>
         </div>
-        <div className="min-w-[200px]" ref={clientSearchRef}>
-          <label htmlFor="filter-client" className="mb-1 block text-xs font-medium text-slate-600">
-            Client
-          </label>
-          <div className="relative">
-            {clientIdFilter !== "" ? (
-              <div className="flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-900">
-                <span className="min-w-0 flex-1 truncate">{selectedClientName || `#${clientIdFilter}`}</span>
-                <button
-                  type="button"
-                  onClick={clearClientFilter}
-                  className="shrink-0 rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-700"
-                  aria-label="Clear client filter"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            ) : (
-              <>
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-                <input
-                  id="filter-client"
-                  type="text"
-                  placeholder="Search client by name or code..."
-                  value={clientSearchQuery}
-                  onChange={(e) => {
-                    setClientSearchQuery(e.target.value);
-                    setClientSearchOpen(true);
-                  }}
-                  onFocus={() => clientSearchQuery && setClientSearchOpen(true)}
-                  className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-                  aria-label="Search client"
-                />
-                {clientSearchOpen && clientSearchResults.length > 0 && (
-                  <ul
-                    className="absolute left-0 right-0 top-full z-10 mt-1 max-h-60 overflow-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
-                    role="listbox"
-                  >
-                    {clientSearchResults.map((c) => (
-                      <li
-                        key={c.clientId}
-                        role="option"
-                        className="cursor-pointer px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
-                        onClick={() => selectClient(c)}
-                      >
-                        <span className="font-medium">{c.name}</span>
-                        {c.code ? (
-                          <span className="ml-2 text-slate-500">{c.code}</span>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {clientSearchOpen && clientSearchQuery.trim() && clientSearchResults.length === 0 && (
-                  <div className="absolute left-0 right-0 top-full z-10 mt-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-500 shadow-lg">
-                    No clients found.
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </div>
         <div className="min-w-[160px]">
           <label htmlFor="filter-category" className="mb-1 block text-xs font-medium text-slate-600">
             Category
@@ -395,22 +302,35 @@ export default function OfficeJobsListPage() {
             ))}
           </select>
         </div>
-        <div className="min-w-[200px]">
-          <label htmlFor="filter-keyword" className="mb-1 block text-xs font-medium text-slate-600">
-            Job No / Order No
-          </label>
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-            <input
-              id="filter-keyword"
-              type="search"
-              placeholder="Search by Job No or Order No"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && applyFilters()}
-              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-              aria-label="Search by Job No or Order No"
-            />
+        <div className="min-w-[280px] flex-1 basis-[260px]">
+          <span className="mb-1 block text-xs font-medium text-slate-600">Keyword</span>
+          <div className="flex gap-2">
+            <select
+              id="filter-keyword-field"
+              value={keywordField}
+              onChange={(e) => setKeywordField(e.target.value as JobListKeywordField)}
+              className="w-[min(100%,9.5rem)] shrink-0 rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+              aria-label="Keyword search field"
+            >
+              {KEYWORD_FIELD_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <div className="relative min-w-0 flex-1">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
+              <input
+                id="filter-keyword"
+                type="search"
+                placeholder={KEYWORD_PLACEHOLDER[keywordField]}
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && applyFilters()}
+                className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+                aria-label={`Search by ${KEYWORD_FIELD_OPTIONS.find((o) => o.value === keywordField)?.label ?? "keyword"}`}
+              />
+            </div>
           </div>
         </div>
         <button
@@ -427,7 +347,7 @@ export default function OfficeJobsListPage() {
           <Briefcase className="mx-auto h-12 w-12 text-slate-400" />
           <p className="mt-3 font-medium text-slate-700">No jobs yet</p>
           <p className="mt-1 text-sm text-slate-500">
-            {statusFilter || priorityFilter || clientIdFilter || categoryFilter || appliedKeyword
+            {statusFilter || priorityFilter || categoryFilter || appliedKeyword
               ? "No jobs match your filters. Try changing or clearing filters."
               : "Create your first job."}
           </p>

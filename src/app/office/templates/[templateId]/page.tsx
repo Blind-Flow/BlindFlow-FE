@@ -5,22 +5,8 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Pencil, PowerOff } from "lucide-react";
 import { getTemplateDetail, deleteTemplate } from "@/lib/api/templates";
-import type {
-  TemplateDetailDto,
-  TemplateFieldDto,
-  TemplateFieldType,
-} from "@/types/template";
+import type { TemplateDetailDto, TemplateFieldDto } from "@/types/template";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
-
-const FIELD_TYPE_LABELS: Record<TemplateFieldType, string> = {
-  TEXT: "Text",
-  TEXTAREA: "Textarea",
-  NUMBER: "Number",
-  DATE: "Date",
-  SELECT: "Select",
-  CHECKBOX: "Checkbox",
-  RADIO: "Radio",
-};
 
 function formatDate(iso: string) {
   try {
@@ -43,10 +29,6 @@ function FieldRow({
   field: TemplateFieldDto;
   index: number;
 }) {
-  const typeLabel =
-    field.type != null
-      ? FIELD_TYPE_LABELS[field.type]
-      : FIELD_TYPE_LABELS.TEXT;
   return (
     <div className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm shadow-sm">
       <div className="flex flex-wrap items-center gap-2">
@@ -59,9 +41,6 @@ function FieldRow({
             ({field.options.placeholder})
           </span>
         )}
-        <span className="rounded bg-slate-200 px-1.5 py-0.5 text-xs text-slate-600">
-          {typeLabel}
-        </span>
         {field.options.required && (
           <span className="text-xs text-red-600">Required</span>
         )}

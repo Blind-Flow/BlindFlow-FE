@@ -17,6 +17,11 @@ import type {
 } from "@/types/job";
 import type { ClientResponse } from "@/types/client";
 import type { CategoryResponse } from "@/types/category";
+import JobHistoryTablePanel from "../history/_components/JobHistoryTablePanel";
+import {
+  OrderInfoGroupList,
+  OrderInfoSubsection,
+} from "@/app/office/_components/OrderInfoSubsection";
 
 type StatusOption = {
   value: string;
@@ -140,7 +145,7 @@ export default function JobDetailPage() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   /** Job detail content view: Section (items only) vs Section Steps (공정 단계 타임라인) */
-  const [detailView, setDetailView] = useState<"section" | "steps">("section");
+  const [detailView, setDetailView] = useState<"section" | "steps" | "history">("section");
   const originalFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -555,47 +560,6 @@ export default function JobDetailPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <input
-              ref={originalFileInputRef}
-              type="file"
-              accept="application/pdf"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0] ?? null;
-                if (originalFilePreviewUrl) {
-                  URL.revokeObjectURL(originalFilePreviewUrl);
-                }
-                if (file) {
-                  setOriginalFile(file);
-                  setOriginalFilePreviewUrl(URL.createObjectURL(file));
-                } else {
-                  setOriginalFile(null);
-                  setOriginalFilePreviewUrl(null);
-                }
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => originalFileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              {originalFile ? "Replace file" : "Upload file"}
-            </button>
-            <button
-              type="button"
-              disabled={!originalFilePreviewUrl}
-              onClick={() => {
-                if (originalFilePreviewUrl) {
-                  window.open(originalFilePreviewUrl, "_blank", "noopener,noreferrer");
-                }
-              }}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              View file
-            </button>
-            <span className="text-xs text-slate-500">
-              {originalFile?.name ?? "No file selected"}
-            </span>
             <button
               type="button"
               onClick={openStatusModal}
@@ -621,204 +585,276 @@ export default function JobDetailPage() {
 
         <form onSubmit={handleSubmitContent} className="space-y-6">
         {/* Job info (summary + editable fields) */}
-        <section className="rounded-xl border-2 border-slate-300 bg-white p-4 shadow-sm">
-          <h2 className="mb-3 text-xs font-medium uppercase tracking-wide text-slate-500">
+        <section className="rounded-xl border-2 border-slate-300 bg-white p-3 shadow-sm">
+          <h2 className="text-xs font-medium uppercase tracking-wide text-slate-500">
             Order info
           </h2>
-          <div className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
-            <div className="relative flex flex-col gap-0.5" ref={clientSelectRef}>
-              <p className="text-xs text-slate-600">Client (code or name)</p>
-              {selectedClient && !clientSearchOpen ? (
-                <div className="flex items-center gap-2 rounded-lg border-2 border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-900">
-                  <span className="flex-1 font-medium">
-                    {selectedClient.code} — {selectedClient.name}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setClientSearchOpen(true)}
-                    className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-700"
-                    aria-label="Change client"
-                  >
-                    <ChevronDown className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedClient(null);
-                      setClientIdValue("");
-                      setClientSearchQuery("");
-                      setClientSearchOpen(true);
-                    }}
-                    className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-700"
-                    aria-label="Clear client"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
+          <OrderInfoGroupList framed={false}>
+            <OrderInfoSubsection title="Identification">
+              <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="relative flex flex-col gap-0.5" ref={clientSelectRef}>
+                  <p className="text-xs text-slate-600">Client (code or name)</p>
+                  {selectedClient && !clientSearchOpen ? (
+                    <div className="flex items-center gap-2 rounded-lg border-2 border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-900">
+                      <span className="flex-1 font-medium">
+                        {selectedClient.code} — {selectedClient.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setClientSearchOpen(true)}
+                        className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-700"
+                        aria-label="Change client"
+                      >
+                        <ChevronDown className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedClient(null);
+                          setClientIdValue("");
+                          setClientSearchQuery("");
+                          setClientSearchOpen(true);
+                        }}
+                        className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-700"
+                        aria-label="Clear client"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <input
+                        type="text"
+                        value={clientSearchQuery}
+                        onChange={(e) => setClientSearchQuery(e.target.value)}
+                        onFocus={() => setClientSearchOpen(true)}
+                        placeholder="Search by client code or name"
+                        className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
+                        autoComplete="off"
+                      />
+                      {clientSearchOpen && (
+                        <div className="absolute z-10 mt-1 max-h-60 w-full min-w-[200px] overflow-auto rounded-lg border-2 border-slate-300 bg-white py-1 shadow-lg">
+                          {clientSearchLoading ? (
+                            <div className="flex items-center justify-center gap-2 px-3 py-4 text-sm text-slate-500">
+                              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                              Searching…
+                            </div>
+                          ) : clientSearchResults.length === 0 ? (
+                            <div className="px-3 py-4 text-sm text-slate-500">
+                              No clients found. Try another search.
+                            </div>
+                          ) : (
+                            <ul className="py-0">
+                              {clientSearchResults.map((c) => (
+                                <li key={c.clientId}>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedClient({
+                                        clientId: c.clientId,
+                                        code: c.code,
+                                        name: c.name,
+                                      });
+                                      setClientIdValue(String(c.clientId));
+                                      setClientSearchQuery("");
+                                      setClientSearchOpen(false);
+                                    }}
+                                    className="w-full px-3 py-2 text-left text-sm hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
+                                  >
+                                    <span className="font-medium text-slate-900">
+                                      {c.code}
+                                    </span>
+                                    <span className="ml-2 text-slate-600">
+                                      {c.name}
+                                    </span>
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
-              ) : (
-                <>
+                <div className="flex flex-col gap-0.5">
+                  <p className="text-xs text-slate-600">Job number</p>
                   <input
                     type="text"
-                    value={clientSearchQuery}
-                    onChange={(e) => setClientSearchQuery(e.target.value)}
-                    onFocus={() => setClientSearchOpen(true)}
-                    placeholder="Search by client code or name"
+                    value={jobNoValue}
+                    onChange={(e) => setJobNoValue(e.target.value)}
+                    placeholder="e.g. JOB-2025-001"
                     className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
-                    autoComplete="off"
                   />
-                  {clientSearchOpen && (
-                    <div className="absolute z-10 mt-1 max-h-60 w-full min-w-[200px] overflow-auto rounded-lg border-2 border-slate-300 bg-white py-1 shadow-lg">
-                      {clientSearchLoading ? (
-                        <div className="flex items-center justify-center gap-2 px-3 py-4 text-sm text-slate-500">
-                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                          Searching…
-                        </div>
-                      ) : clientSearchResults.length === 0 ? (
-                        <div className="px-3 py-4 text-sm text-slate-500">
-                          No clients found. Try another search.
-                        </div>
-                      ) : (
-                        <ul className="py-0">
-                          {clientSearchResults.map((c) => (
-                            <li key={c.clientId}>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedClient({
-                                    clientId: c.clientId,
-                                    code: c.code,
-                                    name: c.name,
-                                  });
-                                  setClientIdValue(String(c.clientId));
-                                  setClientSearchQuery("");
-                                  setClientSearchOpen(false);
-                                }}
-                                className="w-full px-3 py-2 text-left text-sm hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
-                              >
-                                <span className="font-medium text-slate-900">
-                                  {c.code}
-                                </span>
-                                <span className="ml-2 text-slate-600">
-                                  {c.name}
-                                </span>
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <p className="text-xs text-slate-600">Category</p>
-              <select
-                value={categoryIdValue}
-                onChange={(e) => setCategoryIdValue(e.target.value)}
-                className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
-              >
-                <option value="">Select category</option>
-                {categoryList.map((cat) => (
-                  <option key={cat.categoryId} value={cat.categoryId}>
-                    {cat.code} — {cat.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <p className="text-xs text-slate-600">Job number</p>
-              <input
-                type="text"
-                value={jobNoValue}
-                onChange={(e) => setJobNoValue(e.target.value)}
-                placeholder="e.g. JOB-2025-001"
-                className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
-              />
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <p className="text-xs text-slate-600">Order number</p>
-              <input
-                type="text"
-                value={orderNoValue}
-                onChange={(e) => setOrderNoValue(e.target.value)}
-                placeholder="e.g. ORD-12345"
-                className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
-              />
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <p className="text-xs text-slate-600">Priority</p>
-              <select
-                value={priorityValue}
-                onChange={(e) => setPriorityValue(e.target.value)}
-                className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
-              >
-                <option value="">Select</option>
-                <option value="urgent">Urgent</option>
-                <option value="normal">Normal</option>
-                <option value="low">Low</option>
-              </select>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <p className="text-xs text-slate-600">Pickup type</p>
-              <select
-                id="job-pickupType"
-                value={pickupType}
-                onChange={(e) => setPickupType(e.target.value)}
-                className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
-              >
-                <option value="">Select</option>
-                <option value="Delivery">Delivery</option>
-                <option value="PickUp">Pick up</option>
-              </select>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <p className="text-xs text-slate-600">Order date & time</p>
-              <input
-                type="datetime-local"
-                step="60"
-                value={orderAtValue}
-                onChange={(e) => setOrderAtValue(e.target.value)}
-                className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
-              />
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <p className="text-xs text-slate-600">Est. delivery</p>
-              <input
-                type="text"
-                value={estimateDeliveryValue}
-                onChange={(e) => setEstimateDeliveryValue(e.target.value)}
-                placeholder="e.g. 2026-03-20"
-                className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
-              />
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <p className="text-xs text-slate-600">Confirmed at (read-only)</p>
-              <div className="rounded-lg border-2 border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
-                {formatDisplayDateTime(job.confirmAt)}
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <p className="text-xs text-slate-600">Order number</p>
+                  <input
+                    type="text"
+                    value={orderNoValue}
+                    onChange={(e) => setOrderNoValue(e.target.value)}
+                    placeholder="e.g. ORD-12345"
+                    className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
+                  />
+                </div>
               </div>
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <p className="text-xs text-slate-600">Bay</p>
-              <input
-                type="number"
-                value={bayNumberValue}
-                onChange={(e) => setBayNumberValue(e.target.value)}
-                className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
-              />
-            </div>
-            <div className="flex flex-col gap-0.5 sm:col-span-2 lg:col-span-3">
-              <p className="text-xs text-slate-600">Remarks</p>
-              <textarea
-                id="job-remarks"
-                value={remarks}
-                onChange={(e) => setRemarks(e.target.value)}
-                rows={3}
-                placeholder="Notes for this job (optional)"
-                className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
-              />
-            </div>
-          </div>
+            </OrderInfoSubsection>
+
+            <OrderInfoSubsection title="Product & handling">
+              <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="flex flex-col gap-0.5">
+                  <p className="text-xs text-slate-600">Category</p>
+                  <select
+                    value={categoryIdValue}
+                    onChange={(e) => setCategoryIdValue(e.target.value)}
+                    className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
+                  >
+                    <option value="">Select category</option>
+                    {categoryList.map((cat) => (
+                      <option key={cat.categoryId} value={cat.categoryId}>
+                        {cat.code} — {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <p className="text-xs text-slate-600">Priority</p>
+                  <select
+                    value={priorityValue}
+                    onChange={(e) => setPriorityValue(e.target.value)}
+                    className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
+                  >
+                    <option value="">Select</option>
+                    <option value="urgent">Urgent</option>
+                    <option value="normal">Normal</option>
+                    <option value="low">Low</option>
+                  </select>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <p className="text-xs text-slate-600">Pickup type</p>
+                  <select
+                    id="job-pickupType"
+                    value={pickupType}
+                    onChange={(e) => setPickupType(e.target.value)}
+                    className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
+                  >
+                    <option value="">Select</option>
+                    <option value="Delivery">Delivery</option>
+                    <option value="PickUp">Pick up</option>
+                  </select>
+                </div>
+              </div>
+            </OrderInfoSubsection>
+
+            <OrderInfoSubsection title="Schedule & bay">
+              <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="flex flex-col gap-0.5">
+                  <p className="text-xs text-slate-600">Order date & time</p>
+                  <input
+                    type="datetime-local"
+                    step="60"
+                    value={orderAtValue}
+                    onChange={(e) => setOrderAtValue(e.target.value)}
+                    className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
+                  />
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <p className="text-xs text-slate-600">Est. delivery</p>
+                  <input
+                    type="text"
+                    value={estimateDeliveryValue}
+                    onChange={(e) => setEstimateDeliveryValue(e.target.value)}
+                    placeholder="e.g. 2026-03-20"
+                    className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
+                  />
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <p className="text-xs text-slate-600">Confirmed at (read-only)</p>
+                  <div className="rounded-lg border-2 border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                    {formatDisplayDateTime(job.confirmAt)}
+                  </div>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <p className="text-xs text-slate-600">Bay</p>
+                  <input
+                    type="number"
+                    value={bayNumberValue}
+                    onChange={(e) => setBayNumberValue(e.target.value)}
+                    className="w-full rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
+                  />
+                </div>
+              </div>
+            </OrderInfoSubsection>
+
+            <OrderInfoSubsection title="Remarks">
+              <div className="grid grid-cols-1 gap-x-3 gap-y-4 md:grid-cols-2">
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <p className="text-xs text-slate-600">Remarks</p>
+                  <textarea
+                    id="job-remarks"
+                    value={remarks}
+                    onChange={(e) => setRemarks(e.target.value)}
+                    rows={3}
+                    placeholder="Notes for this job (optional)"
+                    className="w-full min-h-[5.5rem] rounded-lg border-2 border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
+                  />
+                </div>
+                <div className="flex min-w-0 flex-col gap-2">
+                  <p className="text-xs text-slate-600">Original document (PDF)</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={originalFileInputRef}
+                      type="file"
+                      accept="application/pdf"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] ?? null;
+                        if (originalFilePreviewUrl) {
+                          URL.revokeObjectURL(originalFilePreviewUrl);
+                        }
+                        if (file) {
+                          setOriginalFile(file);
+                          setOriginalFilePreviewUrl(URL.createObjectURL(file));
+                        } else {
+                          setOriginalFile(null);
+                          setOriginalFilePreviewUrl(null);
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => originalFileInputRef.current?.click()}
+                      className="inline-flex items-center gap-2 rounded-lg border-2 border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      {originalFile ? "Replace file" : "Upload file"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!originalFilePreviewUrl}
+                      onClick={() => {
+                        if (originalFilePreviewUrl) {
+                          window.open(
+                            originalFilePreviewUrl,
+                            "_blank",
+                            "noopener,noreferrer"
+                          );
+                        }
+                      }}
+                      className="inline-flex items-center gap-2 rounded-lg border-2 border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      View file
+                    </button>
+                  </div>
+                  <p
+                    className="truncate text-xs text-slate-500"
+                    title={originalFile?.name}
+                  >
+                    {originalFile?.name ?? "No file selected"}
+                  </p>
+                </div>
+              </div>
+            </OrderInfoSubsection>
+          </OrderInfoGroupList>
         </section>
 
         {/* Section vs Section Steps view toggle */}
@@ -844,6 +880,17 @@ export default function JobDetailPage() {
             }`}
           >
             Section Steps
+          </button>
+          <button
+            type="button"
+            onClick={() => setDetailView("history")}
+            className={`rounded-lg border-2 px-4 py-2 text-sm font-medium transition-colors ${
+              detailView === "history"
+                ? "border-[#0070ba] bg-[#0070ba] text-white"
+                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            History
           </button>
         </div>
 
@@ -1047,6 +1094,24 @@ export default function JobDetailPage() {
                 })}
               </div>
             )}
+          </section>
+        )}
+
+        {/* History view: job-specific changes */}
+        {detailView === "history" && job && (
+          <section className="rounded-xl border-2 border-slate-300 bg-white p-4 shadow-sm">
+            <h2 className="mb-3 text-xs font-medium uppercase tracking-wide text-slate-500">
+              History
+            </h2>
+            <JobHistoryTablePanel
+              jobNo={job.jobNo ?? ""}
+              showChangedByFilter
+              showJobNoFilter={false}
+              enableItemNavigation={false}
+              pageSize={20}
+              showPagination
+              showJobNoColumn={false}
+            />
           </section>
         )}
 

@@ -10,7 +10,7 @@ import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 
 function formatDate(iso: string) {
   try {
-    return new Date(iso).toLocaleDateString("ko-KR", {
+    return new Date(iso).toLocaleDateString("en-US", {
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
@@ -185,9 +185,11 @@ export default function TemplateDetailPage() {
             <span className="text-slate-500">
               Created: {formatDate(detail.createdAt)}
             </span>
-            <span className="text-slate-500">
-              Updated: {formatDate(detail.updatedAt)}
-            </span>
+            {detail.updatedAt && (
+              <span className="text-slate-500">
+                Updated: {formatDate(detail.updatedAt)}
+              </span>
+            )}
           </div>
         </div>
         <div className="flex items-end justify-between gap-4">
@@ -232,7 +234,7 @@ export default function TemplateDetailPage() {
         ) : (
           <ul className="space-y-2">
             {detail.fields.map((field, index) => (
-              <li key={field.fieldId}>
+              <li key={`${field.fieldId}-${index}-${field.name}`}>
                 <FieldRow field={field} index={index} />
               </li>
             ))}
@@ -254,7 +256,7 @@ export default function TemplateDetailPage() {
                 wsId != null ? workstationNameById.get(wsId) ?? null : null;
               return (
                 <li
-                  key={step.stepId}
+                  key={`${step.stepId}-${index}-${step.name}`}
                   className="rounded-xl border border-slate-300 bg-white p-5 shadow-sm"
                 >
                   <div className="flex items-center gap-2">

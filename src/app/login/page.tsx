@@ -23,7 +23,7 @@ export default function LoginPage() {
       persistAuthTokens(result);
       router.push("/office/jobs");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "로그인에 실패했습니다.");
+      setError(e instanceof Error ? e.message : "Sign-in failed.");
     } finally {
       setLoading(false);
     }

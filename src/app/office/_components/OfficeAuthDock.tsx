@@ -36,8 +36,8 @@ export function OfficeAuthDock() {
           onClick={handleLogout}
           disabled={pending}
           className="flex h-11 w-11 items-center justify-center text-slate-600 transition-colors hover:bg-slate-50 hover:text-[#0070ba] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0070ba] focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50"
-          aria-label="로그아웃"
-          title="로그아웃"
+          aria-label="Log out"
+          title="Log out"
         >
           <LogOut className="h-5 w-5 shrink-0" aria-hidden />
         </button>

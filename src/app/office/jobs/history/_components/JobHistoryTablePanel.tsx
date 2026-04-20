@@ -256,9 +256,9 @@ export default function JobHistoryTablePanel({
               onChange={(e) => setSearchDraft(e.target.value)}
               placeholder={
                 showChangedByFilter && showJobNoFilter
-                  ? "e.g. 조앤 또는 JOB-0001"
+                  ? "e.g. Jane or JOB-0001"
                   : showChangedByFilter
-                    ? "e.g. 조앤"
+                    ? "e.g. Jane"
                     : "e.g. JOB-0001"
               }
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"

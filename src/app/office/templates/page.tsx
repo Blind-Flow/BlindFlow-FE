@@ -10,7 +10,7 @@ const PAGE_SIZE = 10;
 
 function formatDate(iso: string) {
   try {
-    return new Date(iso).toLocaleDateString("ko-KR", {
+    return new Date(iso).toLocaleDateString("en-US", {
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
@@ -23,6 +23,7 @@ function formatDate(iso: string) {
 export default function TemplatesListPage() {
   const [templates, setTemplates] = useState<TemplateSummaryDto[]>([]);
   const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -39,11 +40,14 @@ export default function TemplatesListPage() {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    getTemplateList({ page, size: PAGE_SIZE })
+    getTemplateList({ page: page - 1, size: PAGE_SIZE })
       .then((res) => {
         if (!cancelled) {
-          setTemplates(res.templates);
-          setTotalCount(res.totalCount);
+          setTemplates(res.content ?? []);
+          const te = res.totalElements ?? 0;
+          setTotalCount(te);
+          const tp = res.totalPages ?? 0;
+          setTotalPages(te === 0 ? 1 : Math.max(1, tp));
         }
       })
       .catch((err) => {
@@ -143,7 +147,6 @@ export default function TemplatesListPage() {
                 <tr className="border-b border-slate-300">
                   <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">#</th>
                   <th className="px-4 py-3 font-medium text-slate-700">Name</th>
-                  <th className="px-4 py-3 font-medium text-slate-700">Description</th>
                   <th className="px-4 py-3 font-medium text-slate-700">Status</th>
                   <th className="px-4 py-3 font-medium text-slate-700">Created</th>
                   <th className="w-0 px-4 py-3" aria-label="Actions" />
@@ -160,9 +163,6 @@ export default function TemplatesListPage() {
                     </td>
                     <td className="px-4 py-3 font-medium text-slate-900">
                       {t.name}
-                    </td>
-                    <td className="max-w-[200px] truncate px-4 py-3 text-slate-600">
-                      {t.description ?? "—"}
                     </td>
                     <td className="px-4 py-3">
                       <span
@@ -212,9 +212,8 @@ title="Go"
             </table>
           </div>
           {(() => {
-            const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
-            const start = (page - 1) * PAGE_SIZE + 1;
-            const end = Math.min(page * PAGE_SIZE, totalCount);
+            const start = totalCount === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+            const end = totalCount === 0 ? 0 : Math.min(page * PAGE_SIZE, totalCount);
             if (totalPages <= 1) return null;
             return (
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/50 px-4 py-3">

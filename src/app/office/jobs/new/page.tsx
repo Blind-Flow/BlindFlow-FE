@@ -141,8 +141,8 @@ export default function JobNewPage() {
   }, [loadClients]);
 
   useEffect(() => {
-    getTemplateList()
-      .then((res) => setTemplateList(res.templates ?? []))
+    getTemplateList({ page: 0, size: 500 })
+      .then((res) => setTemplateList(res.content ?? []))
       .catch(() => setTemplateList([]));
   }, []);
 

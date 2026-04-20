@@ -1,7 +1,9 @@
 import Link from "next/link";
 
 import { OfficeAuthDock } from "./_components/OfficeAuthDock";
+import { OfficeEquipmentMenu } from "./_components/OfficeEquipmentMenu";
 import { OfficeHeaderBrand } from "./_components/OfficeHeaderBrand";
+import { OfficePeopleMenu } from "./_components/OfficePeopleMenu";
 
 // Tab visibility by role (to apply when auth is integrated):
 // - Staff: ROLE_MASTER (is_master office) only
@@ -36,18 +38,8 @@ export default function OfficeLayout({
             >
               Templates
             </Link>
-            <Link
-              href="/office/users"
-              className="text-slate-600 hover:text-[#0070ba] hover:underline"
-            >
-              Staff
-            </Link>
-            <Link
-              href="/office/clients"
-              className="text-slate-600 hover:text-[#0070ba] hover:underline"
-            >
-              Clients
-            </Link>
+            <OfficePeopleMenu />
+            <OfficeEquipmentMenu />
           </nav>
         </div>
       </header>

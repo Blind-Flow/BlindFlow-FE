@@ -24,22 +24,25 @@ export type TemplateFieldType =
   | 'RADIO';
 
 // =============================================================================
-// 조회용 DTO
+// Office API (Swagger) — `/office/templates` result / list `content[]`
 // =============================================================================
 
-export interface TemplateSummaryDto {
+/** 단건·등록·수정 응답 및 목록 `content` 항목과 동일한 형태 */
+export interface TemplateDocumentApi {
   templateId: number;
   name: string;
-  description?: string;
+  fieldsSchema: unknown[];
+  stepsSchema: unknown[];
   isActive: boolean;
-  createdAt: string; // ISO
-  updatedAt: string; // ISO
+  createdAt: string;
 }
 
-export interface GetTemplateListResponse {
-  templates: TemplateSummaryDto[];
-  totalCount: number;
-}
+/** 목록 그리드용 — API `content[]` 항목과 동일 */
+export type TemplateSummaryDto = TemplateDocumentApi;
+
+// =============================================================================
+// 화면/폼용 DTO (fieldsSchema·stepsSchema를 파싱한 형태)
+// =============================================================================
 
 export interface TemplateFieldDto {
   fieldId: number;
@@ -67,13 +70,14 @@ export interface TemplateDetailDto {
   fields: TemplateFieldDto[];
   steps: TemplateStepDto[];
   createdAt: string;
-  updatedAt: string;
+  /** 스웨거 단건 응답에 없을 수 있음 */
+  updatedAt?: string;
 }
 
 export type GetTemplateDetailResponse = TemplateDetailDto;
 
 // =============================================================================
-// 요청 DTO
+// 요청 DTO (폼 → API 매퍼에서 fieldsSchema / stepsSchema 로 직렬화)
 // =============================================================================
 
 export interface CreateTemplateFieldRequest {
@@ -120,8 +124,4 @@ export interface UpdateTemplateRequest {
   description?: string;
   fields?: UpdateTemplateFieldRequest[];
   steps?: UpdateTemplateStepRequest[];
-}
-
-export interface DeleteTemplateResponse {
-  success: boolean;
 }

@@ -27,9 +27,19 @@ export interface RegisterUserRequest {
   address?: string;
 }
 
-export type UserUpdateRequest = Partial<
-  Omit<RegisterUserRequest, 'email'> & { email?: string }
->;
+/**
+ * PATCH /office/users/{userId} request body (office API).
+ * Matches Swagger: email, fullName, phone, role, clientId, isMaster, address.
+ */
+export interface UserUpdateRequest {
+  email: string;
+  fullName: string;
+  phone?: string;
+  role: Role;
+  clientId?: number;
+  isMaster: boolean;
+  address?: string;
+}
 
 export interface RegisterUserResponse {
   userId: number;

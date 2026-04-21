@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { ChevronDown } from "lucide-react";
+import { ORDER_INFO_CLIENT_TRIGGER_CLASS } from "@/app/office/_components/orderInfoAppearance";
 
 export type SearchableSelectOption = {
   value: number;
@@ -22,6 +23,8 @@ type SearchableSelectProps = {
   onChange: (value: number) => void;
   searchPlaceholder?: string;
   emptyMessage?: string;
+  /** Optional visible caption element id (e.g. Order info `<p>` label). */
+  "aria-labelledby"?: string;
   "aria-invalid"?: boolean;
 };
 
@@ -32,6 +35,7 @@ export function SearchableSelect({
   onChange,
   searchPlaceholder = "Search…",
   emptyMessage = "No matches",
+  "aria-labelledby": ariaLabelledBy,
   "aria-invalid": ariaInvalid,
 }: SearchableSelectProps) {
   const listboxId = useId();
@@ -121,6 +125,7 @@ export function SearchableSelect({
       <button
         type="button"
         id={id}
+        aria-labelledby={ariaLabelledBy}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={open ? listboxId : undefined}
@@ -132,7 +137,7 @@ export function SearchableSelect({
             setOpen(true);
           }
         }}
-        className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-left text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
+        className={`w-full ${ORDER_INFO_CLIENT_TRIGGER_CLASS}`}
       >
         <span className={selected ? "" : "text-slate-400"}>
           {selected?.label ?? "Select client"}

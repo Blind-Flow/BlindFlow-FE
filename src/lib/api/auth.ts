@@ -2,7 +2,10 @@
 // Auth API — POST /auth/login, POST /auth/reissue, POST /auth/logout
 // =============================================================================
 
-import { persistAuthTokens, getRefreshToken } from "@/lib/auth/tokens";
+import {
+  refreshWithRefreshToken,
+  tryRefreshSession,
+} from "@/lib/auth/refreshSession";
 import { officeFetcher } from "./office";
 
 export interface LoginRequest {
@@ -24,29 +27,17 @@ export function login(body: LoginRequest): Promise<LoginResult> {
 
 /**
  * 토큰 재발급. 서버는 `Authorization: Bearer <refreshToken>` 헤더를 기대함.
- * (요청에 명시한 Authorization이 있으면 fetcher는 access 토큰을 덮어쓰지 않음.)
+ * (`fetcher`를 거치지 않고 재발급만 수행 — 자동 갱신과 동일 경로)
  */
 export function reissueWithRefreshToken(
   refreshToken: string
 ): Promise<LoginResult> {
-  return officeFetcher<LoginResult>("/auth/reissue", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${refreshToken}`,
-    },
-  });
+  return refreshWithRefreshToken(refreshToken);
 }
 
 /** sessionStorage의 refresh로 재발급 후, 새 access/refresh를 저장하고 반환 */
 export function reissue(): Promise<LoginResult> {
-  const refresh = getRefreshToken();
-  if (!refresh) {
-    return Promise.reject(new Error("Refresh token이 없습니다."));
-  }
-  return reissueWithRefreshToken(refresh).then((tokens) => {
-    persistAuthTokens(tokens);
-    return tokens;
-  });
+  return tryRefreshSession();
 }
 
 /**

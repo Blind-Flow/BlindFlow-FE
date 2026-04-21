@@ -27,7 +27,7 @@ const TYPE_LABEL: Record<ClientType, string> = {
 
 function formatDate(iso: string) {
   try {
-    return new Date(iso).toLocaleDateString("ko-KR", {
+    return new Date(iso).toLocaleDateString("en-US", {
       year: "numeric",
       month: "2-digit",
       day: "2-digit",

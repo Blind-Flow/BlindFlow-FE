@@ -6,7 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { getUser, updateUser } from "@/lib/api/users";
 import { getClients } from "@/lib/api/clients";
-import type { UserListResponse, Role } from "@/types/user";
+import type { Role } from "@/types/user";
 import type { ClientResponse } from "@/types/client";
 
 const ROLE_OPTIONS: { value: Role; label: string }[] = [
@@ -24,6 +24,7 @@ export default function EditUserPage() {
       : NaN;
 
   const [clients, setClients] = useState<ClientResponse[]>([]);
+  const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [clientId, setClientId] = useState<number | "">("");
   const [role, setRole] = useState<Role>("OFFICE");
@@ -45,6 +46,7 @@ export default function EditUserPage() {
       getClients({ page: 0, size: 500 }),
     ])
       .then(([user, clientsRes]) => {
+        setEmail(user.email);
         setFullName(user.fullName);
         setClientId(user.clientId ?? "");
         setRole(user.role);
@@ -65,6 +67,7 @@ export default function EditUserPage() {
       if (Number.isNaN(userId)) return;
       setError(null);
       const body = {
+        email: email.trim(),
         fullName: fullName.trim(),
         clientId: clientId === "" ? undefined : (clientId as number),
         role,
@@ -72,6 +75,10 @@ export default function EditUserPage() {
         phone: phone.trim() || undefined,
         address: address.trim() || undefined,
       };
+      if (!body.email) {
+        setError("Please enter email.");
+        return;
+      }
       if (!body.fullName) {
         setError("Please enter name.");
         return;
@@ -84,7 +91,7 @@ export default function EditUserPage() {
         })
         .finally(() => setSubmitting(false));
     },
-    [userId, fullName, clientId, role, isMaster, phone, address, router]
+    [userId, email, fullName, clientId, role, isMaster, phone, address, router]
   );
 
   if (loading) {
@@ -95,7 +102,7 @@ export default function EditUserPage() {
     );
   }
 
-  if (error && !fullName) {
+  if (error && !email && !fullName) {
     return (
       <div className="space-y-4">
         <Link
@@ -137,6 +144,21 @@ export default function EditUserPage() {
 
         <section className="rounded-xl border border-slate-300 bg-white p-4 shadow-sm">
           <div className="space-y-4">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+              <label htmlFor="user-email" className="text-sm text-slate-600 sm:w-28">
+                Email <span className="text-red-500">*</span>
+              </label>
+              <input
+                id="user-email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="user@example.com"
+                required
+                autoComplete="email"
+                className="w-full flex-1 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+              />
+            </div>
             <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
               <label htmlFor="user-fullName" className="text-sm text-slate-600 sm:w-28">
                 Name <span className="text-red-500">*</span>

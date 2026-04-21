@@ -42,6 +42,37 @@ export interface JobCreateResponse {
 }
 
 // =============================================================================
+// Job 원본 파일 업로드/다운로드
+// =============================================================================
+
+export interface JobFileAttachment {
+  attachmentId: number;
+  fileName: string;
+  objectKey: string;
+}
+
+export interface JobFileUploadPresignRequest {
+  originalFilename: string;
+  contentType?: string;
+}
+
+export interface JobFileUploadPresignResponse {
+  uploadUrl: string;
+  objectKey: string;
+  expiresAt: string; // ISO datetime
+}
+
+export interface JobFileCompleteRequest {
+  objectKey: string;
+  fileName: string;
+}
+
+export interface JobFileDownloadPresignResponse {
+  downloadUrl: string;
+  expiresAt: string; // ISO datetime
+}
+
+// =============================================================================
 // Template 그리드용 (섹션 컬럼 정의 — fieldsSchema = itemData 키)
 // =============================================================================
 
@@ -184,7 +215,7 @@ export interface JobStepsResponse {
   sections: SectionDetailDto[];
 }
 
-/** PATCH /office/jobs/{jobId} body — 전체 행 스냅샷 */
+/** PATCH /office/jobs/{jobId} body */
 export interface JobItemData {
   [key: string]: unknown;
   /** 이 Job 아이템이 실제로 어느 작업대에서 처리되는지 */
@@ -199,17 +230,11 @@ export interface JobUpdateItem {
 
 export interface JobUpdateRequest {
   remarks?: string;
-  jobNo?: string;
-  orderNo?: string | null;
-  priority?: string;
+  orderNo?: string;
   pickupType?: string;
-  clientId?: number;
-  categoryId?: number;
-  bayNumber?: number | null;
-  orderAt?: string | null;
-  confirmAt?: string | null;
-  estimateDelivery?: string | null;
-  /** 빈 배열이면 참조 제거 */
+  bayNumber?: number;
+  priority?: 1 | 2 | 3;
+  /** 미전송 시 변경 없음, 빈 배열([])이면 참조 전부 제거 */
   referencedJobIds?: number[];
   items?: JobUpdateItem[];
 }

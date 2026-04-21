@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -12,55 +12,67 @@ import {
   ChevronDown,
   ChevronsUpDown,
   ExternalLink,
+  Loader2,
+  X,
 } from "lucide-react";
 import { getJobs } from "@/lib/api/jobs";
 import { getCategoryList } from "@/lib/api/categories";
-import type { JobListKeywordField, JobSummaryResponse } from "@/types/job";
+import { searchClients } from "@/lib/api/clients";
+import type { JobSummaryResponse, OfficeJobListSortBy } from "@/types/job";
 import type { CategoryResponse } from "@/types/category";
+import type { ClientResponse } from "@/types/client";
+import {
+  OFFICE_JOB_STATUS_VALUES,
+  OFFICE_JOB_STATUS_LABEL,
+  JOB_LIST_PRIORITY_FILTER,
+  formatJobListPriority,
+  isUrgentJobListPriority,
+} from "@/constants/job";
+import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryModalContext";
 
 const PAGE_SIZE = 20;
 type SortDir = "asc" | "desc";
-type SortBy = "createdAt" | "orderAt" | "jobNo" | "estimateDelivery" | "confirmAt" | "priority";
 
-const STATUS_OPTIONS: { value: string; label: string }[] = [
-  { value: "PENDING", label: "Pending" },
-  { value: "CONFIRMED", label: "Confirmed" },
-  { value: "IN_PROGRESS", label: "In progress" },
-  { value: "COMPLETED", label: "Completed" },
-];
+const STATUS_OPTIONS = OFFICE_JOB_STATUS_VALUES.map((value) => ({
+  value,
+  label: OFFICE_JOB_STATUS_LABEL[value],
+}));
 
 const PRIORITY_OPTIONS: { value: string; label: string }[] = [
-  { value: "HIGH", label: "Urgent / High" },
-  { value: "NORMAL", label: "Normal" },
-  { value: "LOW", label: "Low" },
+  { value: JOB_LIST_PRIORITY_FILTER.URGENT, label: "Urgent" },
+  { value: JOB_LIST_PRIORITY_FILTER.NORMAL, label: "Normal" },
+  { value: JOB_LIST_PRIORITY_FILTER.LOW, label: "Low" },
 ];
 
-const KEYWORD_FIELD_OPTIONS: { value: JobListKeywordField; label: string }[] = [
-  { value: "jobNo", label: "Job No." },
-  { value: "orderNo", label: "Order No." },
-  { value: "bay", label: "Bay" },
-  { value: "clientName", label: "Client" },
-];
-
-const KEYWORD_PLACEHOLDER: Record<JobListKeywordField, string> = {
-  jobNo: "Search Job No…",
-  orderNo: "Search Order No…",
-  bay: "Bay number or e.g. Bay 3",
-  clientName: "Search Client…",
-};
+function activeCategoriesSorted(list: CategoryResponse[]) {
+  return list
+    .filter((c) => c.isActive)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+}
 
 export default function OfficeJobsListPage() {
+  const { openManageCategories } = useOfficeCategoryModal();
   const [page, setPage] = useState(0);
-  const [sortBy, setSortBy] = useState<SortBy>("priority");
+  const [sortBy, setSortBy] = useState<OfficeJobListSortBy>("priority");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [priorityFilter, setPriorityFilter] = useState<string>("");
-  const [categoryFilter, setCategoryFilter] = useState<number | "">("");
+  const [categoryFilter, setCategoryFilter] = useState<string>("");
+  const [listClientFilter, setListClientFilter] = useState<{
+    clientId: number;
+    code: string;
+    name: string;
+  } | null>(null);
+  const [clientSearchOpen, setClientSearchOpen] = useState(false);
+  const [clientSearchQuery, setClientSearchQuery] = useState("");
+  const [clientSearchResults, setClientSearchResults] = useState<ClientResponse[]>(
+    []
+  );
+  const [clientSearchLoading, setClientSearchLoading] = useState(false);
+  const clientFilterRef = useRef<HTMLDivElement>(null);
+  const clientSearchInputRef = useRef<HTMLInputElement>(null);
   const [keyword, setKeyword] = useState("");
-  const [keywordField, setKeywordField] = useState<JobListKeywordField>("jobNo");
   const [appliedKeyword, setAppliedKeyword] = useState("");
-  const [appliedKeywordField, setAppliedKeywordField] =
-    useState<JobListKeywordField>("jobNo");
   const [data, setData] = useState<{
     content: JobSummaryResponse[];
     totalPages: number;
@@ -74,11 +86,48 @@ export default function OfficeJobsListPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const sortDirParam = sortDir === "asc" ? "ASC" : "DESC";
+
   useEffect(() => {
     getCategoryList()
-      .then((list) => setCategoryOptions(list.filter((c) => c.isActive).sort((a, b) => a.sortOrder - b.sortOrder)))
+      .then((list) => setCategoryOptions(activeCategoriesSorted(list)))
       .catch(() => setCategoryOptions([]));
   }, []);
+
+  useEffect(() => {
+    if (!clientSearchOpen) return;
+    const t = setTimeout(() => {
+      const q = clientSearchQuery.trim();
+      setClientSearchLoading(true);
+      searchClients({ q: q || undefined, size: 25 })
+        .then((pageRes) => setClientSearchResults(pageRes.content ?? []))
+        .catch(() => setClientSearchResults([]))
+        .finally(() => setClientSearchLoading(false));
+    }, 320);
+    return () => clearTimeout(t);
+  }, [clientSearchQuery, clientSearchOpen]);
+
+  useEffect(() => {
+    const handle = (e: MouseEvent) => {
+      if (
+        clientFilterRef.current &&
+        !clientFilterRef.current.contains(e.target as Node)
+      ) {
+        setClientSearchOpen(false);
+        setClientSearchQuery("");
+      }
+    };
+    document.addEventListener("mousedown", handle);
+    return () => document.removeEventListener("mousedown", handle);
+  }, []);
+
+  useEffect(() => {
+    if (!clientSearchOpen) return;
+    const id = requestAnimationFrame(() =>
+      clientSearchInputRef.current?.focus()
+    );
+    return () => cancelAnimationFrame(id);
+  }, [clientSearchOpen]);
 
   useEffect(() => {
     setLoading(true);
@@ -87,12 +136,12 @@ export default function OfficeJobsListPage() {
       page,
       size: PAGE_SIZE,
       sortBy,
-      sortDir,
+      sortDir: sortDirParam,
       status: statusFilter ? [statusFilter] : undefined,
       priority: priorityFilter || undefined,
-      category: categoryFilter !== "" ? String(categoryFilter) : undefined,
+      category: categoryFilter !== "" ? categoryFilter : undefined,
       keyword: appliedKeyword.trim() || undefined,
-      keywordField: appliedKeyword.trim() ? appliedKeywordField : undefined,
+      clientId: listClientFilter?.clientId,
     })
       .then((res) => {
         setData({
@@ -117,10 +166,10 @@ export default function OfficeJobsListPage() {
     priorityFilter,
     categoryFilter,
     appliedKeyword,
-    appliedKeywordField,
+    listClientFilter?.clientId,
   ]);
 
-  const handleSort = (field: SortBy) => {
+  const handleSort = (field: OfficeJobListSortBy) => {
     if (sortBy === field) {
       setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     } else {
@@ -132,7 +181,6 @@ export default function OfficeJobsListPage() {
 
   const applyFilters = () => {
     setAppliedKeyword(keyword);
-    setAppliedKeywordField(keywordField);
     setPage(0);
   };
 
@@ -140,13 +188,15 @@ export default function OfficeJobsListPage() {
   const totalPages = data?.totalPages ?? 1;
   const totalElements = data?.totalElements ?? 0;
   const start = data ? data.number * data.size + 1 : 0;
-  const end = data ? Math.min((data.number + 1) * data.size, data.totalElements) : 0;
+  const end = data
+    ? Math.min((data.number + 1) * data.size, data.totalElements)
+    : 0;
 
   const SortableTh = ({
     field,
     label,
   }: {
-    field: SortBy;
+    field: OfficeJobListSortBy;
     label: string;
   }) => (
     <th className="px-4 py-3 font-medium text-slate-700">
@@ -197,6 +247,11 @@ export default function OfficeJobsListPage() {
     }
   };
 
+  const formatProgress = (rate: number) => {
+    if (!Number.isFinite(rate)) return "—";
+    return `${Math.round(rate)}%`;
+  };
+
   if (loading && !data) {
     return (
       <div className="flex min-h-[240px] items-center justify-center">
@@ -224,9 +279,6 @@ export default function OfficeJobsListPage() {
           <p className="mt-1 max-w-xl text-sm leading-relaxed text-slate-500">
             Dashboard for jobs currently in progress.
           </p>
-          <p className="mt-2 text-sm text-slate-500">
-            Total {totalElements}
-          </p>
         </div>
         <Link
           href="/office/jobs/new"
@@ -237,31 +289,13 @@ export default function OfficeJobsListPage() {
         </Link>
       </div>
 
-      {/* Filters */}
+      {/* Filters — Priority → Status → Client → Category */}
       <div className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
-        <div className="min-w-[120px]">
-          <label htmlFor="filter-status" className="mb-1 block text-xs font-medium text-slate-600">
-            Status
-          </label>
-          <select
-            id="filter-status"
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-              setPage(0);
-            }}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-          >
-            <option value="">All</option>
-            {STATUS_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
         <div className="min-w-[140px]">
-          <label htmlFor="filter-priority" className="mb-1 block text-xs font-medium text-slate-600">
+          <label
+            htmlFor="filter-priority"
+            className="mb-1 block text-xs font-medium text-slate-600"
+          >
             Priority
           </label>
           <select
@@ -281,56 +315,193 @@ export default function OfficeJobsListPage() {
             ))}
           </select>
         </div>
+        <div className="min-w-[120px]">
+          <label
+            htmlFor="filter-status"
+            className="mb-1 block text-xs font-medium text-slate-600"
+          >
+            Status
+          </label>
+          <select
+            id="filter-status"
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(0);
+            }}
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+          >
+            <option value="">All</option>
+            {STATUS_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div
+          ref={clientFilterRef}
+          className="relative min-w-[220px] max-w-[min(100%,280px)]"
+        >
+          <span className="mb-1 block text-xs font-medium text-slate-600">
+            Client
+          </span>
+          <div className="flex items-stretch gap-2">
+            <button
+              type="button"
+              id="filter-client"
+              aria-expanded={clientSearchOpen}
+              aria-haspopup="listbox"
+              onClick={() => setClientSearchOpen((o) => !o)}
+              className="flex min-h-[38px] flex-1 items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+            >
+              <span
+                className={
+                  listClientFilter ? "truncate font-medium" : "text-slate-400"
+                }
+              >
+                {listClientFilter
+                  ? `${listClientFilter.code} — ${listClientFilter.name}`
+                  : "All clients"}
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${clientSearchOpen ? "rotate-180" : ""}`}
+                aria-hidden
+              />
+            </button>
+            {listClientFilter ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setListClientFilter(null);
+                  setClientSearchQuery("");
+                  setClientSearchOpen(false);
+                  setPage(0);
+                }}
+                className="inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white px-2 text-slate-500 hover:bg-slate-50 hover:text-slate-700"
+                aria-label="Clear client filter"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            ) : null}
+          </div>
+          {clientSearchOpen && (
+            <div className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden rounded-lg border border-slate-300 bg-white shadow-lg">
+              <div className="border-b border-slate-100 p-1.5">
+                <input
+                  ref={clientSearchInputRef}
+                  type="search"
+                  value={clientSearchQuery}
+                  onChange={(e) => setClientSearchQuery(e.target.value)}
+                  placeholder="Search by code or name…"
+                  autoComplete="off"
+                  aria-controls="job-list-client-results"
+                  className="w-full rounded-md border border-slate-200 px-2 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+                />
+              </div>
+              <ul
+                id="job-list-client-results"
+                role="listbox"
+                aria-label="Clients"
+                className="max-h-48 overflow-y-auto py-1"
+              >
+                {clientSearchLoading ? (
+                  <li className="flex items-center justify-center gap-2 px-3 py-4 text-sm text-slate-500">
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                    Searching…
+                  </li>
+                ) : clientSearchResults.length === 0 ? (
+                  <li className="px-3 py-3 text-sm text-slate-500">
+                    No clients match. Try another search.
+                  </li>
+                ) : (
+                  clientSearchResults.map((c) => (
+                    <li key={c.clientId} role="presentation">
+                      <button
+                        type="button"
+                        role="option"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setListClientFilter({
+                            clientId: c.clientId,
+                            code: c.code,
+                            name: c.name,
+                          });
+                          setClientSearchQuery("");
+                          setClientSearchOpen(false);
+                          setPage(0);
+                        }}
+                        className="flex w-full px-3 py-2 text-left text-sm hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
+                      >
+                        <span className="font-medium text-slate-900">{c.code}</span>
+                        <span className="ml-2 truncate text-slate-600">{c.name}</span>
+                      </button>
+                    </li>
+                  ))
+                )}
+              </ul>
+            </div>
+          )}
+        </div>
         <div className="min-w-[160px]">
-          <label htmlFor="filter-category" className="mb-1 block text-xs font-medium text-slate-600">
+          <label
+            htmlFor="filter-category"
+            className="mb-1 block text-xs font-medium text-slate-600"
+          >
             Category
           </label>
           <select
             id="filter-category"
             value={categoryFilter}
             onChange={(e) => {
-              setCategoryFilter(e.target.value === "" ? "" : Number(e.target.value));
+              const v = e.target.value;
+              if (v === "__manage__") {
+                openManageCategories((list) => {
+                  const active = activeCategoriesSorted(list);
+                  setCategoryOptions(active);
+                  setCategoryFilter((prev) => {
+                    if (prev && !active.some((c) => c.code === prev)) {
+                      setPage(0);
+                      return "";
+                    }
+                    return prev;
+                  });
+                });
+                return;
+              }
+              setCategoryFilter(v);
               setPage(0);
             }}
             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
           >
             <option value="">All categories</option>
             {categoryOptions.map((c) => (
-              <option key={c.categoryId} value={c.categoryId}>
+              <option key={c.categoryId} value={c.code}>
                 {c.name}
               </option>
             ))}
+            <option value="__manage__">Manage categories…</option>
           </select>
         </div>
-        <div className="min-w-[280px] flex-1 basis-[260px]">
-          <span className="mb-1 block text-xs font-medium text-slate-600">Keyword</span>
-          <div className="flex gap-2">
-            <select
-              id="filter-keyword-field"
-              value={keywordField}
-              onChange={(e) => setKeywordField(e.target.value as JobListKeywordField)}
-              className="w-[min(100%,9.5rem)] shrink-0 rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-              aria-label="Keyword search field"
-            >
-              {KEYWORD_FIELD_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <div className="relative min-w-0 flex-1">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-              <input
-                id="filter-keyword"
-                type="search"
-                placeholder={KEYWORD_PLACEHOLDER[keywordField]}
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && applyFilters()}
-                className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-                aria-label={`Search by ${KEYWORD_FIELD_OPTIONS.find((o) => o.value === keywordField)?.label ?? "keyword"}`}
-              />
-            </div>
+        <div className="min-w-[220px] flex-1 basis-[200px]">
+          <span className="mb-1 block text-xs font-medium text-slate-600">
+            Keyword
+          </span>
+          <div className="relative">
+            <Search
+              className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+              aria-hidden
+            />
+            <input
+              id="filter-keyword"
+              type="search"
+              placeholder="Job no. or remarks…"
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && applyFilters()}
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+              aria-label="Search by job number or remarks"
+            />
           </div>
         </div>
         <button
@@ -347,7 +518,11 @@ export default function OfficeJobsListPage() {
           <Briefcase className="mx-auto h-12 w-12 text-slate-400" />
           <p className="mt-3 font-medium text-slate-700">No jobs yet</p>
           <p className="mt-1 text-sm text-slate-500">
-            {statusFilter || priorityFilter || categoryFilter || appliedKeyword
+            {statusFilter ||
+            priorityFilter ||
+            categoryFilter ||
+            appliedKeyword ||
+            listClientFilter
               ? "No jobs match your filters. Try changing or clearing filters."
               : "Create your first job."}
           </p>
@@ -362,20 +537,34 @@ export default function OfficeJobsListPage() {
       ) : (
         <div className="overflow-hidden rounded-xl border border-slate-300 bg-white shadow-sm">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[800px] text-left text-sm">
+            <table className="w-full min-w-[880px] text-left text-sm">
               <thead className="bg-slate-50/80">
                 <tr className="border-b border-slate-300">
-                  <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">#</th>
+                  <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">
+                    #
+                  </th>
                   <SortableTh field="priority" label="Priority" />
-                  <SortableTh field="jobNo" label="Job No." />
-                  <th className="px-4 py-3 font-medium text-slate-700">Order No.</th>
-                  <th className="px-4 py-3 font-medium text-slate-700">Status</th>
-                  <th className="px-4 py-3 font-medium text-slate-700">Client</th>
+                  <th className="px-4 py-3 font-medium text-slate-700">
+                    Status
+                  </th>
+                  <th className="px-4 py-3 font-medium text-slate-700">
+                    Job No.
+                  </th>
+                  <th className="px-4 py-3 font-medium text-slate-700">
+                    Order No.
+                  </th>
+                  <th className="px-4 py-3 font-medium text-slate-700">
+                    Client
+                  </th>
                   <th className="px-4 py-3 font-medium text-slate-700">Bay</th>
-                  <SortableTh field="orderAt" label="Order at" />
-                  <SortableTh field="confirmAt" label="Confirmed at" />
-                  <SortableTh field="estimateDelivery" label="Est. delivery" />
-                  <th className="px-4 py-3 font-medium text-slate-700">Progress</th>
+                  <th className="px-4 py-3 font-medium text-slate-700">
+                    Order at
+                  </th>
+                  <SortableTh field="dueDate" label="Est. delivery" />
+                  <SortableTh field="createdAt" label="Created" />
+                  <th className="px-4 py-3 font-medium text-slate-700">
+                    Progress
+                  </th>
                   <th className="w-0 px-4 py-3" aria-label="Actions" />
                 </tr>
               </thead>
@@ -391,32 +580,42 @@ export default function OfficeJobsListPage() {
                     <td className="px-4 py-3">
                       <span
                         className={
-                          job.priority?.toUpperCase() === "URGENT" || job.priority?.toUpperCase() === "HIGH"
+                          isUrgentJobListPriority(job.priority)
                             ? "font-medium text-red-600"
                             : "text-slate-600"
                         }
                       >
-                        {job.priority ?? "—"}
+                        {formatJobListPriority(job.priority)}
                       </span>
                     </td>
-                    <td className="px-4 py-3 font-medium text-slate-900">{job.jobNo}</td>
-                    <td className="px-4 py-3 text-slate-600">{job.orderNo ?? "—"}</td>
                     <td className="px-4 py-3">
                       <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
                         {job.status}
                       </span>
                     </td>
+                    <td className="px-4 py-3 font-medium text-slate-900">
+                      {job.jobNo}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">
+                      {job.orderNo ?? "—"}
+                    </td>
                     <td className="px-4 py-3 text-slate-600">
                       {job.clientName ?? `#${job.clientId}`}
                     </td>
-                    <td className="px-4 py-3 text-slate-600">{job.bayNumber ?? "—"}</td>
-                    <td className="px-4 py-3 text-slate-600">{formatDateTime(job.orderAt)}</td>
-                    <td className="px-4 py-3 text-slate-600">{formatDateTime(job.confirmAt)}</td>
-                    <td className="px-4 py-3 text-slate-600">{formatDate(job.estimateDelivery)}</td>
                     <td className="px-4 py-3 text-slate-600">
-                      {job.totalSteps != null && job.totalSteps > 0
-                        ? `${job.completedSteps ?? 0}/${job.totalSteps} (${Math.round(((job.completedSteps ?? 0) / job.totalSteps) * 100)}%)`
-                        : "—"}
+                      {job.bayNumber ?? "—"}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">
+                      {formatDateTime(job.orderAt)}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">
+                      {formatDate(job.estimateDelivery)}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">
+                      {formatDateTime(job.createdAt)}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">
+                      {formatProgress(job.progressRate)}
                     </td>
                     <td className="px-4 py-3">
                       <Link

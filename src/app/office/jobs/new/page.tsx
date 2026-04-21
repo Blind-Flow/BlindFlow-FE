@@ -16,7 +16,12 @@ import type {
   FieldSchemaItem,
 } from "@/types/job";
 import { getTemplateList, getTemplateDetail } from "@/lib/api/templates";
-import { createJob, getJobs } from "@/lib/api/jobs";
+import {
+  createJob,
+  getJobs,
+  presignJobFileUpload,
+  completeJobFileUpload,
+} from "@/lib/api/jobs";
 import type { TemplateSummaryDto, TemplateDetailDto } from "@/types/template";
 import { JOB_PICKUP_TYPE } from "@/constants/job";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
@@ -109,6 +114,7 @@ export default function JobNewPage() {
   const [templateList, setTemplateList] = useState<TemplateSummaryDto[]>([]);
   const [addingSection, setAddingSection] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadingOriginalFile, setUploadingOriginalFile] = useState(false);
 
   /** 참조 Job (표시용 jobNo + 제출 시 jobId 배열) */
   const [referencedJobs, setReferencedJobs] = useState<
@@ -475,6 +481,37 @@ export default function JobNewPage() {
     setSubmitting(true);
     try {
       const res = await createJob(payload);
+      if (originalFile) {
+        try {
+          setUploadingOriginalFile(true);
+          const presigned = await presignJobFileUpload(res.jobId, {
+            originalFilename: originalFile.name,
+            contentType: originalFile.type || undefined,
+          });
+          const putRes = await fetch(presigned.uploadUrl, {
+            method: "PUT",
+            headers: originalFile.type
+              ? { "Content-Type": originalFile.type }
+              : undefined,
+            body: originalFile,
+          });
+          if (!putRes.ok) {
+            throw new Error(`S3 upload failed (${putRes.status}).`);
+          }
+          await completeJobFileUpload(res.jobId, {
+            objectKey: presigned.objectKey,
+            fileName: originalFile.name,
+          });
+        } catch (uploadErr) {
+          window.alert(
+            uploadErr instanceof Error
+              ? `Job was created, but file upload failed: ${uploadErr.message}`
+              : "Job was created, but file upload failed."
+          );
+        } finally {
+          setUploadingOriginalFile(false);
+        }
+      }
       router.push(`/office/jobs/${res.jobId}`);
     } catch (err) {
       setError(
@@ -483,7 +520,7 @@ export default function JobNewPage() {
     } finally {
       setSubmitting(false);
     }
-  }, [sections.length, buildSubmitPayload, router]);
+  }, [sections.length, buildSubmitPayload, router, originalFile]);
 
   if (loading) {
     return (
@@ -1187,6 +1224,7 @@ export default function JobNewPage() {
               type="button"
               disabled={
                 submitting ||
+                uploadingOriginalFile ||
                 sections.length < 1 ||
                 !jobForm.clientId ||
                 !jobForm.categoryId
@@ -1203,7 +1241,11 @@ export default function JobNewPage() {
               }
               className="rounded-lg bg-[#0070ba] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#005ea6] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {submitting ? "Submitting…" : "Submit"}
+              {submitting
+                ? "Submitting…"
+                : uploadingOriginalFile
+                  ? "Uploading file…"
+                  : "Submit"}
             </button>
           </div>
         </section>

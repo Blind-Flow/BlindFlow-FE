@@ -51,6 +51,37 @@ function parseNumberId(v: unknown, fallback: number): number {
   return fallback;
 }
 
+/** fieldsSchema 원소: 구 DTO(`name`)와 신규 API(`fieldKey` 등) 병행 */
+function firstNonEmptyString(
+  raw: Record<string, unknown>,
+  keys: string[]
+): string | undefined {
+  for (const k of keys) {
+    const v = raw[k];
+    if (typeof v === 'string' && v.trim() !== '') return v.trim();
+  }
+  return undefined;
+}
+
+function firstRecord(
+  raw: Record<string, unknown>,
+  keys: string[]
+): Record<string, unknown> | undefined {
+  for (const k of keys) {
+    const v = raw[k];
+    if (isRecord(v)) return v;
+  }
+  return undefined;
+}
+
+function firstArray(raw: Record<string, unknown>, keys: string[]): unknown[] | undefined {
+  for (const k of keys) {
+    const v = raw[k];
+    if (Array.isArray(v)) return v;
+  }
+  return undefined;
+}
+
 function parseTemplateField(raw: unknown, index: number): TemplateFieldDto {
   if (!isRecord(raw)) {
     return {
@@ -61,15 +92,31 @@ function parseTemplateField(raw: unknown, index: number): TemplateFieldDto {
       options: { required: false, order: index },
     };
   }
-  const fieldId = parseNumberId(raw.fieldId, index);
+  const fieldId = parseNumberId(raw.fieldId ?? raw.field_id, index);
   const name =
-    typeof raw.name === 'string' && raw.name.trim() !== ''
-      ? raw.name
-      : `field_${index + 1}`;
+    firstNonEmptyString(raw, [
+      'name',
+      'fieldKey',
+      'field_key',
+      'key',
+      'fieldName',
+      'field_name',
+    ]) ?? `field_${index + 1}`;
   const label =
-    typeof raw.label === 'string' && raw.label.trim() !== '' ? raw.label : name;
-  const type = asFieldType(raw.type);
-  const optSrc = isRecord(raw.options) ? raw.options : {};
+    firstNonEmptyString(raw, [
+      'label',
+      'fieldLabel',
+      'field_label',
+      'title',
+      'fieldTitle',
+      'field_title',
+    ]) ?? name;
+  const type =
+    asFieldType(raw.type) ??
+    asFieldType(raw.fieldType) ??
+    asFieldType(raw.field_type);
+  const optSrc =
+    firstRecord(raw, ['options', 'fieldOptions', 'field_options']) ?? {};
   const options: TemplateFieldOption = {
     required:
       typeof optSrc.required === 'boolean' ? optSrc.required : false,
@@ -82,8 +129,9 @@ function parseTemplateField(raw: unknown, index: number): TemplateFieldDto {
         : (optSrc.defaultValue as string | number | boolean | null),
   };
   let selectOptions: SelectOption[] | undefined;
-  if (Array.isArray(raw.selectOptions)) {
-    const parsed = raw.selectOptions
+  const selectRaw = firstArray(raw, ['selectOptions', 'select_options']);
+  if (selectRaw) {
+    const parsed = selectRaw
       .map((o): SelectOption | null => {
         if (!isRecord(o)) return null;
         const value = typeof o.value === 'string' ? o.value : '';

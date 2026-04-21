@@ -1,36 +1,37 @@
 // =============================================================================
-// Job 생성 (백엔드 DTO 기준)
+// Job 생성 (백엔드 DTO 기준 — POST /office/jobs)
 // =============================================================================
 
-/** 섹션별 Step–Workstation 매핑 (Job 생성 시 Office 조정값) */
-export interface StepWorkstationAssignment {
-  stepId: number;
-  workstationId: number | null;
+/** 품목별 공정 한 단계 (생성 요청) */
+export interface JobItemStepCreateDto {
+  stepName: string;
+  workstationId: number;
 }
 
 export interface SectionCreateDto {
   templateId: number;
   sectionName?: string;
   items: ItemCreateDto[];
-  /** Step별 작업대 (템플릿 default에서 시작, Office 조정 가능). BE 연동 시 사용 */
-  stepWorkstations?: StepWorkstationAssignment[];
 }
 
 export interface ItemCreateDto {
   itemData: Record<string, unknown>;
+  steps: JobItemStepCreateDto[];
 }
 
 export interface JobCreateRequest {
   clientId: number;
   categoryId: number;
   jobNo: string;
-  orderNo?: string;
+  orderNo: string;
   remarks?: string;
   priority?: 1 | 2 | 3;
   pickupType?: string;
   orderAt?: string; // ISO datetime
   confirmAt?: string; // ISO datetime
-  estimateDelivery?: string; // date
+  estimateDelivery?: string; // YYYY-MM-DD
+  /** 다른 Job jobId 참조. 생략·null·[] → 참조 없음 */
+  referencedJobIds?: number[];
   sections: SectionCreateDto[];
 }
 
@@ -45,10 +46,16 @@ export interface JobCreateResponse {
 // =============================================================================
 
 export interface FieldSchemaItem {
-  field_id: string;
+  field_id?: string;
+  name?: string;
   type: string;
-  required: boolean;
-  options?: string[];
+  label?: string;
+  required?: boolean;
+  options?: {
+    order?: number;
+    required?: boolean;
+    [key: string]: unknown;
+  };
 }
 
 export interface TemplateDetailForGrid {
@@ -61,24 +68,28 @@ export interface TemplateDetailForGrid {
 // Office Job 대시보드 — 리스트/상세/수정/상태
 // =============================================================================
 
-/** GET /office/jobs — keyword 검색 대상 (keyword와 함께 사용) */
-export type JobListKeywordField = "jobNo" | "orderNo" | "bay" | "clientName";
+/** GET /office/jobs — sortBy (dueDate → DB estimateDelivery) */
+export type OfficeJobListSortBy = "dueDate" | "priority" | "createdAt";
 
-/** GET /office/jobs 쿼리 파라미터 */
+/** GET /office/jobs 쿼리 파라미터 (전부 선택) */
 export interface OfficeJobListRequest {
   status?: string[];
   clientId?: number;
+  /** 카테고리 코드(예: W, T, C) */
   category?: string;
+  /** URGENT | NORMAL | LOW — 대소문자 무시, 그 외는 서버에서 무시 */
   priority?: string;
+  /** jobNo, remarks 부분 일치(대소문자 무시) */
   keyword?: string;
-  /** keyword가 적용될 필드. 생략 시 백엔드 기본(또는 전체 검색) 처리 */
-  keywordField?: JobListKeywordField;
   bayNumber?: number;
-  dueStartDate?: string; // ISO 8601 date
-  dueEndDate?: string; // ISO 8601 date
+  dueStartDate?: string; // yyyy-MM-dd
+  dueEndDate?: string; // yyyy-MM-dd
   page?: number;
   size?: number;
-  sortBy?: string;
+  /** Spring 표준, 예: sort=createdAt,desc */
+  sort?: string;
+  sortBy?: OfficeJobListSortBy;
+  /** ASC만 오름차순, 그 외·생략 → 내림차순 */
   sortDir?: string;
 }
 
@@ -92,29 +103,31 @@ export interface JobSummaryResponse {
   categoryId: number;
   categoryCode: string;
   categoryName: string;
-  priority: string;
+  /** 1=긴급, 2=일반, 3=낮음 (0은 비정형일 수 있음) */
+  priority: number;
   status: string;
+  progressRate: number;
   bayNumber: number | null;
   estimateDelivery: string | null; // date
   orderAt: string | null; // ISO datetime
-  confirmAt: string | null; // ISO datetime
+  referencedJobIds: number[] | null;
   createdAt: string; // ISO 8601
-  /** 전체 공정 단계 수 (리스트 공정률 표시용, 백엔드 계산 권장) */
-  totalSteps?: number;
-  /** 완료된 공정 단계 수 */
-  completedSteps?: number;
 }
 
-/** 상세 응답의 Step (items[].steps) */
+/** Step (GET /office/jobs/{jobId}/steps 의 items[].steps; 상세 GET에는 steps가 비어 있을 수 있음) */
 export interface StepDetailDto {
   stepId: number;
   itemId: number;
+  stepName?: string | null;
   userId: number | null;
   workstationId: number | null;
   status: string;
   startedAt: string | null; // ISO datetime
   completedAt: string | null; // ISO datetime
-  workerSig: string | null;
+  /** 구 응답 호환 */
+  workerSig?: string | null;
+  workerStartSig?: string | null;
+  workerCompleteSig?: string | null;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
 }
@@ -136,6 +149,7 @@ export interface SectionDetailDto {
   jobId: number;
   templateId: number;
   sectionName: string;
+  fieldsSchema?: FieldSchemaItem[];
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
   items: ItemDetailDto[];
@@ -157,8 +171,16 @@ export interface JobDetailResponse {
   orderAt: string | null; // ISO datetime
   confirmAt: string | null; // ISO datetime
   estimateDelivery: string | null; // date
+  /** 다른 Job jobId 참조 (GET JSON 배열; 없으면 null·[]) */
+  referencedJobIds: number[] | null;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
+  sections: SectionDetailDto[];
+}
+
+/** GET /office/jobs/{jobId}/steps — 공정 단계(섹션·품목·steps 트리) */
+export interface JobStepsResponse {
+  jobId: number;
   sections: SectionDetailDto[];
 }
 
@@ -187,6 +209,8 @@ export interface JobUpdateRequest {
   orderAt?: string | null;
   confirmAt?: string | null;
   estimateDelivery?: string | null;
+  /** 빈 배열이면 참조 제거 */
+  referencedJobIds?: number[];
   items?: JobUpdateItem[];
 }
 

@@ -13,7 +13,18 @@ import {
   X,
   RefreshCw,
 } from "lucide-react";
-import { getJob, getJobSteps, getJobs, updateJob, updateJobStatus } from "@/lib/api/jobs";
+import {
+  getJob,
+  getJobSteps,
+  getJobs,
+  updateJob,
+  updateJobStatus,
+  getJobFiles,
+  presignJobFileUpload,
+  completeJobFileUpload,
+  presignJobFileDownload,
+  deleteJobFile,
+} from "@/lib/api/jobs";
 import { getClient, searchClients } from "@/lib/api/clients";
 import { getCategoryList } from "@/lib/api/categories";
 import type {
@@ -25,6 +36,7 @@ import type {
   JobUpdateRequest,
   StepDetailDto,
   SectionDetailDto,
+  JobFileAttachment,
 } from "@/types/job";
 import type { ClientResponse } from "@/types/client";
 import type { CategoryResponse } from "@/types/category";
@@ -45,7 +57,7 @@ import {
   JobStepsSectionTabBar,
   normalizeFieldSchemaName,
 } from "../_components/jobDetailShared";
-import { officeJobPrioritySlug } from "@/constants/job";
+import { JOB_PRIORITY_NUMBER, officeJobPrioritySlug } from "@/constants/job";
 
 type StatusOption = {
   value: string;
@@ -58,6 +70,13 @@ const STATUS_OPTIONS: StatusOption[] = [
   { value: "IN_PROGRESS", label: "In progress" },
   { value: "COMPLETED", label: "Completed" },
 ];
+
+function prioritySlugToNumber(value: string): 1 | 2 | 3 | undefined {
+  if (value === "urgent") return JOB_PRIORITY_NUMBER.URGENT;
+  if (value === "normal") return JOB_PRIORITY_NUMBER.NORMAL;
+  if (value === "low") return JOB_PRIORITY_NUMBER.LOW;
+  return undefined;
+}
 
 export default function JobEditPage() {
   const params = useParams();
@@ -91,7 +110,13 @@ export default function JobEditPage() {
   const [orderAtValue, setOrderAtValue] = useState("");
   const [estimateDeliveryValue, setEstimateDeliveryValue] = useState("");
   const [originalFile, setOriginalFile] = useState<File | null>(null);
-  const [originalFilePreviewUrl, setOriginalFilePreviewUrl] = useState<string | null>(null);
+  const [attachments, setAttachments] = useState<JobFileAttachment[]>([]);
+  const [loadingAttachments, setLoadingAttachments] = useState(false);
+  const [uploadingOriginalFile, setUploadingOriginalFile] = useState(false);
+  const [downloadingAttachmentId, setDownloadingAttachmentId] = useState<number | null>(null);
+  const [deletingAttachmentId, setDeletingAttachmentId] = useState<number | null>(null);
+  const [filesDropdownOpen, setFilesDropdownOpen] = useState(false);
+  const filesDropdownRef = useRef<HTMLDivElement>(null);
 
   const [remarks, setRemarks] = useState("");
   const [priorityValue, setPriorityValue] = useState("");
@@ -147,6 +172,91 @@ export default function JobEditPage() {
       .finally(() => setStepsLoading(false));
   }, [jobId]);
 
+  const loadAttachments = useCallback(() => {
+    if (Number.isNaN(jobId)) return;
+    setLoadingAttachments(true);
+    getJobFiles(jobId)
+      .then((rows) => setAttachments(rows))
+      .catch(() => setAttachments([]))
+      .finally(() => setLoadingAttachments(false));
+  }, [jobId]);
+
+  const uploadOriginalFile = useCallback(
+    async (file: File) => {
+      if (Number.isNaN(jobId)) return;
+      setError(null);
+      setUploadingOriginalFile(true);
+      try {
+        const presigned = await presignJobFileUpload(jobId, {
+          originalFilename: file.name,
+          contentType: file.type || undefined,
+        });
+        const putRes = await fetch(presigned.uploadUrl, {
+          method: "PUT",
+          headers: file.type ? { "Content-Type": file.type } : undefined,
+          body: file,
+        });
+        if (!putRes.ok) {
+          throw new Error(`S3 upload failed (${putRes.status}).`);
+        }
+        await completeJobFileUpload(jobId, {
+          objectKey: presigned.objectKey,
+          fileName: file.name,
+        });
+        setOriginalFile(null);
+        if (originalFileInputRef.current) {
+          originalFileInputRef.current.value = "";
+        }
+        await loadAttachments();
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Failed to upload original file."
+        );
+      } finally {
+        setUploadingOriginalFile(false);
+      }
+    },
+    [jobId, loadAttachments]
+  );
+
+  const handleDownloadAttachment = useCallback(
+    async (attachment: JobFileAttachment) => {
+      if (Number.isNaN(jobId)) return;
+      setError(null);
+      setDownloadingAttachmentId(attachment.attachmentId);
+      try {
+        const res = await presignJobFileDownload(jobId, attachment.attachmentId);
+        window.open(res.downloadUrl, "_blank", "noopener,noreferrer");
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Failed to prepare file download."
+        );
+      } finally {
+        setDownloadingAttachmentId(null);
+      }
+    },
+    [jobId]
+  );
+
+  const handleDeleteAttachment = useCallback(
+    async (attachment: JobFileAttachment) => {
+      if (Number.isNaN(jobId)) return;
+      setError(null);
+      setDeletingAttachmentId(attachment.attachmentId);
+      try {
+        await deleteJobFile(jobId, attachment.attachmentId);
+        await loadAttachments();
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Failed to delete file."
+        );
+      } finally {
+        setDeletingAttachmentId(null);
+      }
+    },
+    [jobId, loadAttachments]
+  );
+
   useEffect(() => {
     setJobStepsSections(null);
     setStepsError(null);
@@ -169,14 +279,6 @@ export default function JobEditPage() {
     if (detailView !== "steps" || !job || Number.isNaN(jobId)) return;
     loadJobSteps();
   }, [detailView, job, jobId, loadJobSteps]);
-
-  useEffect(() => {
-    return () => {
-      if (originalFilePreviewUrl) {
-        URL.revokeObjectURL(originalFilePreviewUrl);
-      }
-    };
-  }, [originalFilePreviewUrl]);
 
   /** ISO string → local YYYY-MM-DDTHH:mm for datetime-local (no seconds). Australia/local TZ. */
   const isoToDatetimeLocal = (iso: string | null): string => {
@@ -335,6 +437,10 @@ export default function JobEditPage() {
   }, [loadJob]);
 
   useEffect(() => {
+    loadAttachments();
+  }, [loadAttachments]);
+
+  useEffect(() => {
     getCategoryList()
       .then((list) => setCategoryList(list.sort((a, b) => a.sortOrder - b.sortOrder)))
       .catch(() => setCategoryList([]));
@@ -360,6 +466,12 @@ export default function JobEditPage() {
       if (clientSelectRef.current && !clientSelectRef.current.contains(e.target as Node)) {
         setClientSearchOpen(false);
         setClientSearchQuery("");
+      }
+      if (
+        filesDropdownRef.current &&
+        !filesDropdownRef.current.contains(e.target as Node)
+      ) {
+        setFilesDropdownOpen(false);
       }
     };
     document.addEventListener("mousedown", handle);
@@ -407,67 +519,62 @@ export default function JobEditPage() {
       setError(null);
       setItemsJsonError(null);
 
+      const trimmedRemarks = remarks.trim();
+      if (trimmedRemarks.length > 5000) {
+        setError("Remarks must be 5000 characters or fewer.");
+        return;
+      }
+
+      const trimmedOrderNo = orderNoValue.trim();
+      if (trimmedOrderNo.length > 50) {
+        setError("Order No must be 50 characters or fewer.");
+        return;
+      }
+
+      const trimmedPickupType = pickupType.trim();
+      if (trimmedPickupType.length > 30) {
+        setError("Pickup type must be 30 characters or fewer.");
+        return;
+      }
+
+      if (bayNumberValue.trim() !== "") {
+        const bayNumberParsed = Number(bayNumberValue);
+        if (!Number.isInteger(bayNumberParsed)) {
+          setError("Bay number must be an integer.");
+          return;
+        }
+        if (bayNumberParsed < 1 || bayNumberParsed > 100) {
+          setError("Bay number must be between 1 and 100.");
+          return;
+        }
+      }
+
       const body: JobUpdateRequest = {};
 
-      const trimmedRemarks = remarks.trim();
       if (trimmedRemarks !== (job.remarks ?? "")) {
         body.remarks = trimmedRemarks || undefined;
       }
 
-      const trimmedJobNo = jobNoValue.trim();
-      if (trimmedJobNo !== (job.jobNo ?? "")) {
-        body.jobNo = trimmedJobNo || undefined;
-      }
-
-      const trimmedOrderNo = orderNoValue.trim();
       if (trimmedOrderNo !== (job.orderNo ?? "")) {
-        body.orderNo = trimmedOrderNo || null;
+        body.orderNo = trimmedOrderNo;
       }
 
       if (priorityValue !== officeJobPrioritySlug(job.priority)) {
-        body.priority = priorityValue || undefined;
+        body.priority = prioritySlugToNumber(priorityValue);
       }
 
-      const trimmedPickupType = pickupType.trim();
       if (trimmedPickupType !== (job.pickupType ?? "")) {
         body.pickupType = trimmedPickupType || undefined;
       }
 
-      const clientIdNum = Number(clientIdValue);
-      if (!Number.isNaN(clientIdNum) && clientIdNum !== job.clientId) {
-        body.clientId = clientIdNum;
-      }
-
-      const categoryIdNum = Number(categoryIdValue);
-      if (
-        categoryIdValue.trim() !== "" &&
-        !Number.isNaN(categoryIdNum) &&
-        categoryIdNum !== job.categoryId
-      ) {
-        body.categoryId = categoryIdNum;
-      }
-
       const bayNum =
         bayNumberValue.trim() === ""
-          ? null
+          ? undefined
           : Number.isNaN(Number(bayNumberValue))
-          ? job.bayNumber
+          ? undefined
           : Number(bayNumberValue);
-      if (bayNum !== job.bayNumber) {
+      if (bayNum != null && bayNum !== job.bayNumber) {
         body.bayNumber = bayNum;
-      }
-
-      const orderAtIso = datetimeLocalToIso(orderAtValue);
-      const jobOrderAtNorm = job.orderAt
-        ? new Date(job.orderAt).toISOString()
-        : null;
-      if ((orderAtIso ?? null) !== jobOrderAtNorm) {
-        body.orderAt = orderAtIso ?? null;
-      }
-
-      const estimateDeliveryTrimmed = estimateDeliveryValue.trim();
-      if (estimateDeliveryTrimmed !== (job.estimateDelivery ?? "")) {
-        body.estimateDelivery = estimateDeliveryTrimmed || null;
       }
 
       const nextRefIds = referencedJobs.map((r) => r.jobId);
@@ -549,15 +656,10 @@ export default function JobEditPage() {
       job,
       jobId,
       remarks,
-      jobNoValue,
       orderNoValue,
       priorityValue,
       pickupType,
-      clientIdValue,
-      categoryIdValue,
       bayNumberValue,
-      orderAtValue,
-      estimateDeliveryValue,
       itemsJson,
       newItems,
       removedItemIds,
@@ -651,7 +753,10 @@ export default function JobEditPage() {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-              Edit job
+              Edit job{" "}
+              <span className="text-[#0070ba]">
+                ({job.jobNo?.trim() ? job.jobNo : "—"})
+              </span>
             </h1>
             <p className="mt-1 text-sm text-slate-500">
               Status:{" "}
@@ -939,9 +1044,10 @@ export default function JobEditPage() {
                       type="text"
                       aria-labelledby="orderinfo-edit-jobno-caption"
                       value={jobNoValue}
-                      onChange={(e) => setJobNoValue(e.target.value)}
+                      readOnly
+                      disabled
                       placeholder="e.g. JOB-2025-001"
-                      className={ORDER_INFO_EDIT_CONTROL_CLASS}
+                      className={`${ORDER_INFO_EDIT_CONTROL_CLASS} cursor-not-allowed bg-slate-100 text-slate-500`}
                     />
                   </div>
                   <div className="flex flex-col gap-0.5">
@@ -1042,7 +1148,7 @@ export default function JobEditPage() {
                 <div className="mt-auto flex min-w-0 shrink-0 flex-col gap-0.5">
                     <p className="text-xs text-slate-600">Original document (PDF)</p>
                     <div className={ORDER_INFO_READONLY_BOX_CLASS}>
-                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <div className="relative flex min-w-0 flex-wrap items-center gap-2">
                         <input
                           ref={originalFileInputRef}
                           type="file"
@@ -1050,40 +1156,26 @@ export default function JobEditPage() {
                           className="hidden"
                           onChange={(e) => {
                             const file = e.target.files?.[0] ?? null;
-                            if (originalFilePreviewUrl) {
-                              URL.revokeObjectURL(originalFilePreviewUrl);
-                            }
-                            if (file) {
-                              setOriginalFile(file);
-                              setOriginalFilePreviewUrl(URL.createObjectURL(file));
-                            } else {
-                              setOriginalFile(null);
-                              setOriginalFilePreviewUrl(null);
-                            }
+                            setOriginalFile(file);
                           }}
                         />
                         <button
                           type="button"
-                          onClick={() => originalFileInputRef.current?.click()}
-                          className="inline-flex shrink-0 items-center gap-2 rounded-lg border-2 border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
-                        >
-                          {originalFile ? "Replace file" : "Upload file"}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!originalFilePreviewUrl}
                           onClick={() => {
-                            if (originalFilePreviewUrl) {
-                              window.open(
-                                originalFilePreviewUrl,
-                                "_blank",
-                                "noopener,noreferrer"
-                              );
+                            if (originalFile) {
+                              uploadOriginalFile(originalFile);
+                            } else {
+                              originalFileInputRef.current?.click();
                             }
                           }}
+                          disabled={uploadingOriginalFile}
                           className="inline-flex shrink-0 items-center gap-2 rounded-lg border-2 border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          View file
+                          {uploadingOriginalFile
+                            ? "Uploading..."
+                            : originalFile
+                              ? "Apply upload"
+                              : "Upload file"}
                         </button>
                         <p
                           className="min-w-0 flex-1 truncate text-xs text-slate-500 sm:text-sm"
@@ -1091,6 +1183,73 @@ export default function JobEditPage() {
                         >
                           {originalFile?.name ?? "No file selected"}
                         </p>
+                        <div className="relative shrink-0" ref={filesDropdownRef}>
+                          <button
+                            type="button"
+                            onClick={() => setFilesDropdownOpen((prev) => !prev)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border-2 border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            Files ({attachments.length})
+                            <ChevronDown
+                              className={`h-4 w-4 transition-transform ${
+                                filesDropdownOpen ? "rotate-180" : ""
+                              }`}
+                            />
+                          </button>
+                          {filesDropdownOpen && (
+                            <div className="absolute right-0 top-full z-20 mt-1 w-72 overflow-hidden rounded-lg border-2 border-slate-200 bg-white shadow-lg">
+                              <div className="max-h-56 overflow-y-auto p-1.5">
+                                {loadingAttachments ? (
+                                  <p className="px-2 py-2 text-xs text-slate-500">
+                                    Loading files...
+                                  </p>
+                                ) : attachments.length === 0 ? (
+                                  <p className="px-2 py-2 text-xs text-slate-500">
+                                    No files
+                                  </p>
+                                ) : (
+                                  attachments.map((attachment) => (
+                                    <div
+                                      key={attachment.attachmentId}
+                                      className="mb-1 flex min-w-0 items-center gap-2 rounded border border-slate-200 bg-white px-2 py-1.5 last:mb-0"
+                                    >
+                                      <p
+                                        className="min-w-0 flex-1 truncate text-xs text-slate-700"
+                                        title={attachment.fileName}
+                                      >
+                                        {attachment.fileName}
+                                      </p>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDownloadAttachment(attachment)}
+                                        disabled={
+                                          downloadingAttachmentId === attachment.attachmentId
+                                        }
+                                        className="inline-flex shrink-0 items-center rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                      >
+                                        {downloadingAttachmentId === attachment.attachmentId
+                                          ? "Opening..."
+                                          : "View"}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteAttachment(attachment)}
+                                        disabled={
+                                          deletingAttachmentId === attachment.attachmentId
+                                        }
+                                        className="inline-flex shrink-0 items-center rounded border border-red-200 px-2 py-1 text-xs text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                      >
+                                        {deletingAttachmentId === attachment.attachmentId
+                                          ? "Deleting..."
+                                          : "Delete"}
+                                      </button>
+                                    </div>
+                                  ))
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </div>
                 </div>

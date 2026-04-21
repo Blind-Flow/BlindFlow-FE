@@ -1,11 +1,23 @@
 /** Job detail (read-only). Editing: /office/jobs/[jobId]/edit */
 "use client";
 
-import { useEffect, useState, useCallback, type ReactNode } from "react";
+import { useEffect, useState, useCallback, useRef, type ReactNode } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, AlertCircle, Pencil, RefreshCw, Loader2 } from "lucide-react";
-import { getJob, getJobSteps } from "@/lib/api/jobs";
+import {
+  ArrowLeft,
+  AlertCircle,
+  Pencil,
+  RefreshCw,
+  Loader2,
+  ChevronDown,
+} from "lucide-react";
+import {
+  getJob,
+  getJobSteps,
+  getJobFiles,
+  presignJobFileDownload,
+} from "@/lib/api/jobs";
 import { getClient } from "@/lib/api/clients";
 import { getCategoryList } from "@/lib/api/categories";
 import type {
@@ -14,6 +26,7 @@ import type {
   ItemDetailDto,
   StepDetailDto,
   SectionDetailDto,
+  JobFileAttachment,
 } from "@/types/job";
 import type { CategoryResponse } from "@/types/category";
 import JobHistoryTablePanel from "../history/_components/JobHistoryTablePanel";
@@ -62,6 +75,13 @@ export default function JobDetailPage() {
   const [stepsLoading, setStepsLoading] = useState(false);
   const [stepsError, setStepsError] = useState<string | null>(null);
   const [stepsSectionTabId, setStepsSectionTabId] = useState<number | null>(null);
+  const [attachments, setAttachments] = useState<JobFileAttachment[]>([]);
+  const [loadingAttachments, setLoadingAttachments] = useState(false);
+  const [downloadingAttachmentId, setDownloadingAttachmentId] = useState<number | null>(
+    null
+  );
+  const [filesDropdownOpen, setFilesDropdownOpen] = useState(false);
+  const filesDropdownRef = useRef<HTMLDivElement>(null);
 
   const loadJobSteps = useCallback(() => {
     if (Number.isNaN(jobId)) return;
@@ -126,14 +146,54 @@ export default function JobDetailPage() {
       .finally(() => setLoading(false));
   }, [jobId]);
 
+  const loadAttachments = useCallback(() => {
+    if (Number.isNaN(jobId)) return;
+    setLoadingAttachments(true);
+    getJobFiles(jobId)
+      .then((rows) => setAttachments(rows))
+      .catch(() => setAttachments([]))
+      .finally(() => setLoadingAttachments(false));
+  }, [jobId]);
+
+  const handleDownloadAttachment = useCallback(
+    async (attachment: JobFileAttachment) => {
+      if (Number.isNaN(jobId)) return;
+      setDownloadingAttachmentId(attachment.attachmentId);
+      try {
+        const res = await presignJobFileDownload(jobId, attachment.attachmentId);
+        window.open(res.downloadUrl, "_blank", "noopener,noreferrer");
+      } finally {
+        setDownloadingAttachmentId(null);
+      }
+    },
+    [jobId]
+  );
+
   useEffect(() => {
     loadJob();
   }, [loadJob]);
 
   useEffect(() => {
+    loadAttachments();
+  }, [loadAttachments]);
+
+  useEffect(() => {
     getCategoryList()
       .then((list) => setCategoryList(list.sort((a, b) => a.sortOrder - b.sortOrder)))
       .catch(() => setCategoryList([]));
+  }, []);
+
+  useEffect(() => {
+    const handle = (e: MouseEvent) => {
+      if (
+        filesDropdownRef.current &&
+        !filesDropdownRef.current.contains(e.target as Node)
+      ) {
+        setFilesDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handle);
+    return () => document.removeEventListener("mousedown", handle);
   }, []);
 
   const categoryLabel =
@@ -194,7 +254,10 @@ export default function JobDetailPage() {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-              Job detail
+              Job detail{" "}
+              <span className="text-[#0070ba]">
+                ({job.jobNo?.trim() ? job.jobNo : "—"})
+              </span>
             </h1>
             <p className="mt-1 text-sm text-slate-500">
               Status:{" "}
@@ -221,7 +284,7 @@ export default function JobDetailPage() {
             </h2>
             <OrderInfoGroupList framed>
               <div className="grid min-h-0 grid-cols-1 items-stretch gap-1.5 md:grid-cols-2 xl:grid-cols-4">
-                <OrderInfoSubsection title="Identification" fillHeight={false}>
+                <OrderInfoSubsection title="Identification">
                   <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
                     <div className="flex flex-col gap-0.5 sm:col-span-2">
                       <p className="text-xs text-slate-600">Referenced jobs</p>
@@ -259,7 +322,7 @@ export default function JobDetailPage() {
                   </div>
                 </OrderInfoSubsection>
 
-                <OrderInfoSubsection title="Product & handling" fillHeight={false}>
+                <OrderInfoSubsection title="Product & handling">
                   <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
                     <div className="flex flex-col gap-0.5">
                       <p className="text-xs text-slate-600">Category</p>
@@ -275,7 +338,61 @@ export default function JobDetailPage() {
                     </div>
                     <div className="flex min-w-0 flex-col gap-0.5 sm:col-span-2">
                       <p className="text-xs text-slate-600">Original document (PDF)</p>
-                      {readOnlyBox("Manage uploads on the edit page.")}
+                      <div className={ORDER_INFO_READONLY_BOX_CLASS}>
+                        <div className="relative inline-block" ref={filesDropdownRef}>
+                          <button
+                            type="button"
+                            onClick={() => setFilesDropdownOpen((prev) => !prev)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border-2 border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            Files ({attachments.length})
+                            <ChevronDown
+                              className={`h-4 w-4 transition-transform ${
+                                filesDropdownOpen ? "rotate-180" : ""
+                              }`}
+                            />
+                          </button>
+                          {filesDropdownOpen && (
+                            <div className="absolute left-0 top-full z-20 mt-1 w-72 overflow-hidden rounded-lg border-2 border-slate-200 bg-white shadow-lg">
+                              <div className="max-h-56 overflow-y-auto p-1.5">
+                                {loadingAttachments ? (
+                                  <p className="px-2 py-2 text-xs text-slate-500">
+                                    Loading files...
+                                  </p>
+                                ) : attachments.length === 0 ? (
+                                  <p className="px-2 py-2 text-xs text-slate-500">No files</p>
+                                ) : (
+                                  attachments.map((attachment) => (
+                                    <div
+                                      key={attachment.attachmentId}
+                                      className="mb-1 flex min-w-0 items-center gap-2 rounded border border-slate-200 bg-white px-2 py-1.5 last:mb-0"
+                                    >
+                                      <p
+                                        className="min-w-0 flex-1 truncate text-xs text-slate-700"
+                                        title={attachment.fileName}
+                                      >
+                                        {attachment.fileName}
+                                      </p>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDownloadAttachment(attachment)}
+                                        disabled={
+                                          downloadingAttachmentId === attachment.attachmentId
+                                        }
+                                        className="inline-flex shrink-0 items-center rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                      >
+                                        {downloadingAttachmentId === attachment.attachmentId
+                                          ? "Opening..."
+                                          : "View"}
+                                      </button>
+                                    </div>
+                                  ))
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </OrderInfoSubsection>

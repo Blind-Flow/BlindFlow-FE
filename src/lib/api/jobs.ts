@@ -14,6 +14,11 @@ import type {
   JobContentUpdateResponse,
   JobStatusUpdateRequest,
   JobStatusUpdateResponse,
+  JobFileAttachment,
+  JobFileUploadPresignRequest,
+  JobFileUploadPresignResponse,
+  JobFileCompleteRequest,
+  JobFileDownloadPresignResponse,
 } from '@/types/job';
 import type { PageResponse } from '@/types/api';
 
@@ -91,5 +96,47 @@ export function updateJobStatus(
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+  });
+}
+
+export function presignJobFileUpload(
+  jobId: number,
+  body: JobFileUploadPresignRequest
+): Promise<JobFileUploadPresignResponse> {
+  return officeFetcher<JobFileUploadPresignResponse>(`${BASE}/${jobId}/files/presign`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export function completeJobFileUpload(
+  jobId: number,
+  body: JobFileCompleteRequest
+): Promise<JobFileAttachment> {
+  return officeFetcher<JobFileAttachment>(`${BASE}/${jobId}/files/complete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export function getJobFiles(jobId: number): Promise<JobFileAttachment[]> {
+  return officeFetcher<JobFileAttachment[]>(`${BASE}/${jobId}/files`);
+}
+
+export function presignJobFileDownload(
+  jobId: number,
+  attachmentId: number
+): Promise<JobFileDownloadPresignResponse> {
+  return officeFetcher<JobFileDownloadPresignResponse>(
+    `${BASE}/${jobId}/files/${attachmentId}/presign`,
+    { method: 'POST' }
+  );
+}
+
+export function deleteJobFile(jobId: number, attachmentId: number): Promise<null> {
+  return officeFetcher<null>(`${BASE}/${jobId}/files/${attachmentId}`, {
+    method: 'DELETE',
   });
 }

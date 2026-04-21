@@ -2,34 +2,36 @@
 
 import { useState, useCallback, useEffect, useMemo } from "react";
 import Link from "next/link";
-import { ArrowLeft, Plus, Pencil, Trash2 } from "lucide-react";
-import {
-  getCategoryList,
-  createCategory,
-  updateCategory,
-  deleteCategory,
-} from "@/lib/api/categories";
+import { useRouter } from "next/navigation";
+import { ArrowLeft, Plus, Trash2, X } from "lucide-react";
+import { getCategoryList } from "@/lib/api/categories";
 import { getClients } from "@/lib/api/clients";
-import type {
-  CategoryResponse,
-  CategoryCreateRequest,
-  CategoryUpdateRequest,
-} from "@/types/category";
+import type { CategoryResponse } from "@/types/category";
 import type { ClientResponse } from "@/types/client";
 import type {
   JobCreateRequest,
+  JobSummaryResponse,
   SectionCreateDto,
   TemplateDetailForGrid,
   FieldSchemaItem,
 } from "@/types/job";
 import { getTemplateList, getTemplateDetail } from "@/lib/api/templates";
+import { createJob, getJobs } from "@/lib/api/jobs";
 import type { TemplateSummaryDto, TemplateDetailDto } from "@/types/template";
+import { JOB_PICKUP_TYPE } from "@/constants/job";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 import {
   OrderInfoGroupList,
   OrderInfoSubsection,
 } from "@/app/office/_components/OrderInfoSubsection";
 import { SearchableSelect } from "@/app/office/_components/SearchableSelect";
+import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryModalContext";
+import {
+  ORDER_INFO_EDIT_CONTROL_INNER_CLASS as ORDER_FIELD_CLASS,
+  ORDER_INFO_EDIT_SELECT_INNER_CLASS as ORDER_SELECT_CLASS,
+  ORDER_INFO_EDIT_TEXTAREA_CLASS,
+  ORDER_INFO_READONLY_BOX_CLASS,
+} from "@/app/office/_components/orderInfoAppearance";
 
 /** Step별 작업대 (템플릿 default에서 시작, Office 조정 가능) */
 export interface StepWorkstationRow {
@@ -48,7 +50,31 @@ interface SectionFormItem {
   stepWorkstations: StepWorkstationRow[];
 }
 
+function validateJobCreatePayload(payload: JobCreateRequest): string | null {
+  if (payload.clientId <= 0) return "Select a client.";
+  if (payload.categoryId <= 0) return "Select a category.";
+  if (!payload.jobNo.trim()) return "Job No. is required.";
+  if (!payload.orderNo.trim()) return "Order No. is required.";
+  for (const sec of payload.sections) {
+    if (!sec.items.length) {
+      return "Each section must have at least one line item.";
+    }
+    for (const it of sec.items) {
+      if (!it.steps.length) {
+        return "Each line item must have at least one step with a workstation assigned.";
+      }
+      const names = it.steps.map((s) => s.stepName.trim().toLowerCase());
+      if (new Set(names).size !== names.length) {
+        return "Duplicate step names within the same line item are not allowed.";
+      }
+    }
+  }
+  return null;
+}
+
 export default function JobNewPage() {
+  const router = useRouter();
+  const { openManageCategories } = useOfficeCategoryModal();
   const [categories, setCategories] = useState<CategoryResponse[]>([]);
   const [clients, setClients] = useState<ClientResponse[]>([]);
   const [loading, setLoading] = useState(true);
@@ -82,6 +108,15 @@ export default function JobNewPage() {
   const [sectionTemplateId, setSectionTemplateId] = useState<string>("");
   const [templateList, setTemplateList] = useState<TemplateSummaryDto[]>([]);
   const [addingSection, setAddingSection] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  /** 참조 Job (표시용 jobNo + 제출 시 jobId 배열) */
+  const [referencedJobs, setReferencedJobs] = useState<
+    { jobId: number; jobNo: string }[]
+  >([]);
+  const [refJobKeyword, setRefJobKeyword] = useState("");
+  const [refJobResults, setRefJobResults] = useState<JobSummaryResponse[]>([]);
+  const [refJobSearchLoading, setRefJobSearchLoading] = useState(false);
 
   const { options: workstationOptions, isLoading: workstationLoading } = useWorkstationOptions();
 
@@ -89,25 +124,13 @@ export default function JobNewPage() {
     () =>
       clients.map((c) => ({
         value: c.clientId,
-        label: c.name || c.code,
+        label:
+          c.name?.trim() && c.code?.trim()
+            ? `${c.code} — ${c.name}`
+            : (c.code || c.name || "—").trim(),
       })),
     [clients]
   );
-
-  // Category 추가 폼
-  const [addForm, setAddForm] = useState<CategoryCreateRequest>({
-    code: "",
-    name: "",
-    sortOrder: 0,
-  });
-  const [adding, setAdding] = useState(false);
-
-  // Category 수정 대상 (inline)
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [editForm, setEditForm] = useState<CategoryUpdateRequest>({});
-
-  /** 대분류 드롭다운에서 "카테고리 관리" 선택 시에만 관리창 표시 */
-  const [showCategoryManage, setShowCategoryManage] = useState(false);
 
   const loadCategories = useCallback(async () => {
     setError(null);
@@ -147,6 +170,34 @@ export default function JobNewPage() {
   }, []);
 
   useEffect(() => {
+    const q = refJobKeyword.trim();
+    if (!q) {
+      setRefJobResults([]);
+      setRefJobSearchLoading(false);
+      return;
+    }
+    setRefJobSearchLoading(true);
+    setRefJobResults([]);
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      getJobs({ keyword: q, page: 0, size: 15 })
+        .then((res) => {
+          if (!cancelled) setRefJobResults(res.content ?? []);
+        })
+        .catch(() => {
+          if (!cancelled) setRefJobResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setRefJobSearchLoading(false);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [refJobKeyword]);
+
+  useEffect(() => {
     return () => {
       if (originalFilePreviewUrl) {
         URL.revokeObjectURL(originalFilePreviewUrl);
@@ -170,6 +221,19 @@ export default function JobNewPage() {
   }, [activeCategories, jobForm.categoryId]);
 
   useEffect(() => {
+    if (jobForm.categoryId === 0 || activeCategories.length === 0) return;
+    const still = activeCategories.some(
+      (c) => c.categoryId === jobForm.categoryId
+    );
+    if (!still) {
+      setJobForm((prev) => ({
+        ...prev,
+        categoryId: activeCategories[0].categoryId,
+      }));
+    }
+  }, [activeCategories, jobForm.categoryId]);
+
+  useEffect(() => {
     if (clients.length > 0 && jobForm.clientId === 0) {
       setJobForm((prev) => ({
         ...prev,
@@ -177,80 +241,6 @@ export default function JobNewPage() {
       }));
     }
   }, [clients, jobForm.clientId]);
-
-  const handleAddCategory = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!addForm.code.trim() || !addForm.name.trim()) return;
-      setAdding(true);
-      setError(null);
-      try {
-        const created = await createCategory({
-          code: addForm.code.trim(),
-          name: addForm.name.trim(),
-          sortOrder: addForm.sortOrder,
-        });
-        setCategories((prev) => [...prev, created]);
-        setAddForm({ code: "", name: "", sortOrder: 0 });
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to add category."
-        );
-      } finally {
-        setAdding(false);
-      }
-    },
-    [addForm]
-  );
-
-  const startEdit = useCallback((c: CategoryResponse) => {
-    setEditingId(c.categoryId);
-    setEditForm({ code: c.code, name: c.name, sortOrder: c.sortOrder });
-  }, []);
-
-  const cancelEdit = useCallback(() => {
-    setEditingId(null);
-    setEditForm({});
-  }, []);
-
-  const handleUpdateCategory = useCallback(
-    async (categoryId: number) => {
-      setError(null);
-      try {
-        const updated = await updateCategory(categoryId, editForm);
-        setCategories((prev) =>
-          prev.map((c) => (c.categoryId === categoryId ? updated : c))
-        );
-        setEditingId(null);
-        setEditForm({});
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to update category."
-        );
-      }
-    },
-    [editForm]
-  );
-
-  const handleDeleteCategory = useCallback(
-    async (categoryId: number) => {
-      if (!confirm("Disable this category?")) return;
-      setError(null);
-      try {
-        await deleteCategory(categoryId);
-        setCategories((prev) =>
-          prev.map((c) =>
-            c.categoryId === categoryId ? { ...c, isActive: false } : c
-          )
-        );
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to delete category."
-        );
-      }
-    },
-    []
-  );
 
   // --- 섹션(그리드) 핸들러 ---
   const createEmptyRow = useCallback(
@@ -270,9 +260,10 @@ export default function JobNewPage() {
       fieldsSchema: (d.fields ?? []).map(
         (f): FieldSchemaItem => ({
           field_id: f.name,
+          label: f.label,
           type: f.type ?? "TEXT",
           required: f.options?.required ?? false,
-          options: [],
+          options: {},
         })
       ),
     }),
@@ -430,40 +421,69 @@ export default function JobNewPage() {
     []
   );
 
-  /** 제출 시 JobCreateRequest 조립 (BE 연동 시 stepWorkstations 사용) */
+  /** 제출 시 JobCreateRequest 조립 — 품목마다 동일한 섹션 step 라인을 복제(추후 품목별 steps UI로 세분화) */
   const buildSubmitPayload = useCallback((): JobCreateRequest => {
-    const sectionsDto: SectionCreateDto[] = sections.map((s) => ({
-      templateId: s.templateId,
-      sectionName: s.sectionName.trim() || undefined,
-      items: s.items.map((row) => ({ itemData: { ...row } })),
-      stepWorkstations: s.stepWorkstations.map((sw) => ({
-        stepId: sw.stepId,
-        workstationId: sw.workstationId,
-      })),
-    }));
+    const sectionsDto: SectionCreateDto[] = sections.map((s) => {
+      const stepsForItem = s.stepWorkstations
+        .filter((sw) => sw.workstationId != null)
+        .map((sw) => ({
+          stepName: sw.name.trim() || `Step ${sw.stepId}`,
+          workstationId: sw.workstationId!,
+        }));
+      return {
+        templateId: s.templateId,
+        sectionName: s.sectionName.trim() || undefined,
+        items: s.items.map((row) => ({
+          itemData: { ...row },
+          steps: stepsForItem,
+        })),
+      };
+    });
     return {
       clientId: jobForm.clientId,
       categoryId: jobForm.categoryId,
       jobNo: jobForm.jobNo.trim(),
-      orderNo: jobForm.orderNo.trim() || undefined,
+      orderNo: jobForm.orderNo.trim(),
       remarks: jobForm.remarks.trim() || undefined,
       priority:
         jobForm.priority === "" ? undefined : (jobForm.priority as 1 | 2 | 3),
-      pickupType: jobForm.pickupType || undefined,
+      pickupType:
+        jobForm.pickupType === "Pick Up"
+          ? JOB_PICKUP_TYPE.PICK_UP
+          : jobForm.pickupType === "Delivery"
+            ? JOB_PICKUP_TYPE.DELIVER
+            : undefined,
       orderAt: jobForm.orderAt || undefined,
       estimateDelivery: jobForm.estimateDelivery || undefined,
+      referencedJobIds:
+        referencedJobs.length > 0
+          ? referencedJobs.map((r) => r.jobId)
+          : undefined,
       sections: sectionsDto,
     };
-  }, [jobForm, sections]);
+  }, [jobForm, sections, referencedJobs]);
 
-  const handleSubmit = useCallback(() => {
+  const handleSubmit = useCallback(async () => {
     if (sections.length < 1) return;
+    setError(null);
     const payload = buildSubmitPayload();
-    console.log("JobCreateRequest:", payload);
-    alert(
-      "Submit payload logged to console. (POST will be called here when API is connected)"
-    );
-  }, [sections.length, buildSubmitPayload]);
+    const validationError = validateJobCreatePayload(payload);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await createJob(payload);
+      router.push(`/office/jobs/${res.jobId}`);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to create job."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }, [sections.length, buildSubmitPayload, router]);
 
   if (loading) {
     return (
@@ -496,23 +516,141 @@ export default function JobNewPage() {
         </div>
       )}
 
-      <div className="mt-6">
-          <section className="rounded-xl border-2 border-slate-300 bg-white p-3 shadow-sm">
+      <div className="mt-6 space-y-6">
+          <section className="w-full rounded-xl border-2 border-slate-300 bg-white p-3 shadow-sm">
             <h2 className="text-xs font-medium uppercase tracking-wide text-slate-500">
               Order info
             </h2>
-            <OrderInfoGroupList>
+            <OrderInfoGroupList framed>
+              <div className="grid min-h-0 grid-cols-1 items-stretch gap-1.5 md:grid-cols-2 xl:grid-cols-4">
               <OrderInfoSubsection title="Identification">
-                <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+                  <div className="flex min-h-0 flex-1 flex-col gap-1.5">
                   <div className="flex flex-col gap-0.5">
-                    <label
-                      htmlFor="job-clientId"
+                    <p
+                      id="orderinfo-ref-jobs-caption"
+                      className="text-xs text-slate-600"
+                    >
+                      Referenced jobs
+                    </p>
+                    {referencedJobs.length > 0 && (
+                      <div className="mb-0.5 flex flex-wrap gap-1">
+                        {referencedJobs.map((r) => (
+                          <span
+                            key={r.jobId}
+                            className="inline-flex max-w-full items-center gap-0.5 rounded-md border border-slate-200 bg-slate-50 py-0.5 pl-1.5 pr-0.5 text-xs text-slate-800"
+                          >
+                            <span
+                              className="max-w-[min(12rem,100%)] truncate"
+                              title={r.jobNo || String(r.jobId)}
+                            >
+                              {r.jobNo?.trim() ? r.jobNo : `#${r.jobId}`}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label="Remove referenced job"
+                              className="shrink-0 rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
+                              onClick={() =>
+                                setReferencedJobs((prev) =>
+                                  prev.filter((x) => x.jobId !== r.jobId)
+                                )
+                              }
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <div className="relative">
+                      <input
+                        id="job-ref-jobs-search"
+                        type="search"
+                        autoComplete="off"
+                        aria-labelledby="orderinfo-ref-jobs-caption"
+                        value={refJobKeyword}
+                        onChange={(e) => setRefJobKeyword(e.target.value)}
+                        placeholder="Search job no…"
+                        className={`w-full ${ORDER_FIELD_CLASS}`}
+                      />
+                      {refJobKeyword.trim().length > 0 && (
+                          <ul
+                            className="absolute left-0 right-0 top-full z-20 mt-0.5 max-h-48 overflow-auto rounded-lg border border-slate-200 bg-white py-0.5 text-sm shadow-md"
+                            role="listbox"
+                          >
+                            {refJobSearchLoading && (
+                              <li className="px-2.5 py-2 text-slate-500">
+                                Searching…
+                              </li>
+                            )}
+                            {!refJobSearchLoading &&
+                              refJobResults.map((row) => {
+                                const already = referencedJobs.some(
+                                  (x) => x.jobId === row.jobId
+                                );
+                                return (
+                                  <li key={row.jobId} className="border-b border-slate-50 last:border-0">
+                                    <button
+                                      type="button"
+                                      role="option"
+                                      disabled={already}
+                                      className="flex w-full flex-col items-start gap-0 px-2.5 py-2 text-left hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                      onMouseDown={(e) => e.preventDefault()}
+                                      onClick={() => {
+                                        if (already) return;
+                                        setReferencedJobs((prev) => [
+                                          ...prev,
+                                          {
+                                            jobId: row.jobId,
+                                            jobNo: row.jobNo?.trim()
+                                              ? row.jobNo
+                                              : `#${row.jobId}`,
+                                          },
+                                        ]);
+                                        setRefJobKeyword("");
+                                        setRefJobResults([]);
+                                      }}
+                                    >
+                                      <span className="font-medium text-slate-900">
+                                        {row.jobNo?.trim()
+                                          ? row.jobNo
+                                          : `Job #${row.jobId}`}
+                                      </span>
+                                      <span className="text-xs text-slate-500">
+                                        {row.clientName}
+                                        {row.orderNo?.trim()
+                                          ? ` · ${row.orderNo}`
+                                          : ""}
+                                      </span>
+                                      {already && (
+                                        <span className="text-xs text-slate-400">
+                                          Already added
+                                        </span>
+                                      )}
+                                    </button>
+                                  </li>
+                                );
+                              })}
+                            {!refJobSearchLoading &&
+                              refJobResults.length === 0 && (
+                                <li className="px-2.5 py-2 text-slate-500">
+                                  No jobs match
+                                </li>
+                              )}
+                          </ul>
+                        )}
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <p
+                      id="orderinfo-client-caption"
                       className="text-xs text-slate-600"
                     >
                       Client <span className="text-red-500">*</span>
-                    </label>
+                    </p>
                     <SearchableSelect
                       id="job-clientId"
+                      aria-labelledby="orderinfo-client-caption"
                       options={clientSelectOptions}
                       value={jobForm.clientId}
                       onChange={(clientId) =>
@@ -522,13 +660,19 @@ export default function JobNewPage() {
                       emptyMessage="No clients match"
                     />
                   </div>
+                  </div>
+                  <div className="mt-auto grid shrink-0 grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
                   <div className="flex flex-col gap-0.5">
-                    <label htmlFor="job-jobNo" className="text-xs text-slate-600">
+                    <p
+                      id="orderinfo-jobno-caption"
+                      className="text-xs text-slate-600"
+                    >
                       Job number <span className="text-red-500">*</span>
-                    </label>
+                    </p>
                     <input
                       id="job-jobNo"
                       type="text"
+                      aria-labelledby="orderinfo-jobno-caption"
                       value={jobForm.jobNo}
                       onChange={(e) =>
                         setJobForm((prev) => ({ ...prev, jobNo: e.target.value }))
@@ -536,72 +680,80 @@ export default function JobNewPage() {
                       placeholder="e.g. JOB-2025-001"
                       maxLength={50}
                       required
-                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                      className={`w-full ${ORDER_FIELD_CLASS}`}
                     />
                   </div>
                   <div className="flex flex-col gap-0.5">
-                    <label htmlFor="job-orderNo" className="text-xs text-slate-600">
+                    <p
+                      id="orderinfo-orderno-caption"
+                      className="text-xs text-slate-600"
+                    >
                       Order number
-                    </label>
+                    </p>
                     <input
                       id="job-orderNo"
                       type="text"
+                      aria-labelledby="orderinfo-orderno-caption"
                       value={jobForm.orderNo}
                       onChange={(e) =>
                         setJobForm((prev) => ({ ...prev, orderNo: e.target.value }))
                       }
                       placeholder="e.g. ORD-12345"
                       maxLength={50}
-                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                      className={`w-full ${ORDER_FIELD_CLASS}`}
                     />
+                  </div>
                   </div>
                 </div>
               </OrderInfoSubsection>
 
               <OrderInfoSubsection title="Product & handling">
-                <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+                <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-x-3 gap-y-1.5 sm:grid-cols-2">
                   <div className="flex flex-col gap-0.5">
-                    <label
-                      htmlFor="job-categoryId"
+                    <p
+                      id="orderinfo-category-caption"
                       className="text-xs text-slate-600"
                     >
                       Category <span className="text-red-500">*</span>
-                    </label>
+                    </p>
                     <select
                       id="job-categoryId"
-                      value={
-                        showCategoryManage ? "__manage__" : String(jobForm.categoryId || "")
-                      }
+                      aria-labelledby="orderinfo-category-caption"
+                      value={String(jobForm.categoryId || "")}
                       onChange={(e) => {
                         const v = e.target.value;
                         if (v === "__manage__") {
-                          setShowCategoryManage(true);
-                        } else {
-                          setShowCategoryManage(false);
-                          setJobForm((prev) => ({
-                            ...prev,
-                            categoryId: v === "" ? 0 : parseInt(v, 10),
-                          }));
+                          openManageCategories((list) => setCategories(list));
+                          return;
                         }
+                        setJobForm((prev) => ({
+                          ...prev,
+                          categoryId: v === "" ? 0 : parseInt(v, 10),
+                        }));
                       }}
-                      required={!showCategoryManage}
-                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                      required
+                      className={`w-full ${ORDER_SELECT_CLASS}`}
                     >
                       <option value="">Select</option>
                       {activeCategories.map((c) => (
                         <option key={c.categoryId} value={c.categoryId}>
-                          {c.name} ({c.code})
+                          {c.code} — {c.name}
                         </option>
                       ))}
                       <option value="__manage__">Manage categories...</option>
                     </select>
                   </div>
                   <div className="flex flex-col gap-0.5">
-                    <label htmlFor="job-priority" className="text-xs text-slate-600">
+                    <p
+                      id="orderinfo-priority-caption"
+                      className="text-xs text-slate-600"
+                    >
                       Priority
-                    </label>
+                    </p>
                     <select
                       id="job-priority"
+                      aria-labelledby="orderinfo-priority-caption"
                       value={jobForm.priority}
                       onChange={(e) =>
                         setJobForm((prev) => ({
@@ -611,23 +763,24 @@ export default function JobNewPage() {
                             : "",
                         }))
                       }
-                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                      className={`w-full ${ORDER_SELECT_CLASS}`}
                     >
                       <option value="">Select</option>
-                      <option value="1">1</option>
-                      <option value="2">2</option>
-                      <option value="3">3</option>
+                      <option value="1">Urgent</option>
+                      <option value="2">Normal</option>
+                      <option value="3">Low</option>
                     </select>
                   </div>
-                  <div className="flex flex-col gap-0.5">
-                    <label
-                      htmlFor="job-pickupType"
+                  <div className="flex flex-col gap-0.5 sm:col-span-2">
+                    <p
+                      id="orderinfo-pickup-caption"
                       className="text-xs text-slate-600"
                     >
                       Pickup type
-                    </label>
+                    </p>
                     <select
                       id="job-pickupType"
+                      aria-labelledby="orderinfo-pickup-caption"
                       value={jobForm.pickupType}
                       onChange={(e) =>
                         setJobForm((prev) => ({
@@ -635,7 +788,7 @@ export default function JobNewPage() {
                           pickupType: e.target.value as "" | "Pick Up" | "Delivery",
                         }))
                       }
-                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                      className={`w-full ${ORDER_SELECT_CLASS}`}
                     >
                       <option value="">Select</option>
                       <option value="Pick Up">Pick Up</option>
@@ -643,372 +796,166 @@ export default function JobNewPage() {
                     </select>
                   </div>
                 </div>
+                <div className="mt-auto flex min-w-0 shrink-0 flex-col gap-0.5">
+                    <p className="text-xs text-slate-600">Original document (PDF)</p>
+                    <div className={ORDER_INFO_READONLY_BOX_CLASS}>
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <input
+                          id="job-originalFile"
+                          type="file"
+                          accept="application/pdf"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0] ?? null;
+                            if (originalFilePreviewUrl) {
+                              URL.revokeObjectURL(originalFilePreviewUrl);
+                            }
+                            if (file) {
+                              setOriginalFile(file);
+                              setOriginalFilePreviewUrl(URL.createObjectURL(file));
+                            } else {
+                              setOriginalFile(null);
+                              setOriginalFilePreviewUrl(null);
+                            }
+                          }}
+                        />
+                        <label
+                          htmlFor="job-originalFile"
+                          className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border-2 border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          {originalFile ? "Replace file" : "Upload file"}
+                        </label>
+                        <button
+                          type="button"
+                          disabled={!originalFilePreviewUrl}
+                          onClick={() => {
+                            if (originalFilePreviewUrl) {
+                              window.open(
+                                originalFilePreviewUrl,
+                                "_blank",
+                                "noopener,noreferrer"
+                              );
+                            }
+                          }}
+                          className="inline-flex shrink-0 items-center gap-2 rounded-lg border-2 border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          View file
+                        </button>
+                        <p
+                          className="min-w-0 flex-1 truncate text-xs text-slate-500 sm:text-sm"
+                          title={originalFile?.name}
+                        >
+                          {originalFile?.name ?? "No file selected"}
+                        </p>
+                      </div>
+                    </div>
+                </div>
+                </div>
               </OrderInfoSubsection>
 
-              <OrderInfoSubsection title="Schedule">
-                <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
-                  <div className="flex flex-col gap-0.5">
-                    <label
-                      htmlFor="job-orderAt"
-                      className="text-xs text-slate-600"
-                    >
-                      Order date & time
-                    </label>
-                    <input
-                      id="job-orderAt"
-                      type="datetime-local"
-                      value={
-                        jobForm.orderAt
-                          ? new Date(jobForm.orderAt).toISOString().slice(0, 16)
-                          : ""
-                      }
-                      onChange={(e) =>
-                        setJobForm((prev) => ({
-                          ...prev,
-                          orderAt: e.target.value
-                            ? new Date(e.target.value).toISOString()
-                            : "",
-                        }))
-                      }
-                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-                    />
+              <OrderInfoSubsection title="Schedule & bay">
+                <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+                  <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-x-3 gap-y-1.5 sm:grid-cols-2">
+                    <div className="flex flex-col gap-0.5 sm:col-span-2">
+                      <p
+                        id="orderinfo-orderat-caption"
+                        className="text-xs text-slate-600"
+                      >
+                        Order date & time
+                      </p>
+                      <input
+                        id="job-orderAt"
+                        type="datetime-local"
+                        aria-labelledby="orderinfo-orderat-caption"
+                        value={
+                          jobForm.orderAt
+                            ? new Date(jobForm.orderAt).toISOString().slice(0, 16)
+                            : ""
+                        }
+                        onChange={(e) =>
+                          setJobForm((prev) => ({
+                            ...prev,
+                            orderAt: e.target.value
+                              ? new Date(e.target.value).toISOString()
+                              : "",
+                          }))
+                        }
+                        className={`w-full ${ORDER_FIELD_CLASS}`}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-0.5">
+                      <p
+                        id="orderinfo-estdelivery-caption"
+                        className="text-xs text-slate-600"
+                      >
+                        Est. delivery
+                      </p>
+                      <input
+                        id="job-estimateDelivery"
+                        type="date"
+                        aria-labelledby="orderinfo-estdelivery-caption"
+                        value={
+                          jobForm.estimateDelivery
+                            ? jobForm.estimateDelivery.slice(0, 10)
+                            : ""
+                        }
+                        onChange={(e) =>
+                          setJobForm((prev) => ({
+                            ...prev,
+                            estimateDelivery: e.target.value || "",
+                          }))
+                        }
+                        className={`w-full ${ORDER_FIELD_CLASS}`}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-0.5">
+                      <p className="text-xs text-slate-600">Bay</p>
+                      <div className={ORDER_INFO_READONLY_BOX_CLASS}>—</div>
+                    </div>
                   </div>
-                  <div className="flex flex-col gap-0.5">
-                    <label
-                      htmlFor="job-estimateDelivery"
-                      className="text-xs text-slate-600"
-                    >
-                      Est. delivery
-                    </label>
-                    <input
-                      id="job-estimateDelivery"
-                      type="date"
-                      value={
-                        jobForm.estimateDelivery
-                          ? jobForm.estimateDelivery.slice(0, 10)
-                          : ""
-                      }
-                      onChange={(e) =>
-                        setJobForm((prev) => ({
-                          ...prev,
-                          estimateDelivery: e.target.value || "",
-                        }))
-                      }
-                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-                    />
+                  <div className="mt-auto flex w-full shrink-0 flex-col gap-0.5">
+                    <p className="text-xs text-slate-600">Confirmed at</p>
+                    <div className={ORDER_INFO_READONLY_BOX_CLASS}>—</div>
                   </div>
                 </div>
               </OrderInfoSubsection>
 
               <OrderInfoSubsection title="Remarks">
-                <div className="grid grid-cols-1 gap-x-3 gap-y-4 md:grid-cols-2">
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <label htmlFor="job-remarks" className="text-xs text-slate-600">
-                      Remarks
-                    </label>
-                    <input
-                      id="job-remarks"
-                      type="text"
-                      value={jobForm.remarks}
-                      onChange={(e) =>
-                        setJobForm((prev) => ({ ...prev, remarks: e.target.value }))
-                      }
-                      placeholder="Optional"
-                      maxLength={5000}
-                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-                    />
-                  </div>
-                  <div className="flex min-w-0 flex-col gap-2">
-                    <p className="text-xs text-slate-600">Original document (PDF)</p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        id="job-originalFile"
-                        type="file"
-                        accept="application/pdf"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0] ?? null;
-                          if (originalFilePreviewUrl) {
-                            URL.revokeObjectURL(originalFilePreviewUrl);
-                          }
-                          if (file) {
-                            setOriginalFile(file);
-                            setOriginalFilePreviewUrl(URL.createObjectURL(file));
-                          } else {
-                            setOriginalFile(null);
-                            setOriginalFilePreviewUrl(null);
-                          }
-                        }}
-                      />
-                      <label
-                        htmlFor="job-originalFile"
-                        className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        {originalFile ? "Replace file" : "Upload file"}
-                      </label>
-                      <button
-                        type="button"
-                        disabled={!originalFilePreviewUrl}
-                        onClick={() => {
-                          if (originalFilePreviewUrl) {
-                            window.open(
-                              originalFilePreviewUrl,
-                              "_blank",
-                              "noopener,noreferrer"
-                            );
-                          }
-                        }}
-                        className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        View file
-                      </button>
-                    </div>
-                    <p className="truncate text-xs text-slate-500" title={originalFile?.name}>
-                      {originalFile?.name ?? "No file selected"}
-                    </p>
-                  </div>
+                <div className="flex min-h-0 flex-1 flex-col gap-0.5">
+                  <p
+                    id="orderinfo-remarks-caption"
+                    className="shrink-0 text-xs text-slate-600"
+                  >
+                    Remarks
+                  </p>
+                  <textarea
+                    id="job-remarks"
+                    aria-labelledby="orderinfo-remarks-caption"
+                    value={jobForm.remarks}
+                    onChange={(e) =>
+                      setJobForm((prev) => ({ ...prev, remarks: e.target.value }))
+                    }
+                    placeholder="Optional"
+                    maxLength={5000}
+                    rows={1}
+                    className={ORDER_INFO_EDIT_TEXTAREA_CLASS}
+                  />
                 </div>
               </OrderInfoSubsection>
-            </OrderInfoGroupList>
-
-            {/* 대분류 선택 옵션 중 "카테고리 관리" 선택 시에만 표시 */}
-            {showCategoryManage && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4">
-                <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-medium text-slate-700">
-                    Category management
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => setShowCategoryManage(false)}
-                    className="text-sm text-slate-500 hover:text-slate-700 underline"
-                  >
-                    Close
-                  </button>
-                </div>
-                <form
-                  onSubmit={handleAddCategory}
-                  className="mb-4 flex flex-wrap items-end gap-2 rounded-lg border border-dashed border-slate-300 bg-white p-3"
-                >
-                  <div className="flex flex-col gap-1">
-                    <label htmlFor="cat-code" className="text-xs text-slate-600">
-                      Code
-                    </label>
-                    <input
-                      id="cat-code"
-                      type="text"
-                      value={addForm.code}
-                      onChange={(e) =>
-                        setAddForm((prev) => ({ ...prev, code: e.target.value }))
-                      }
-                      placeholder="e.g. G"
-                      maxLength={10}
-                      className="w-24 rounded border border-slate-300 px-2 py-1.5 text-sm"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label htmlFor="cat-name" className="text-xs text-slate-600">
-                      Name
-                    </label>
-                    <input
-                      id="cat-name"
-                      type="text"
-                      value={addForm.name}
-                      onChange={(e) =>
-                        setAddForm((prev) => ({ ...prev, name: e.target.value }))
-                      }
-                      placeholder="e.g. Blinds"
-                      maxLength={50}
-                      className="w-32 rounded border border-slate-300 px-2 py-1.5 text-sm"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label htmlFor="cat-sort" className="text-xs text-slate-600">
-                      Sort order
-                    </label>
-                    <input
-                      id="cat-sort"
-                      type="number"
-                      value={addForm.sortOrder ?? ""}
-                      onChange={(e) =>
-                        setAddForm((prev) => ({
-                          ...prev,
-                          sortOrder:
-                            e.target.value === ""
-                              ? 0
-                              : parseInt(e.target.value, 10),
-                        }))
-                      }
-                      className="w-16 rounded border border-slate-300 px-2 py-1.5 text-sm"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={
-                      adding || !addForm.code.trim() || !addForm.name.trim()
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#0070ba] bg-white px-3 py-1.5 text-sm font-medium text-[#0070ba] hover:bg-[#0070ba]/5 disabled:opacity-50"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Add
-                  </button>
-                </form>
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[320px] text-left text-sm">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-600">
-                        <th className="py-2 pr-2">ID</th>
-                        <th className="py-2 pr-2">Code</th>
-                        <th className="py-2 pr-2">Name</th>
-                        <th className="py-2 pr-2">Sort</th>
-                        <th className="py-2 pr-2">Status</th>
-                        <th className="py-2 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {categories.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={6}
-                            className="py-6 text-center text-slate-500"
-                          >
-                            No categories.
-                          </td>
-                        </tr>
-                      ) : (
-                        categories.map((c) => (
-                          <tr
-                            key={c.categoryId}
-                            className={`border-b border-slate-100 ${
-                              !c.isActive ? "bg-slate-50 text-slate-500" : ""
-                            }`}
-                          >
-                            <td className="py-2 pr-2">{c.categoryId}</td>
-                            {editingId === c.categoryId ? (
-                              <>
-                                <td className="py-1 pr-2">
-                                  <input
-                                    type="text"
-                                    value={editForm.code ?? ""}
-                                    onChange={(e) =>
-                                      setEditForm((prev) => ({
-                                        ...prev,
-                                        code: e.target.value,
-                                      }))
-                                    }
-                                    maxLength={10}
-                                    className="w-20 rounded border border-slate-300 px-1.5 py-0.5 text-sm"
-                                  />
-                                </td>
-                                <td className="py-1 pr-2">
-                                  <input
-                                    type="text"
-                                    value={editForm.name ?? ""}
-                                    onChange={(e) =>
-                                      setEditForm((prev) => ({
-                                        ...prev,
-                                        name: e.target.value,
-                                      }))
-                                    }
-                                    maxLength={50}
-                                    className="w-28 rounded border border-slate-300 px-1.5 py-0.5 text-sm"
-                                  />
-                                </td>
-                                <td className="py-1 pr-2">
-                                  <input
-                                    type="number"
-                                    value={editForm.sortOrder ?? ""}
-                                    onChange={(e) =>
-                                      setEditForm((prev) => ({
-                                        ...prev,
-                                        sortOrder:
-                                          e.target.value === ""
-                                            ? undefined
-                                            : parseInt(e.target.value, 10),
-                                      }))
-                                    }
-                                    className="w-14 rounded border border-slate-300 px-1.5 py-0.5 text-sm"
-                                  />
-                                </td>
-                                <td className="py-2 pr-2">—</td>
-                                <td className="py-2 text-right">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleUpdateCategory(c.categoryId)
-                                    }
-                                    className="mr-1 text-[#0070ba] hover:underline"
-                                  >
-                                    Save
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={cancelEdit}
-                                    className="text-slate-500 hover:underline"
-                                  >
-                                    Cancel
-                                  </button>
-                                </td>
-                              </>
-                            ) : (
-                              <>
-                                <td className="py-2 pr-2">{c.code}</td>
-                                <td className="py-2 pr-2">{c.name}</td>
-                                <td className="py-2 pr-2">{c.sortOrder}</td>
-                                <td className="py-2 pr-2">
-                                  {c.isActive ? (
-                                    <span className="text-green-600">
-                                      Active
-                                    </span>
-                                  ) : (
-                                    <span className="text-slate-400">
-                                      Inactive
-                                    </span>
-                                  )}
-                                </td>
-                                <td className="py-2 text-right">
-                                  <button
-                                    type="button"
-                                    onClick={() => startEdit(c)}
-                                    disabled={!c.isActive}
-                                    className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 disabled:opacity-40"
-                                    title="Edit"
-                                    aria-label="Edit"
-                                  >
-                                    <Pencil className="h-3.5 w-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleDeleteCategory(c.categoryId)
-                                    }
-                                    disabled={!c.isActive}
-                                    className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
-                                    title="Disable"
-                                    aria-label="Disable"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                </td>
-                              </>
-                            )}
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
               </div>
-            )}
+            </OrderInfoGroupList>
+          </section>
 
           {/* 섹션 (메인) — 템플릿 선택 후 섹션 추가 */}
-          <div className="mt-6 border-t border-slate-200 pt-6">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-sm font-medium text-slate-700">Sections</h2>
-              <div className="flex items-center gap-2">
+          <section className="w-full rounded-xl border-2 border-slate-300 bg-white p-3 shadow-sm">
+            <h2 className="text-xs font-medium uppercase tracking-wide text-slate-500">
+              Sections
+            </h2>
+            <div className="mt-2.5">
+            <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
                 <select
                   id="add-section-template"
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                  className={`${ORDER_SELECT_CLASS} min-w-[10rem]`}
                   value={sectionTemplateId}
                   onChange={(e) => {
                     const v = e.target.value;
@@ -1039,11 +986,10 @@ export default function JobNewPage() {
                   <Plus className="h-4 w-4" />
                   Add section
                 </button>
-              </div>
             </div>
 
             {sections.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-8 text-center text-sm text-slate-500">
+              <div className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 py-8 text-center text-sm text-slate-500">
                 Select a template from the dropdown above and click &quot;Add section&quot;, or choose a template to add.
               </div>
             ) : (
@@ -1051,7 +997,7 @@ export default function JobNewPage() {
                 {sections.map((sec, sectionIndex) => (
                   <li
                     key={`${sec.templateId}-${sectionIndex}`}
-                    className="rounded-xl border border-slate-300 bg-slate-50/50 p-4"
+                    className="rounded-md border-2 border-slate-300 bg-white p-4 shadow-sm"
                   >
                     <div className="mb-3 flex items-center justify-between gap-2">
                       <div className="flex flex-1 items-center gap-2">
@@ -1069,7 +1015,7 @@ export default function JobNewPage() {
                           }
                           placeholder="Section name (optional)"
                           maxLength={100}
-                          className="max-w-[200px] rounded border border-slate-300 px-2 py-1 text-sm"
+                          className={`max-w-[200px] ${ORDER_FIELD_CLASS} py-1`}
                         />
                       </div>
                       <button
@@ -1099,17 +1045,26 @@ export default function JobNewPage() {
                             <th className="w-8 py-1.5 pr-2 text-slate-500">
                               #
                             </th>
-                            {sec.template.fieldsSchema.map((f) => (
+                            {sec.template.fieldsSchema.map((f) => {
+                              const headerLabel =
+                                f.label?.trim() || f.field_id || "";
+                              return (
                               <th
                                 key={f.field_id}
                                 className="py-1.5 pr-2 font-medium text-slate-600"
+                                title={
+                                  f.label?.trim() && f.field_id
+                                    ? f.field_id
+                                    : undefined
+                                }
                               >
-                                {f.field_id}
+                                {headerLabel}
                                 {f.required && (
                                   <span className="ml-0.5 text-red-500">*</span>
                                 )}
                               </th>
-                            ))}
+                            );
+                            })}
                             <th className="w-12 py-1.5 text-right text-slate-500">
                               Actions
                             </th>
@@ -1137,7 +1092,7 @@ export default function JobNewPage() {
                                         e.target.value
                                       )
                                     }
-                                    className="w-full min-w-[80px] rounded border border-slate-300 px-2 py-1 text-slate-900 focus:border-[#0070ba] focus:ring-1 focus:ring-[#0070ba]/20"
+                                    className={`w-full min-w-[80px] py-1 ${ORDER_FIELD_CLASS}`}
                                     />
                                   </td>
                                 ))}
@@ -1164,7 +1119,7 @@ export default function JobNewPage() {
                       <button
                         type="button"
                         onClick={() => addSectionRow(sectionIndex)}
-                        className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-600 hover:bg-slate-50"
+                        className="inline-flex items-center gap-1 rounded-lg border-2 border-slate-200 bg-white px-2 py-1 text-xs text-slate-600 hover:bg-slate-100"
                       >
                         <Plus className="h-3 w-3" />
                         Add row
@@ -1172,7 +1127,7 @@ export default function JobNewPage() {
                     </div>
 
                     {sec.stepWorkstations.length > 0 && (
-                      <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3">
+                      <div className="mt-4 rounded-lg border-2 border-slate-200 bg-slate-50 p-3">
                         <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">
                           Steps &amp; Workstations
                         </h3>
@@ -1183,7 +1138,7 @@ export default function JobNewPage() {
                           {sec.stepWorkstations.map((step, stepIndex) => (
                             <li
                               key={step.stepId}
-                              className="flex flex-wrap items-center gap-2 rounded border border-slate-100 bg-slate-50/50 px-2 py-1.5"
+                              className="flex flex-wrap items-center gap-2 rounded-lg border-2 border-slate-200 bg-white px-2 py-1.5"
                             >
                               <span className="min-w-[80px] text-xs font-medium text-slate-700">
                                 Step {stepIndex + 1}: {step.name}
@@ -1203,7 +1158,7 @@ export default function JobNewPage() {
                                   );
                                 }}
                                 disabled={workstationLoading}
-                                className="min-w-[140px] rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-[#0070ba] focus:ring-1 focus:ring-[#0070ba]/20 disabled:bg-slate-100 disabled:text-slate-400"
+                                className={`min-w-[140px] py-1 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 ${ORDER_SELECT_CLASS}`}
                               >
                                 <option value="">
                                   {workstationLoading
@@ -1231,14 +1186,15 @@ export default function JobNewPage() {
             <button
               type="button"
               disabled={
+                submitting ||
                 sections.length < 1 ||
-                showCategoryManage ||
+                !jobForm.clientId ||
                 !jobForm.categoryId
               }
               onClick={handleSubmit}
               title={
-                showCategoryManage
-                  ? "Close category management and select a category."
+                !jobForm.clientId
+                  ? "Select a client."
                   : !jobForm.categoryId
                     ? "Select a category."
                     : sections.length < 1
@@ -1247,7 +1203,7 @@ export default function JobNewPage() {
               }
               className="rounded-lg bg-[#0070ba] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#005ea6] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Submit
+              {submitting ? "Submitting…" : "Submit"}
             </button>
           </div>
         </section>

@@ -1,8 +1,10 @@
 import Link from "next/link";
 
 import { OfficeAuthDock } from "./_components/OfficeAuthDock";
+import { OfficeCategoryModalProvider } from "./_components/OfficeCategoryModalContext";
 import { OfficeEquipmentMenu } from "./_components/OfficeEquipmentMenu";
 import { OfficeHeaderBrand } from "./_components/OfficeHeaderBrand";
+import { OfficeJobsMenu } from "./_components/OfficeJobsMenu";
 import { OfficePeopleMenu } from "./_components/OfficePeopleMenu";
 
 // Tab visibility by role (to apply when auth is integrated):
@@ -15,36 +17,33 @@ export default function OfficeLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex min-h-screen flex-col bg-[#FFFFFF] text-slate-900">
-      <header className="border-b border-slate-200 bg-white px-4 py-3 md:px-6">
-        <div className="flex items-center justify-between gap-4">
-          <OfficeHeaderBrand />
-          <nav className="flex items-center gap-4 text-sm">
-            <Link
-              href="/office/jobs"
-              className="text-slate-600 hover:text-[#0070ba] hover:underline"
-            >
-              Jobs
-            </Link>
-            <Link
-              href="/office/jobs/history"
-              className="text-slate-600 hover:text-[#0070ba] hover:underline"
-            >
-              Job History
-            </Link>
-            <Link
-              href="/office/templates"
-              className="text-slate-600 hover:text-[#0070ba] hover:underline"
-            >
-              Templates
-            </Link>
-            <OfficePeopleMenu />
-            <OfficeEquipmentMenu />
-          </nav>
-        </div>
-      </header>
-      <main className="flex-1 px-4 py-6 md:px-6">{children}</main>
-      <OfficeAuthDock />
-    </div>
+    <OfficeCategoryModalProvider>
+      <div className="flex min-h-screen flex-col bg-[#FFFFFF] text-slate-900">
+        <header className="border-b border-slate-200 bg-white px-4 py-3 md:px-6">
+          <div className="flex items-center justify-between gap-4">
+            <OfficeHeaderBrand />
+            <nav className="flex items-center gap-4 text-sm">
+              <OfficeJobsMenu />
+              <Link
+                href="/office/jobs/history"
+                className="text-slate-600 hover:text-[#0070ba] hover:underline"
+              >
+                Job History
+              </Link>
+              <Link
+                href="/office/templates"
+                className="text-slate-600 hover:text-[#0070ba] hover:underline"
+              >
+                Templates
+              </Link>
+              <OfficePeopleMenu />
+              <OfficeEquipmentMenu />
+            </nav>
+          </div>
+        </header>
+        <main className="flex-1 px-4 py-6 md:px-6">{children}</main>
+        <OfficeAuthDock />
+      </div>
+    </OfficeCategoryModalProvider>
   );
 }

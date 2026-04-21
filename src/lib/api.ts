@@ -1,9 +1,26 @@
-import { getAccessToken } from '@/lib/auth/tokens';
+import { getAccessToken, getRefreshToken } from '@/lib/auth/tokens';
 import { tryRefreshSession } from '@/lib/auth/refreshSession';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
 const NO_REFRESH_PATHS = new Set<string>(['/auth/login', '/auth/reissue']);
+
+const AUTH_REISSUE_RESPONSE_CODES = new Set<string>([
+  'COMMON401',
+  'AUTH401',
+  'AUTH402',
+  'AUTH403',
+  'TOKEN_EXPIRED',
+  'JWT_EXPIRED',
+]);
+
+function isAuthReissueResponseBody(body: unknown): boolean {
+  if (typeof body !== 'object' || body === null || !('code' in body)) {
+    return false;
+  }
+  const code = (body as { code: unknown }).code;
+  return typeof code === 'string' && AUTH_REISSUE_RESPONSE_CODES.has(code);
+}
 
 function endpointPath(endpoint: string): string {
   const q = endpoint.indexOf('?');
@@ -26,11 +43,20 @@ function runSingleFlightRefresh(): Promise<void> {
 function shouldAttemptRefresh(
   endpoint: string,
   response: Response,
-  isAfterRefresh: boolean
+  isAfterRefresh: boolean,
+  parsedBody?: unknown
 ): boolean {
   if (isAfterRefresh) return false;
   if (NO_REFRESH_PATHS.has(endpointPath(endpoint))) return false;
-  return response.status === 401;
+  if (response.status === 401) return true;
+  if (
+    parsedBody !== undefined &&
+    getRefreshToken() &&
+    isAuthReissueResponseBody(parsedBody)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 async function fetcherInternal(
@@ -68,7 +94,7 @@ async function fetcherInternal(
     throw new Error(`Request failed (HTTP ${response.status})`);
   }
 
-  if (shouldAttemptRefresh(endpoint, response, isAfterRefresh)) {
+  if (shouldAttemptRefresh(endpoint, response, isAfterRefresh, body)) {
     await runSingleFlightRefresh();
     return fetcherInternal(endpoint, options, true);
   }

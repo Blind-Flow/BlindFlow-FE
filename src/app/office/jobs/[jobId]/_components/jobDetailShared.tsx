@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, CheckCircle2, Circle } from "lucide-react";
-import type { FieldSchemaItem, StepDetailDto, SectionDetailDto } from "@/types/job";
+import type { FieldSchemaItem, StepDetailDto, JobStepsSectionDto } from "@/types/job";
 
 function stepStatusStyle(
   status: string
@@ -34,7 +34,7 @@ export function JobStepsSectionTabBar({
   selectedSectionId,
   onSelect,
 }: {
-  sections: SectionDetailDto[];
+  sections: JobStepsSectionDto[];
   selectedSectionId: number | null;
   onSelect: (sectionId: number) => void;
 }) {

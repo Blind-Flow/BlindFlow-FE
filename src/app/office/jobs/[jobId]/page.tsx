@@ -25,7 +25,7 @@ import type {
   JobDetailResponse,
   ItemDetailDto,
   StepDetailDto,
-  SectionDetailDto,
+  JobStepsSectionDto,
   JobFileAttachment,
 } from "@/types/job";
 import type { CategoryResponse } from "@/types/category";
@@ -71,7 +71,7 @@ export default function JobDetailPage() {
   const [clientLabel, setClientLabel] = useState<string | null>(null);
   const [categoryList, setCategoryList] = useState<CategoryResponse[]>([]);
   const [detailView, setDetailView] = useState<"section" | "steps" | "history">("section");
-  const [jobStepsSections, setJobStepsSections] = useState<SectionDetailDto[] | null>(null);
+  const [jobStepsSections, setJobStepsSections] = useState<JobStepsSectionDto[] | null>(null);
   const [stepsLoading, setStepsLoading] = useState(false);
   const [stepsError, setStepsError] = useState<string | null>(null);
   const [stepsSectionTabId, setStepsSectionTabId] = useState<number | null>(null);
@@ -620,8 +620,7 @@ export default function JobDetailPage() {
                       resolvedSectionId != null
                         ? jobStepsSections.find((s) => s.sectionId === resolvedSectionId)
                         : undefined;
-                    const steps: StepDetailDto[] =
-                      activeSection?.items[0]?.steps ?? [];
+                    const steps: StepDetailDto[] = activeSection?.steps ?? [];
                     return (
                       <div className="space-y-2">
                         <JobStepsSectionTabBar

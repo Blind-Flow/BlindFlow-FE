@@ -19,12 +19,19 @@ import {
   getJobs,
   updateJob,
   updateJobStatus,
+  resumeJob,
+  shipFromHoldJob,
+  remakeJob,
+  createSectionStep,
+  updateStepWorkstation,
+  deleteStep,
   getJobFiles,
   presignJobFileUpload,
   completeJobFileUpload,
   presignJobFileDownload,
   deleteJobFile,
 } from "@/lib/api/jobs";
+import { OfficeApiError } from "@/lib/api/office";
 import { getClient, searchClients } from "@/lib/api/clients";
 import { getCategoryList } from "@/lib/api/categories";
 import type {
@@ -35,7 +42,7 @@ import type {
   JobUpdateItem,
   JobUpdateRequest,
   StepDetailDto,
-  SectionDetailDto,
+  JobStepsSectionDto,
   JobFileAttachment,
 } from "@/types/job";
 import type { ClientResponse } from "@/types/client";
@@ -53,23 +60,33 @@ import {
 } from "@/app/office/_components/orderInfoAppearance";
 import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryModalContext";
 import {
-  StepsTimeline,
   JobStepsSectionTabBar,
   normalizeFieldSchemaName,
 } from "../_components/jobDetailShared";
-import { JOB_PRIORITY_NUMBER, officeJobPrioritySlug } from "@/constants/job";
+import {
+  JOB_PRIORITY_NUMBER,
+  OFFICE_JOB_STATUS_LABEL,
+  PATCH_TARGETS_BY_CURRENT_STATUS,
+  normalizeOfficeJobStatus,
+  officeJobPrioritySlug,
+} from "@/constants/job";
+import type { OfficeJobStatusValue } from "@/constants/job";
+import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 
-type StatusOption = {
-  value: string;
-  label: string;
+type JobActionModalType = "ship-from-hold" | "remake";
+
+const STATUS_ERROR_MESSAGE_BY_CODE: Record<string, string> = {
+  JOB409_RESUME:
+    "현재 상태에서는 재개할 수 없습니다. 다른 사용자가 변경했을 수 있으니 새로고침 후 다시 시도해 주세요.",
+  JOB409_SHIP_FROM_HOLD_STATE:
+    "현재 상태에서는 출고 종결을 진행할 수 없습니다. 새로고침 후 상태를 확인해 주세요.",
+  JOB409_SHIP_FROM_HOLD_PICKUP:
+    "픽업이 진행 중인 작업은 출고 종결할 수 없습니다. 새로고침 후 다시 확인해 주세요.",
+  JOB409_REMAKE_STATE:
+    "현재 상태에서는 Remake를 시작할 수 없습니다. 새로고침 후 다시 시도해 주세요.",
+  JOB409_REMAKE_DUP:
+    "이미 Remake가 진행 중입니다. 새로고침 후 최신 상태를 확인해 주세요.",
 };
-
-const STATUS_OPTIONS: StatusOption[] = [
-  { value: "PENDING", label: "Pending" },
-  { value: "CONFIRMED", label: "Confirmed" },
-  { value: "IN_PROGRESS", label: "In progress" },
-  { value: "COMPLETED", label: "Completed" },
-];
 
 function prioritySlugToNumber(value: string): 1 | 2 | 3 | undefined {
   if (value === "urgent") return JOB_PRIORITY_NUMBER.URGENT;
@@ -135,6 +152,10 @@ export default function JobEditPage() {
   const [reasonType, setReasonType] = useState("");
   const [reasonDetail, setReasonDetail] = useState("");
   const [savingStatus, setSavingStatus] = useState(false);
+  const [actionModalType, setActionModalType] = useState<JobActionModalType | null>(null);
+  const [actionReasonType, setActionReasonType] = useState("");
+  const [actionReasonDetail, setActionReasonDetail] = useState("");
+  const [savingAction, setSavingAction] = useState(false);
 
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -149,11 +170,21 @@ export default function JobEditPage() {
 
   /** Job detail content view: Section (items only) vs Section Steps (공정 단계 타임라인) */
   const [detailView, setDetailView] = useState<"section" | "steps" | "history">("section");
-  const [jobStepsSections, setJobStepsSections] = useState<SectionDetailDto[] | null>(null);
+  const [jobStepsSections, setJobStepsSections] = useState<JobStepsSectionDto[] | null>(null);
   const [stepsLoading, setStepsLoading] = useState(false);
   const [stepsError, setStepsError] = useState<string | null>(null);
   const [stepsSectionTabId, setStepsSectionTabId] = useState<number | null>(null);
+  const [newStepName, setNewStepName] = useState("");
+  const [newStepWorkstationId, setNewStepWorkstationId] = useState("");
+  const [creatingStep, setCreatingStep] = useState(false);
+  const [updatingStepIds, setUpdatingStepIds] = useState<number[]>([]);
+  const [deletingStepIds, setDeletingStepIds] = useState<number[]>([]);
   const originalFileInputRef = useRef<HTMLInputElement | null>(null);
+  const {
+    options: workstationOptions,
+    isLoading: workstationLoading,
+    error: workstationError,
+  } = useWorkstationOptions();
 
   const loadJobSteps = useCallback(() => {
     if (Number.isNaN(jobId)) return;
@@ -171,6 +202,81 @@ export default function JobEditPage() {
       })
       .finally(() => setStepsLoading(false));
   }, [jobId]);
+
+  const isStepDeleteAllowed = (status: string): boolean => {
+    const normalized = status.trim().toUpperCase();
+    return normalized === "PENDING" || normalized === "HOLD";
+  };
+
+  const handleCreateStep = async (sectionId: number) => {
+    if (creatingStep) return;
+    const stepName = newStepName.trim();
+    const workstationId = Number(newStepWorkstationId);
+    if (!stepName) {
+      setError("Step name is required.");
+      return;
+    }
+    if (!Number.isInteger(workstationId) || workstationId <= 0) {
+      setError("Please select a workstation.");
+      return;
+    }
+
+    setCreatingStep(true);
+    setError(null);
+    try {
+      await createSectionStep(sectionId, { stepName, workstationId });
+      setSuccessMessage("Step added.");
+      setNewStepName("");
+      setNewStepWorkstationId("");
+      await loadJobSteps();
+      setTimeout(() => setSuccessMessage(null), 2500);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to add step.");
+    } finally {
+      setCreatingStep(false);
+    }
+  };
+
+  const handleUpdateStepWorkstation = async (stepId: number, workstationId: number) => {
+    if (updatingStepIds.includes(stepId)) return;
+    if (!Number.isInteger(workstationId) || workstationId <= 0) {
+      setError("Please select a valid workstation.");
+      return;
+    }
+
+    setUpdatingStepIds((prev) => [...prev, stepId]);
+    setError(null);
+    try {
+      await updateStepWorkstation(stepId, { workstationId });
+      setSuccessMessage("Workstation updated.");
+      await loadJobSteps();
+      setTimeout(() => setSuccessMessage(null), 2500);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to update workstation."
+      );
+    } finally {
+      setUpdatingStepIds((prev) => prev.filter((id) => id !== stepId));
+    }
+  };
+
+  const handleDeleteStep = async (stepId: number, status: string) => {
+    if (!isStepDeleteAllowed(status)) return;
+    if (deletingStepIds.includes(stepId)) return;
+
+    setDeletingStepIds((prev) => [...prev, stepId]);
+    setError(null);
+    try {
+      await deleteStep(stepId);
+      setSuccessMessage("Step deleted.");
+      await loadJobSteps();
+      setTimeout(() => setSuccessMessage(null), 2500);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete step.");
+    } finally {
+      setDeletingStepIds((prev) => prev.filter((id) => id !== stepId));
+    }
+  };
 
   const loadAttachments = useCallback(() => {
     if (Number.isNaN(jobId)) return;
@@ -668,9 +774,29 @@ export default function JobEditPage() {
     ]
   );
 
+  const currentStatus = normalizeOfficeJobStatus(job?.status);
+  const patchTargets = currentStatus
+    ? PATCH_TARGETS_BY_CURRENT_STATUS[currentStatus]
+    : [];
+  const statusOptions = patchTargets.map((value) => ({
+    value,
+    label: OFFICE_JOB_STATUS_LABEL[value],
+  }));
+  const canOpenStatusModal = statusOptions.length > 0;
+  const isHoldStatus = currentStatus === "hold";
+  const isShippedStatus = currentStatus === "shipped";
+
+  const resolveStatusActionErrorMessage = (err: unknown, fallback: string): string => {
+    if (err instanceof OfficeApiError) {
+      return STATUS_ERROR_MESSAGE_BY_CODE[err.code] ?? err.message;
+    }
+    if (err instanceof Error) return err.message;
+    return fallback;
+  };
+
   const openStatusModal = () => {
-    if (!job) return;
-    setStatusValue(job.status);
+    if (!job || !canOpenStatusModal) return;
+    setStatusValue(statusOptions[0]?.value ?? "");
     setReasonType("");
     setReasonDetail("");
     setStatusModalOpen(true);
@@ -678,14 +804,25 @@ export default function JobEditPage() {
 
   const handleSubmitStatus = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!job || Number.isNaN(jobId)) return;
+    if (!job || Number.isNaN(jobId) || !currentStatus) return;
     if (!statusValue) return;
+    const trimmedReasonType = reasonType.trim();
+    const trimmedReasonDetail = reasonDetail.trim();
+    if (!trimmedReasonType || !trimmedReasonDetail) {
+      setError("Reason type and reason detail are required.");
+      return;
+    }
+    if (!patchTargets.includes(statusValue as OfficeJobStatusValue)) {
+      setError("The selected status transition is not allowed.");
+      return;
+    }
     setSavingStatus(true);
     setError(null);
     updateJobStatus(jobId, {
       status: statusValue,
-      reasonType: reasonType.trim() || undefined,
-      reasonDetail: reasonDetail.trim() || undefined,
+      reasonType: trimmedReasonType,
+      reasonDetail: trimmedReasonDetail,
+      expectedUpdatedAt: job.updatedAt,
     })
       .then(() => {
         setStatusModalOpen(false);
@@ -694,11 +831,79 @@ export default function JobEditPage() {
         setTimeout(() => setSuccessMessage(null), 2500);
       })
       .catch((err) => {
-        setError(
-          err instanceof Error ? err.message : "Failed to update status."
-        );
+        setError(resolveStatusActionErrorMessage(err, "Failed to update status."));
       })
       .finally(() => setSavingStatus(false));
+  };
+
+  const openActionModal = (type: JobActionModalType) => {
+    setActionModalType(type);
+    setActionReasonType("");
+    setActionReasonDetail("");
+  };
+
+  const closeActionModal = () => {
+    if (savingAction) return;
+    setActionModalType(null);
+  };
+
+  const handleResume = async () => {
+    if (!job || Number.isNaN(jobId)) return;
+    setSavingAction(true);
+    setError(null);
+    try {
+      await resumeJob(jobId, { expectedUpdatedAt: job.updatedAt });
+      setSuccessMessage("Job resumed.");
+      await loadJob();
+      setTimeout(() => setSuccessMessage(null), 2500);
+    } catch (err) {
+      setError(resolveStatusActionErrorMessage(err, "Failed to resume job."));
+    } finally {
+      setSavingAction(false);
+    }
+  };
+
+  const handleSubmitAction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!job || Number.isNaN(jobId) || !actionModalType) return;
+    const trimmedType = actionReasonType.trim();
+    const trimmedDetail = actionReasonDetail.trim();
+    if (actionModalType === "ship-from-hold" && !trimmedType) {
+      setError("Reason type is required.");
+      return;
+    }
+    if (!trimmedDetail) {
+      setError("Reason detail is required.");
+      return;
+    }
+    setSavingAction(true);
+    setError(null);
+    try {
+      if (actionModalType === "ship-from-hold") {
+        await shipFromHoldJob(jobId, {
+          reasonType: trimmedType,
+          reasonDetail: trimmedDetail,
+          expectedUpdatedAt: job.updatedAt,
+        });
+      } else {
+        await remakeJob(jobId, {
+          reasonDetail: trimmedDetail,
+          expectedUpdatedAt: job.updatedAt,
+        });
+      }
+      setActionModalType(null);
+      setSuccessMessage(actionModalType === "ship-from-hold" ? "Job shipped." : "Remake started.");
+      await loadJob();
+      setTimeout(() => setSuccessMessage(null), 2500);
+    } catch (err) {
+      const fallback =
+        actionModalType === "ship-from-hold"
+          ? "Failed to complete ship-from-hold."
+          : "Failed to start remake.";
+      setError(resolveStatusActionErrorMessage(err, fallback));
+    } finally {
+      setSavingAction(false);
+    }
   };
 
   if (loading) {
@@ -766,14 +971,47 @@ export default function JobEditPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={openStatusModal}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <Pencil className="h-4 w-4" />
-              Change status
-            </button>
+            {isHoldStatus && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleResume}
+                  disabled={savingAction}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {savingAction ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  Resume
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openActionModal("ship-from-hold")}
+                  disabled={savingAction}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Ship from hold
+                </button>
+              </>
+            )}
+            {isShippedStatus && (
+              <button
+                type="button"
+                onClick={() => openActionModal("remake")}
+                disabled={savingAction}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Remake 시작
+              </button>
+            )}
+            {canOpenStatusModal && (
+              <button
+                type="button"
+                onClick={openStatusModal}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Pencil className="h-4 w-4" />
+                Change status
+              </button>
+            )}
           </div>
         </div>
 
@@ -1609,8 +1847,7 @@ export default function JobEditPage() {
                     resolvedSectionId != null
                       ? jobStepsSections.find((s) => s.sectionId === resolvedSectionId)
                       : undefined;
-                  const steps: StepDetailDto[] =
-                    activeSection?.items[0]?.steps ?? [];
+                  const steps: StepDetailDto[] = activeSection?.steps ?? [];
                   return (
                     <div className="space-y-2">
                       <JobStepsSectionTabBar
@@ -1623,10 +1860,129 @@ export default function JobEditPage() {
                           {jobStepsSections[0].sectionName} (#{jobStepsSections[0].sectionId})
                         </p>
                       )}
+                      {activeSection && (
+                        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                          <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">
+                            Add step to {activeSection.sectionName} (#{activeSection.sectionId})
+                          </p>
+                          <div className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_220px_auto]">
+                            <input
+                              type="text"
+                              value={newStepName}
+                              onChange={(e) => setNewStepName(e.target.value)}
+                              placeholder="Step name"
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
+                            />
+                            <select
+                              value={newStepWorkstationId}
+                              onChange={(e) => setNewStepWorkstationId(e.target.value)}
+                              disabled={workstationLoading}
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20 disabled:opacity-50"
+                            >
+                              <option value="">Select workstation</option>
+                              {workstationOptions.map((option) => (
+                                <option key={option.value} value={String(option.value)}>
+                                  {option.label}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => handleCreateStep(activeSection.sectionId)}
+                              disabled={creatingStep || workstationLoading}
+                              className="inline-flex items-center justify-center rounded-lg bg-[#0070ba] px-3 py-2 text-sm font-medium text-white hover:bg-[#005ea6] disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {creatingStep ? "Adding..." : "Add step"}
+                            </button>
+                          </div>
+                          {workstationError && (
+                            <p className="mt-2 text-xs text-red-700">
+                              Failed to load workstations.
+                            </p>
+                          )}
+                        </div>
+                      )}
                       {steps.length === 0 ? (
                         <p className="text-xs text-slate-400">No steps.</p>
                       ) : (
-                        <StepsTimeline steps={steps} formatDateTime={formatDisplayDateTime} />
+                        <ul className="space-y-2">
+                          {steps.map((step) => {
+                            const deletingDisabled = !isStepDeleteAllowed(step.status);
+                            const isUpdating = updatingStepIds.includes(step.stepId);
+                            const isDeleting = deletingStepIds.includes(step.stepId);
+                            return (
+                              <li
+                                key={step.stepId}
+                                className="rounded-lg border-2 border-slate-200 bg-white p-3"
+                              >
+                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                  <div>
+                                    <p className="text-sm font-medium text-slate-900">
+                                      {step.stepName}
+                                    </p>
+                                    <p className="text-xs text-slate-500">
+                                      Status: {step.status} · User:{" "}
+                                      {step.userId ?? "—"}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteStep(step.stepId, step.status)}
+                                    disabled={deletingDisabled || isDeleting}
+                                    className="rounded border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                    title={
+                                      deletingDisabled
+                                        ? "Only PENDING/HOLD can be deleted."
+                                        : undefined
+                                    }
+                                  >
+                                    {isDeleting ? "Deleting..." : "Delete"}
+                                  </button>
+                                </div>
+                                <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-[220px_auto] md:items-center">
+                                  <select
+                                    value={
+                                      step.workstationId != null
+                                        ? String(step.workstationId)
+                                        : ""
+                                    }
+                                    onChange={(e) => {
+                                      const nextWorkstationId = Number(e.target.value);
+                                      if (
+                                        Number.isInteger(nextWorkstationId) &&
+                                        nextWorkstationId > 0 &&
+                                        nextWorkstationId !== step.workstationId
+                                      ) {
+                                        handleUpdateStepWorkstation(
+                                          step.stepId,
+                                          nextWorkstationId
+                                        );
+                                      }
+                                    }}
+                                    disabled={isUpdating || workstationLoading}
+                                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20 disabled:opacity-50"
+                                  >
+                                    <option value="">Select workstation</option>
+                                    {workstationOptions.map((option) => (
+                                      <option key={option.value} value={String(option.value)}>
+                                        {option.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <p className="text-xs text-slate-500">
+                                    Started: {formatDisplayDateTime(step.startedAt)} · Completed:{" "}
+                                    {formatDisplayDateTime(step.completedAt)}
+                                  </p>
+                                </div>
+                                {deletingDisabled && (
+                                  <p className="mt-2 text-xs text-amber-700">
+                                    Only PENDING/HOLD can be deleted.
+                                  </p>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
                       )}
                     </div>
                   );
@@ -1698,7 +2054,7 @@ export default function JobEditPage() {
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
                   required
                 >
-                  {STATUS_OPTIONS.map((opt) => (
+                  {statusOptions.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
                     </option>
@@ -1710,7 +2066,7 @@ export default function JobEditPage() {
                   htmlFor="job-reason-type"
                   className="text-sm text-slate-700"
                 >
-                  Reason type (optional)
+                  Reason type
                 </label>
                 <input
                   id="job-reason-type"
@@ -1719,6 +2075,7 @@ export default function JobEditPage() {
                   onChange={(e) => setReasonType(e.target.value)}
                   placeholder="e.g. Delay, Cancel, Update"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                  required
                 />
               </div>
               <div className="space-y-1">
@@ -1726,7 +2083,7 @@ export default function JobEditPage() {
                   htmlFor="job-reason-detail"
                   className="text-sm text-slate-700"
                 >
-                  Reason detail (optional)
+                  Reason detail
                 </label>
                 <textarea
                   id="job-reason-detail"
@@ -1735,6 +2092,7 @@ export default function JobEditPage() {
                   onChange={(e) => setReasonDetail(e.target.value)}
                   placeholder="Add more context if needed"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                  required
                 />
               </div>
               <div className="mt-2 flex justify-end gap-2">
@@ -1755,6 +2113,62 @@ export default function JobEditPage() {
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
                   )}
                   {savingStatus ? "Saving…" : "Save"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {actionModalType && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 px-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
+            <h2 className="mb-3 text-base font-semibold text-slate-900">
+              {actionModalType === "ship-from-hold" ? "Ship from hold" : "Start remake"}
+            </h2>
+            <form onSubmit={handleSubmitAction} className="space-y-4">
+              {actionModalType === "ship-from-hold" && (
+                <div className="space-y-1">
+                  <label htmlFor="action-reason-type" className="text-sm text-slate-700">
+                    Reason type
+                  </label>
+                  <input
+                    id="action-reason-type"
+                    type="text"
+                    value={actionReasonType}
+                    onChange={(e) => setActionReasonType(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                    required
+                  />
+                </div>
+              )}
+              <div className="space-y-1">
+                <label htmlFor="action-reason-detail" className="text-sm text-slate-700">
+                  Reason detail
+                </label>
+                <textarea
+                  id="action-reason-detail"
+                  rows={3}
+                  value={actionReasonDetail}
+                  onChange={(e) => setActionReasonDetail(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                  required
+                />
+              </div>
+              <div className="mt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={closeActionModal}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  disabled={savingAction}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingAction}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#0070ba] px-4 py-2 text-sm font-medium text-white hover:bg-[#005ea6] disabled:opacity-50"
+                >
+                  {savingAction ? "Saving…" : "Save"}
                 </button>
               </div>
             </form>

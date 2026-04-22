@@ -64,14 +64,12 @@ function validateJobCreatePayload(payload: JobCreateRequest): string | null {
     if (!sec.items.length) {
       return "Each section must have at least one line item.";
     }
-    for (const it of sec.items) {
-      if (!it.steps.length) {
-        return "Each line item must have at least one step with a workstation assigned.";
-      }
-      const names = it.steps.map((s) => s.stepName.trim().toLowerCase());
-      if (new Set(names).size !== names.length) {
-        return "Duplicate step names within the same line item are not allowed.";
-      }
+    if (!sec.steps.length) {
+      return "Each section must have at least one step with a workstation assigned.";
+    }
+    const names = sec.steps.map((s) => s.stepName.trim().toLowerCase());
+    if (new Set(names).size !== names.length) {
+      return "Duplicate step names within the same section are not allowed.";
     }
   }
   return null;
@@ -427,10 +425,10 @@ export default function JobNewPage() {
     []
   );
 
-  /** 제출 시 JobCreateRequest 조립 — 품목마다 동일한 섹션 step 라인을 복제(추후 품목별 steps UI로 세분화) */
+  /** 제출 시 JobCreateRequest 조립 — 섹션 steps + itemData */
   const buildSubmitPayload = useCallback((): JobCreateRequest => {
     const sectionsDto: SectionCreateDto[] = sections.map((s) => {
-      const stepsForItem = s.stepWorkstations
+      const sectionSteps = s.stepWorkstations
         .filter((sw) => sw.workstationId != null)
         .map((sw) => ({
           stepName: sw.name.trim() || `Step ${sw.stepId}`,
@@ -439,10 +437,8 @@ export default function JobNewPage() {
       return {
         templateId: s.templateId,
         sectionName: s.sectionName.trim() || undefined,
-        items: s.items.map((row) => ({
-          itemData: { ...row },
-          steps: stepsForItem,
-        })),
+        steps: sectionSteps,
+        items: s.items.map((row) => ({ itemData: { ...row } })),
       };
     });
     return {

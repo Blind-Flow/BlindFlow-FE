@@ -111,6 +111,30 @@ export function isUrgentJobListPriority(priority: number): boolean {
   return priority === 1;
 }
 
+export const PATCH_TARGETS_BY_CURRENT_STATUS: Record<OfficeJobStatusValue, OfficeJobStatusValue[]> = {
+  pending: ["hold", "cancelled"],
+  in_progress: ["hold", "cancelled"],
+  ready_for_review: ["hold", "cancelled", "in_progress"],
+  ready_for_pickup: ["hold", "cancelled", "ready_for_review", "invoiced"],
+  ready_for_invoice: ["hold", "cancelled", "ready_for_review", "invoiced"],
+  invoiced: ["hold", "cancelled", "ready_for_invoice"],
+  pickup_scheduled: ["hold", "cancelled"],
+  in_transit: ["hold", "cancelled"],
+  shipped: [],
+  remake_in_progress: ["hold", "cancelled"],
+  hold: ["cancelled"],
+  cancelled: [],
+};
+
+export function normalizeOfficeJobStatus(value: unknown): OfficeJobStatusValue | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  if (OFFICE_JOB_STATUS_VALUES.includes(normalized as OfficeJobStatusValue)) {
+    return normalized as OfficeJobStatusValue;
+  }
+  return null;
+}
+
 /** GET /office/jobs — sortBy (dueDate → DB estimateDelivery) */
 export const JOB_LIST_SORT_BY = {
   DUE_DATE: "dueDate",

@@ -341,10 +341,17 @@ export default function JobHistoryTablePanel({
                 const fromTitle = collapseWhitespace(from);
                 const toTitle = collapseWhitespace(to);
                 const rowIndex = baseIndex + idx + 1;
+                const rowKey = [
+                  item.id,
+                  item.changedAt,
+                  item.eventType,
+                  item.jobNo,
+                  idx,
+                ].join("-");
 
                 return (
                   <tr
-                    key={item.id}
+                    key={rowKey}
                     role="button"
                     tabIndex={0}
                     onClick={() => onRowClick(item)}

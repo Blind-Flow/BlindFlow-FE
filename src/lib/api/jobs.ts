@@ -14,11 +14,18 @@ import type {
   JobContentUpdateResponse,
   JobStatusUpdateRequest,
   JobStatusUpdateResponse,
+  JobResumeRequest,
+  JobShipFromHoldRequest,
+  JobRemakeRequest,
+  JobStatusActionResponse,
   JobFileAttachment,
   JobFileUploadPresignRequest,
   JobFileUploadPresignResponse,
   JobFileCompleteRequest,
   JobFileDownloadPresignResponse,
+  CreateSectionStepRequest,
+  UpdateStepWorkstationRequest,
+  StepDetailDto,
 } from '@/types/job';
 import type { PageResponse } from '@/types/api';
 
@@ -99,6 +106,39 @@ export function updateJobStatus(
   });
 }
 
+export function resumeJob(
+  jobId: number,
+  body: JobResumeRequest
+): Promise<JobStatusActionResponse> {
+  return officeFetcher<JobStatusActionResponse>(`${BASE}/${jobId}/resume`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export function shipFromHoldJob(
+  jobId: number,
+  body: JobShipFromHoldRequest
+): Promise<JobStatusActionResponse> {
+  return officeFetcher<JobStatusActionResponse>(`${BASE}/${jobId}/ship-from-hold`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export function remakeJob(
+  jobId: number,
+  body: JobRemakeRequest
+): Promise<JobStatusActionResponse> {
+  return officeFetcher<JobStatusActionResponse>(`${BASE}/${jobId}/remake`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
 export function presignJobFileUpload(
   jobId: number,
   body: JobFileUploadPresignRequest
@@ -137,6 +177,34 @@ export function presignJobFileDownload(
 
 export function deleteJobFile(jobId: number, attachmentId: number): Promise<null> {
   return officeFetcher<null>(`${BASE}/${jobId}/files/${attachmentId}`, {
+    method: 'DELETE',
+  });
+}
+
+export function createSectionStep(
+  sectionId: number,
+  body: CreateSectionStepRequest
+): Promise<StepDetailDto> {
+  return officeFetcher<StepDetailDto>(`/office/sections/${sectionId}/steps`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export function updateStepWorkstation(
+  stepId: number,
+  body: UpdateStepWorkstationRequest
+): Promise<StepDetailDto> {
+  return officeFetcher<StepDetailDto>(`/office/steps/${stepId}/workstation`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export function deleteStep(stepId: number): Promise<string> {
+  return officeFetcher<string>(`/office/steps/${stepId}`, {
     method: 'DELETE',
   });
 }

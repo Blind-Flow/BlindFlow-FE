@@ -11,12 +11,12 @@ export interface JobItemStepCreateDto {
 export interface SectionCreateDto {
   templateId: number;
   sectionName?: string;
+  steps: JobItemStepCreateDto[];
   items: ItemCreateDto[];
 }
 
 export interface ItemCreateDto {
   itemData: Record<string, unknown>;
-  steps: JobItemStepCreateDto[];
 }
 
 export interface JobCreateRequest {
@@ -145,33 +145,31 @@ export interface JobSummaryResponse {
   createdAt: string; // ISO 8601
 }
 
-/** Step (GET /office/jobs/{jobId}/steps 의 items[].steps; 상세 GET에는 steps가 비어 있을 수 있음) */
+/** GET /office/jobs/{jobId}/steps 의 sections[].steps 한 행 */
 export interface StepDetailDto {
   stepId: number;
-  itemId: number;
-  stepName?: string | null;
+  sectionId: number;
+  stepName: string;
   userId: number | null;
   workstationId: number | null;
   status: string;
   startedAt: string | null; // ISO datetime
   completedAt: string | null; // ISO datetime
-  /** 구 응답 호환 */
-  workerSig?: string | null;
   workerStartSig?: string | null;
   workerCompleteSig?: string | null;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
+  /** 구 응답 호환(표시 fallback) */
+  workerSig?: string | null;
 }
 
-/** 상세 응답의 Item (sections[].items) */
+/** 상세 응답의 Item (GET /office/jobs/{jobId} sections[].items; 스텝은 /steps에서만) */
 export interface ItemDetailDto {
   itemId: number;
   sectionId: number;
   itemData: Record<string, unknown>;
-  status: string;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
-  steps: StepDetailDto[];
 }
 
 /** 상세 응답의 Section (sections[]) */
@@ -198,6 +196,8 @@ export interface JobDetailResponse {
   priority: string;
   pickupType: string | null;
   status: string;
+  /** 리스트/요약과 동일 지표(선택) */
+  progressRate?: number;
   bayNumber: number | null;
   orderAt: string | null; // ISO datetime
   confirmAt: string | null; // ISO datetime
@@ -209,10 +209,27 @@ export interface JobDetailResponse {
   sections: SectionDetailDto[];
 }
 
-/** GET /office/jobs/{jobId}/steps — 공정 단계(섹션·품목·steps 트리) */
+/** GET /office/jobs/{jobId}/steps — 섹션별 스텝(공정)만; 상세 item과 분리 */
+export interface JobStepsSectionDto {
+  sectionId: number;
+  sectionName: string;
+  steps: StepDetailDto[];
+}
+
 export interface JobStepsResponse {
   jobId: number;
-  sections: SectionDetailDto[];
+  sections: JobStepsSectionDto[];
+}
+
+/** POST /office/sections/{sectionId}/steps body */
+export interface CreateSectionStepRequest {
+  stepName: string;
+  workstationId: number;
+}
+
+/** PATCH /office/steps/{stepId}/workstation body */
+export interface UpdateStepWorkstationRequest {
+  workstationId: number;
 }
 
 /** PATCH /office/jobs/{jobId} body */
@@ -248,12 +265,35 @@ export interface JobContentUpdateResponse {
 /** PATCH /office/jobs/{jobId}/status body */
 export interface JobStatusUpdateRequest {
   status: string;
-  reasonType?: string;
-  reasonDetail?: string;
+  reasonType: string;
+  reasonDetail: string;
+  expectedUpdatedAt: string;
 }
 
 /** PATCH /office/jobs/{jobId}/status 응답 */
 export interface JobStatusUpdateResponse {
   jobId: number;
   status: string;
+  updatedAt: string;
+}
+
+export interface JobResumeRequest {
+  expectedUpdatedAt: string;
+}
+
+export interface JobShipFromHoldRequest {
+  reasonType: string;
+  reasonDetail: string;
+  expectedUpdatedAt: string;
+}
+
+export interface JobRemakeRequest {
+  reasonDetail: string;
+  expectedUpdatedAt: string;
+}
+
+export interface JobStatusActionResponse {
+  jobId: number;
+  status: string;
+  updatedAt: string;
 }

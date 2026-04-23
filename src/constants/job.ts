@@ -135,6 +135,19 @@ export function normalizeOfficeJobStatus(value: unknown): OfficeJobStatusValue |
   return null;
 }
 
+/**
+ * 백엔드 `JobStatusNormalizer.normalize`와 동일 규칙: trim → 소문자 → `-` → `_`.
+ * DB/레거시 표기 혼입 시 값 비교·오피스 스텝 보정 가드에 사용.
+ * 알 수 없는 문자열이어도 정규화 결과 문자열은 반환한다(빈 문자열 = null/공백 입력).
+ */
+export function normalizeJobStatusForOfficeGuard(value: unknown): string {
+  if (value == null) return "";
+  if (typeof value !== "string") return "";
+  const s = value.trim();
+  if (!s) return "";
+  return s.toLowerCase().replace(/-/g, "_");
+}
+
 /** GET /office/jobs — sortBy (dueDate → DB estimateDelivery) */
 export const JOB_LIST_SORT_BY = {
   DUE_DATE: "dueDate",

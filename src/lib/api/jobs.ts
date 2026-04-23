@@ -26,10 +26,24 @@ import type {
   CreateSectionStepRequest,
   UpdateStepWorkstationRequest,
   StepDetailDto,
+  JobSectionStepOfficeHoldRequest,
+  JobSectionStepOfficeResumeRequest,
+  JobSectionStepOfficeResetStartRequest,
+  JobSectionStepOfficeRollbackCompleteRequest,
 } from '@/types/job';
 import type { PageResponse } from '@/types/api';
 
 const BASE = '/office/jobs';
+const OFFICE_STEPS_BASE = '/office/steps';
+
+/** optional 필드는 undefined·null 이면 JSON에서 제외 (expectedUpdatedAt 등) */
+function officeSectionStepJsonBody(obj: object): string {
+  return JSON.stringify(
+    Object.fromEntries(
+      Object.entries(obj).filter(([, v]) => v !== undefined && v !== null)
+    )
+  );
+}
 
 /**
  * 쿼리 파라미터 빌드. status[]는 반복 파라미터.
@@ -207,4 +221,59 @@ export function deleteStep(stepId: number): Promise<string> {
   return officeFetcher<string>(`/office/steps/${stepId}`, {
     method: 'DELETE',
   });
+}
+
+// =============================================================================
+// Section 단위 공정 스텝 — 오피스 보정 (POST /office/steps/{stepId}/…)
+// =============================================================================
+
+/** POST /office/steps/{stepId}/hold */
+export function holdOfficeSectionStep(
+  stepId: number,
+  body: JobSectionStepOfficeHoldRequest
+): Promise<StepDetailDto> {
+  return officeFetcher<StepDetailDto>(`${OFFICE_STEPS_BASE}/${stepId}/hold`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: officeSectionStepJsonBody(body),
+  });
+}
+
+/** POST /office/steps/{stepId}/resume — 바디 전부 선택; 빈 객체도 허용 */
+export function resumeOfficeSectionStep(
+  stepId: number,
+  body?: JobSectionStepOfficeResumeRequest
+): Promise<StepDetailDto> {
+  return officeFetcher<StepDetailDto>(`${OFFICE_STEPS_BASE}/${stepId}/resume`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: officeSectionStepJsonBody(body ?? {}),
+  });
+}
+
+/** POST /office/steps/{stepId}/reset-start */
+export function resetStartOfficeSectionStep(
+  stepId: number,
+  body?: JobSectionStepOfficeResetStartRequest
+): Promise<StepDetailDto> {
+  return officeFetcher<StepDetailDto>(`${OFFICE_STEPS_BASE}/${stepId}/reset-start`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: officeSectionStepJsonBody(body ?? {}),
+  });
+}
+
+/** POST /office/steps/{stepId}/rollback-complete (문서 rollback-completion 아님) */
+export function rollbackCompleteOfficeSectionStep(
+  stepId: number,
+  body: JobSectionStepOfficeRollbackCompleteRequest
+): Promise<StepDetailDto> {
+  return officeFetcher<StepDetailDto>(
+    `${OFFICE_STEPS_BASE}/${stepId}/rollback-complete`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: officeSectionStepJsonBody(body),
+    }
+  );
 }

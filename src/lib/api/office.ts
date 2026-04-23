@@ -2,18 +2,43 @@
 // Office API fetcher — BaseResponse unwrap, code check
 // =============================================================================
 
-import { fetcher } from '../api';
+import { fetchWithHttpStatus } from '../api';
 import type { BaseResponse } from '@/types/api';
 
 const SUCCESS_CODES = new Set(['COMMON200', 'COMMON201']);
 
+/** @Valid(MethodArgumentNotValidException) 시 result가 필드명→메시지 맵으로 올 때 파싱 */
+function fieldErrorsFromBaseResult(result: unknown): Record<string, string> | null {
+  if (result == null || typeof result !== 'object' || Array.isArray(result)) {
+    return null;
+  }
+  const rec = result as Record<string, unknown>;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(rec)) {
+    if (typeof value === 'string') {
+      out[key] = value;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 export class OfficeApiError extends Error {
   code: string;
 
-  constructor(code: string, message: string) {
+  readonly httpStatus: number;
+
+  readonly fieldErrors: Record<string, string> | null;
+
+  constructor(
+    code: string,
+    message: string,
+    meta?: { httpStatus?: number; fieldErrors?: Record<string, string> | null }
+  ) {
     super(message);
     this.name = 'OfficeApiError';
     this.code = code;
+    this.httpStatus = meta?.httpStatus ?? 0;
+    this.fieldErrors = meta?.fieldErrors ?? null;
   }
 }
 
@@ -25,9 +50,14 @@ export async function officeFetcher<T>(
   endpoint: string,
   options?: RequestInit
 ): Promise<T> {
-  const data = (await fetcher(endpoint, options)) as BaseResponse<T>;
+  const { status, body } = await fetchWithHttpStatus(endpoint, options);
+  const data = body as BaseResponse<T>;
   if (!SUCCESS_CODES.has(data.code)) {
-    throw new OfficeApiError(data.code, data.message ?? 'Request failed.');
+    throw new OfficeApiError(data.code, data.message ?? 'Request failed.', {
+      httpStatus: status,
+      // 400 @Valid만 result에 Map; 그 외 실패는 보통 result null
+      fieldErrors: status === 400 ? fieldErrorsFromBaseResult(data.result) : null,
+    });
   }
   return data.result as T;
 }

@@ -1,7 +1,14 @@
 /** Job detail (read-only). Editing: /office/jobs/[jobId]/edit */
 "use client";
 
-import { useEffect, useState, useCallback, useRef, type ReactNode } from "react";
+import {
+  useEffect,
+  useState,
+  useCallback,
+  useRef,
+  useMemo,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -41,6 +48,7 @@ import {
 } from "./_components/jobDetailShared";
 import { formatOfficeJobPriorityLabel } from "@/constants/job";
 import { ORDER_INFO_READONLY_BOX_CLASS } from "@/app/office/_components/orderInfoAppearance";
+import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 
 function formatDisplayDateTime(iso: string | null): string {
   if (!iso?.trim()) return "—";
@@ -82,6 +90,18 @@ export default function JobDetailPage() {
   );
   const [filesDropdownOpen, setFilesDropdownOpen] = useState(false);
   const filesDropdownRef = useRef<HTMLDivElement>(null);
+  /** Referenced jobs: 표시용 jobNo (href는 jobId 유지) */
+  const [referencedJobLinks, setReferencedJobLinks] = useState<
+    { jobId: number; jobNo: string }[]
+  >([]);
+  const { workstations } = useWorkstationOptions({ includeInactive: true });
+  const workstationNameById = useMemo(() => {
+    const m = new Map<number, string>();
+    workstations.forEach((w) => {
+      m.set(w.workstationId, w.name);
+    });
+    return m;
+  }, [workstations]);
 
   const loadJobSteps = useCallback(() => {
     if (Number.isNaN(jobId)) return;
@@ -131,6 +151,7 @@ export default function JobDetailPage() {
     }
     setLoading(true);
     setError(null);
+    setReferencedJobLinks([]);
     getJob(jobId)
       .then((res) => {
         setJob(res);
@@ -184,6 +205,35 @@ export default function JobDetailPage() {
   }, []);
 
   useEffect(() => {
+    if (!job) {
+      setReferencedJobLinks([]);
+      return;
+    }
+    const refIds = (job.referencedJobIds ?? []).filter((id) => id !== job.jobId);
+    if (refIds.length === 0) {
+      setReferencedJobLinks([]);
+      return;
+    }
+    setReferencedJobLinks(refIds.map((id) => ({ jobId: id, jobNo: `#${id}` })));
+    let cancelled = false;
+    Promise.all(
+      refIds.map((id) =>
+        getJob(id)
+          .then((j) => ({
+            jobId: id,
+            jobNo: j.jobNo?.trim() ? j.jobNo : `#${id}`,
+          }))
+          .catch(() => ({ jobId: id, jobNo: `#${id}` }))
+      )
+    ).then((rows) => {
+      if (!cancelled) setReferencedJobLinks(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [job]);
+
+  useEffect(() => {
     const handle = (e: MouseEvent) => {
       if (
         filesDropdownRef.current &&
@@ -233,6 +283,16 @@ export default function JobDetailPage() {
   if (!job) {
     return null;
   }
+
+  const referencedJobIdList =
+    job.referencedJobIds?.filter((id) => id !== job.jobId) ?? [];
+  const referencedRowsForUi =
+    referencedJobIdList.length === 0
+      ? []
+      : referencedJobIdList.length === referencedJobLinks.length &&
+          referencedJobIdList.every((id, i) => referencedJobLinks[i]?.jobId === id)
+        ? referencedJobLinks
+        : referencedJobIdList.map((id) => ({ jobId: id, jobNo: `#${id}` }));
 
   const readOnlyBox = (children: ReactNode) => (
     <div className={ORDER_INFO_READONLY_BOX_CLASS}>{children}</div>
@@ -288,17 +348,17 @@ export default function JobDetailPage() {
                   <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
                     <div className="flex flex-col gap-0.5 sm:col-span-2">
                       <p className="text-xs text-slate-600">Referenced jobs</p>
-                      {job.referencedJobIds != null &&
-                      job.referencedJobIds.length > 0 ? (
+                      {referencedRowsForUi.length > 0 ? (
                         <div className="rounded-lg border-2 border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900">
                           <div className="flex flex-wrap gap-x-3 gap-y-1">
-                            {job.referencedJobIds.map((refId) => (
+                            {referencedRowsForUi.map((r) => (
                               <Link
-                                key={refId}
-                                href={`/office/jobs/${refId}`}
+                                key={r.jobId}
+                                href={`/office/jobs/${r.jobId}`}
+                                title={`Job id ${r.jobId}`}
                                 className="font-medium text-[#0070ba] hover:underline"
                               >
-                                #{refId}
+                                {r.jobNo}
                               </Link>
                             ))}
                           </div>
@@ -640,6 +700,7 @@ export default function JobDetailPage() {
                           <StepsTimeline
                             steps={steps}
                             formatDateTime={formatDisplayDateTime}
+                            workstationNameById={workstationNameById}
                           />
                         )}
                       </div>

@@ -283,7 +283,7 @@ export default function EditTemplatePage() {
   }
 
   return (
-    <div className="animate-fade-in mx-auto max-w-3xl">
+    <div className="animate-fade-in mx-auto max-w-7xl">
       <div className="mb-3 flex items-center gap-4">
         <Link
           href={`/office/templates/${templateId}`}
@@ -346,31 +346,34 @@ export default function EditTemplatePage() {
           </div>
         </section>
 
-        {/* 필수 필드 (템플릿 레벨) */}
-        <section>
-          <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-sm font-medium text-slate-700">Required fields</h2>
-            <button
-              type="button"
-              onClick={addField}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#0070ba] bg-white px-3 py-1.5 text-sm font-medium text-[#0070ba] hover:bg-[#0070ba]/5"
-            >
-              <Plus className="h-4 w-4" />
-              Add field
-            </button>
-          </div>
-
-          {fields.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-6 text-center text-sm text-slate-500">
-              Add fields to define inputs for this template.
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
+          {/* 필수 필드 (템플릿 레벨) */}
+          <section className="min-w-0 rounded-xl border-2 border-slate-300 bg-white p-4 shadow-sm">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                Required fields
+              </h2>
+              <button
+                type="button"
+                onClick={addField}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#0070ba] bg-white px-3 py-1.5 text-sm font-medium text-[#0070ba] hover:bg-[#0070ba]/5"
+              >
+                <Plus className="h-4 w-4" />
+                Add field
+              </button>
             </div>
-          ) : (
-            <ul className="max-h-[480px] space-y-2 overflow-y-auto pr-1">
-              {fields.map((field, fieldIndex) => (
-                <li
-                  key={field.fieldId ?? `new-${fieldIndex}`}
-                  className="rounded-xl border border-slate-300 bg-white p-3 shadow-sm"
-                >
+
+            {fields.length === 0 ? (
+              <div className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/50 py-6 text-center text-sm text-slate-500">
+                Add fields to define inputs for this template.
+              </div>
+            ) : (
+              <ul className="max-h-[min(480px,70vh)] space-y-2 overflow-y-auto pr-1">
+                {fields.map((field, fieldIndex) => (
+                  <li
+                    key={field.fieldId ?? `new-${fieldIndex}`}
+                    className="rounded-xl border border-slate-300 bg-white p-3 shadow-sm"
+                  >
                   <div className="mb-2 flex items-center justify-end gap-1">
                     <button
                       type="button"
@@ -452,13 +455,15 @@ export default function EditTemplatePage() {
         </section>
 
         {/* 공정 (필드 없음) */}
-        <section>
-          <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-sm font-medium text-slate-700">Steps</h2>
+        <section className="min-w-0 rounded-xl border-2 border-slate-300 bg-white p-4 shadow-sm">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="text-xs font-medium uppercase tracking-wide text-slate-500">
+              Steps
+            </h2>
             <button
               type="button"
               onClick={addStep}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#0070ba] bg-white px-3 py-1.5 text-sm font-medium text-[#0070ba] hover:bg-[#0070ba]/5"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#0070ba] bg-white px-3 py-1.5 text-sm font-medium text-[#0070ba] hover:bg-[#0070ba]/5"
             >
               <Plus className="h-4 w-4" />
               Add step
@@ -472,11 +477,11 @@ export default function EditTemplatePage() {
           )}
 
           {steps.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-6 text-center text-sm text-slate-500">
+            <div className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/50 py-6 text-center text-sm text-slate-500">
               Add steps to define the process list for this template.
             </div>
           ) : (
-            <ul className="space-y-2">
+            <ul className="max-h-[min(480px,70vh)] space-y-2 overflow-y-auto pr-1">
               {steps.map((step, stepIndex) => (
                 <li
                   key={step.stepId ?? `new-${stepIndex}`}
@@ -574,6 +579,7 @@ export default function EditTemplatePage() {
             </ul>
           )}
         </section>
+        </div>
 
         <div className="flex gap-3 border-t border-slate-200 pt-4">
           <button

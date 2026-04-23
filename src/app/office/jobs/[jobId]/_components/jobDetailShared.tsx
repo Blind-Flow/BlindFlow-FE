@@ -80,9 +80,12 @@ export function JobStepsSectionTabBar({
 export function StepsTimeline({
   steps,
   formatDateTime,
+  workstationNameById,
 }: {
   steps: StepDetailDto[];
   formatDateTime: (iso: string | null) => string;
+  /** 없으면 `workstationId` 숫자만 표시 */
+  workstationNameById?: ReadonlyMap<number, string>;
 }) {
   return (
     <ul className="relative grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -115,7 +118,10 @@ export function StepsTimeline({
                 <span className="text-slate-500">Status</span>
                 <span>{label}</span>
                 <span className="text-slate-500">Workstation</span>
-                <span>{step.workstationId ?? "—"}</span>
+                <span>
+                  {workstationNameById?.get(step.workstationId) ??
+                    (step.workstationId != null ? String(step.workstationId) : "—")}
+                </span>
                 <span className="text-slate-500">User</span>
                 <span>{step.userId ?? "—"}</span>
                 <span className="text-slate-500">Started</span>

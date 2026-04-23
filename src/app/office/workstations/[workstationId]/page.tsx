@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Pencil, Trash2 } from "lucide-react";
 import { deleteWorkstation, getWorkstation } from "@/lib/api/workstations";
+import { isOfficeForbiddenError } from "@/lib/api/office";
+import { OfficeEquipmentForbiddenNotice } from "@/app/office/_components/OfficeEquipmentForbiddenNotice";
 import type { WorkstationResponse } from "@/types/workstation";
 
 function formatDate(iso: string) {
@@ -32,6 +34,7 @@ export default function WorkstationDetailPage() {
   const [detail, setDetail] = useState<WorkstationResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
@@ -43,12 +46,17 @@ export default function WorkstationDetailPage() {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setForbidden(false);
     getWorkstation(id)
       .then((data) => {
         if (!cancelled) setDetail(data);
       })
       .catch((err) => {
         if (!cancelled) {
+          if (isOfficeForbiddenError(err)) {
+            setForbidden(true);
+            return;
+          }
           setError(
             err instanceof Error ? err.message : "Failed to load workstation."
           );
@@ -71,6 +79,10 @@ export default function WorkstationDetailPage() {
         router.push("/office/workstations");
       })
       .catch((err) => {
+        if (isOfficeForbiddenError(err)) {
+          setForbidden(true);
+          return;
+        }
         setError(err instanceof Error ? err.message : "Failed to delete.");
       })
       .finally(() => {
@@ -84,6 +96,10 @@ export default function WorkstationDetailPage() {
         <p className="text-slate-500">Loading...</p>
       </div>
     );
+  }
+
+  if (forbidden) {
+    return <OfficeEquipmentForbiddenNotice />;
   }
 
   if (error || !detail) {

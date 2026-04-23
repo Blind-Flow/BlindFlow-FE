@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { getWorkstation, updateWorkstation } from "@/lib/api/workstations";
+import { isOfficeForbiddenError } from "@/lib/api/office";
+import { OfficeEquipmentForbiddenNotice } from "@/app/office/_components/OfficeEquipmentForbiddenNotice";
 
 export default function EditWorkstationPage() {
   const params = useParams();
@@ -20,6 +22,7 @@ export default function EditWorkstationPage() {
   const [submitting, setSubmitting] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
 
   useEffect(() => {
     if (Number.isNaN(id)) {
@@ -30,6 +33,7 @@ export default function EditWorkstationPage() {
     let cancelled = false;
     setLoading(true);
     setFetchError(null);
+    setForbidden(false);
     getWorkstation(id)
       .then((w) => {
         if (!cancelled) {
@@ -39,6 +43,10 @@ export default function EditWorkstationPage() {
       })
       .catch((err) => {
         if (!cancelled) {
+          if (isOfficeForbiddenError(err)) {
+            setForbidden(true);
+            return;
+          }
           setFetchError(
             err instanceof Error ? err.message : "Failed to load workstation."
           );
@@ -69,6 +77,10 @@ export default function EditWorkstationPage() {
           router.push(`/office/workstations/${id}`);
         })
         .catch((err) => {
+          if (isOfficeForbiddenError(err)) {
+            setForbidden(true);
+            return;
+          }
           setFormError(err instanceof Error ? err.message : "Failed to save.");
         })
         .finally(() => {
@@ -84,6 +96,10 @@ export default function EditWorkstationPage() {
         <p className="text-slate-500">Loading...</p>
       </div>
     );
+  }
+
+  if (forbidden) {
+    return <OfficeEquipmentForbiddenNotice />;
   }
 
   if (fetchError) {

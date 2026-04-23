@@ -154,7 +154,7 @@ export default function TemplateDetailPage() {
   }
 
   return (
-    <div className="animate-fade-in mx-auto max-w-4xl space-y-8">
+    <div className="animate-fade-in mx-auto max-w-7xl space-y-8">
       <div className="flex items-center gap-4">
         <Link
           href="/office/templates"
@@ -225,65 +225,75 @@ export default function TemplateDetailPage() {
         </div>
       )}
 
-      <section className="mb-8">
-        <h2 className="mb-4 text-sm font-medium text-slate-700">Required fields</h2>
-        {!detail.fields?.length ? (
-          <p className="rounded-xl border border-dashed border-slate-300 bg-slate-50 py-8 text-center text-sm text-slate-500">
-            No fields defined.
-          </p>
-        ) : (
-          <ul className="space-y-2">
-            {detail.fields.map((field, index) => (
-              <li key={`${field.fieldId}-${index}-${field.name}`}>
-                <FieldRow field={field} index={index} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-stretch">
+        <section className="flex h-full min-h-0 min-w-0 flex-col rounded-xl border-2 border-slate-300 bg-white p-4 shadow-sm">
+          <h2 className="mb-3 shrink-0 text-xs font-medium uppercase tracking-wide text-slate-500">
+            Required fields
+          </h2>
+          <div className="flex min-h-0 flex-1 flex-col">
+            {!detail.fields?.length ? (
+              <p className="flex flex-1 items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-3 py-8 text-center text-sm text-slate-500">
+                No fields defined.
+              </p>
+            ) : (
+              <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
+                {detail.fields.map((field, index) => (
+                  <li key={`${field.fieldId}-${index}-${field.name}`}>
+                    <FieldRow field={field} index={index} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
 
-      <section>
-        <h2 className="mb-4 text-sm font-medium text-slate-700">Steps</h2>
-        {detail.steps.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-slate-300 bg-slate-50 py-8 text-center text-sm text-slate-500">
-            No steps defined.
-          </p>
-        ) : (
-          <ul className="space-y-4">
-            {detail.steps.map((step, index) => {
-              const wsId = step.defaultWorkstationId ?? null;
-              const wsName =
-                wsId != null ? workstationNameById.get(wsId) ?? null : null;
-              return (
-                <li
-                  key={`${step.stepId}-${index}-${step.name}`}
-                  className="rounded-xl border border-slate-300 bg-white p-5 shadow-sm"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium text-slate-400">
-                      Step {index + 1}
-                    </span>
-                    <h3 className="font-medium text-slate-900">{step.name}</h3>
-                  </div>
-                  {step.description && (
-                    <p className="mt-2 text-sm text-slate-600">
-                      {step.description}
-                    </p>
-                  )}
-                  <div className="mt-2 text-xs text-slate-600">
-                    <span className="font-medium text-slate-700">
-                      Default workstation:{" "}
-                    </span>
-                    {workstationLoading
-                      ? "Loading..."
-                      : wsName ?? "None"}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
+        <section className="flex h-full min-h-0 min-w-0 flex-col rounded-xl border-2 border-slate-300 bg-white p-4 shadow-sm">
+          <h2 className="mb-3 shrink-0 text-xs font-medium uppercase tracking-wide text-slate-500">
+            Steps
+          </h2>
+          <div className="flex min-h-0 flex-1 flex-col">
+            {detail.steps.length === 0 ? (
+              <p className="flex flex-1 items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-3 py-8 text-center text-sm text-slate-500">
+                No steps defined.
+              </p>
+            ) : (
+              <ul className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-0.5">
+                {detail.steps.map((step, index) => {
+                  const wsId = step.defaultWorkstationId ?? null;
+                  const wsName =
+                    wsId != null ? workstationNameById.get(wsId) ?? null : null;
+                  return (
+                    <li
+                      key={`${step.stepId}-${index}-${step.name}`}
+                      className="rounded-xl border-2 border-slate-300 bg-white p-5 shadow-sm"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-medium text-slate-400">
+                          Step {index + 1}
+                        </span>
+                        <h3 className="font-medium text-slate-900">{step.name}</h3>
+                      </div>
+                      {step.description && (
+                        <p className="mt-2 text-sm text-slate-600">
+                          {step.description}
+                        </p>
+                      )}
+                      <div className="mt-2 text-xs text-slate-600">
+                        <span className="font-medium text-slate-700">
+                          Default workstation:{" "}
+                        </span>
+                        {workstationLoading
+                          ? "Loading..."
+                          : wsName ?? "None"}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </section>
+      </div>
     </div>
   );
 }

@@ -42,6 +42,11 @@ export class OfficeApiError extends Error {
   }
 }
 
+/** 서버가 HTTP 403으로 거절한 Office API 오류 (권한 없음 UI용). */
+export function isOfficeForbiddenError(error: unknown): boolean {
+  return error instanceof OfficeApiError && error.httpStatus === 403;
+}
+
 /**
  * Office API fetcher. Parses response as BaseResponse, unwraps and returns result only.
  * Throws with message when code is not success. Returns result on success (null for DELETE).

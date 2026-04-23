@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Plus, Pencil, Search, ChevronRight, Cpu } from "lucide-react";
 import { getWorkstations } from "@/lib/api/workstations";
+import { isOfficeForbiddenError } from "@/lib/api/office";
+import { OfficeEquipmentForbiddenNotice } from "@/app/office/_components/OfficeEquipmentForbiddenNotice";
 import type { WorkstationResponse } from "@/types/workstation";
 
 function formatDate(iso: string) {
@@ -22,6 +24,7 @@ export default function WorkstationsListPage() {
   const [rows, setRows] = useState<WorkstationResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
   const filtered = useMemo(() => {
@@ -38,12 +41,17 @@ export default function WorkstationsListPage() {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setForbidden(false);
     getWorkstations()
       .then((data) => {
         if (!cancelled) setRows(data ?? []);
       })
       .catch((err) => {
         if (!cancelled) {
+          if (isOfficeForbiddenError(err)) {
+            setForbidden(true);
+            return;
+          }
           setError(
             err instanceof Error ? err.message : "Failed to load workstations."
           );
@@ -63,6 +71,10 @@ export default function WorkstationsListPage() {
         <p className="text-slate-500">Loading...</p>
       </div>
     );
+  }
+
+  if (forbidden) {
+    return <OfficeEquipmentForbiddenNotice />;
   }
 
   if (error) {

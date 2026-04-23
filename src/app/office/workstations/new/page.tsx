@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { createWorkstation } from "@/lib/api/workstations";
+import { isOfficeForbiddenError } from "@/lib/api/office";
+import { OfficeEquipmentForbiddenNotice } from "@/app/office/_components/OfficeEquipmentForbiddenNotice";
 
 export default function NewWorkstationPage() {
   const router = useRouter();
@@ -12,6 +14,7 @@ export default function NewWorkstationPage() {
   const [name, setName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
 
   const handleSubmit = useCallback(
     (e: React.FormEvent) => {
@@ -29,6 +32,10 @@ export default function NewWorkstationPage() {
           router.push(`/office/workstations/${res.workstationId}`);
         })
         .catch((err) => {
+          if (isOfficeForbiddenError(err)) {
+            setForbidden(true);
+            return;
+          }
           setError(err instanceof Error ? err.message : "Failed to save.");
         })
         .finally(() => {
@@ -37,6 +44,10 @@ export default function NewWorkstationPage() {
     },
     [code, name, router]
   );
+
+  if (forbidden) {
+    return <OfficeEquipmentForbiddenNotice />;
+  }
 
   return (
     <div className="animate-fade-in mx-auto max-w-lg">

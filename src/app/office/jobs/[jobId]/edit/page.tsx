@@ -1,7 +1,7 @@
 /** Job edit: form fields, save, status change */
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -30,6 +30,10 @@ import {
   completeJobFileUpload,
   presignJobFileDownload,
   deleteJobFile,
+  holdOfficeSectionStep,
+  resumeOfficeSectionStep,
+  resetStartOfficeSectionStep,
+  rollbackCompleteOfficeSectionStep,
 } from "@/lib/api/jobs";
 import { OfficeApiError } from "@/lib/api/office";
 import { getClient, searchClients } from "@/lib/api/clients";
@@ -62,6 +66,7 @@ import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryM
 import {
   JobStepsSectionTabBar,
   normalizeFieldSchemaName,
+  officeSectionStepStatusStyle,
 } from "../_components/jobDetailShared";
 import {
   JOB_PRIORITY_NUMBER,
@@ -71,9 +76,56 @@ import {
   officeJobPrioritySlug,
 } from "@/constants/job";
 import type { OfficeJobStatusValue } from "@/constants/job";
+import {
+  canMutateStepsForOffice,
+  JOB_SECTION_STEP_STATUS,
+  OFFICE_JOB_SECTION_STEP_ERROR_CODE,
+  OFFICE_JOB_SECTION_STEP_ERROR_MESSAGE_BY_CODE,
+  OFFICE_JOB_SECTION_STEP_JOB_ERROR_CODE,
+} from "@/constants/jobSectionStepOffice";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 
 type JobActionModalType = "ship-from-hold" | "remake";
+
+type SectionStepOfficeModalState =
+  | null
+  | { kind: "hold"; step: StepDetailDto }
+  | { kind: "resume"; step: StepDetailDto }
+  | { kind: "reset-start"; step: StepDetailDto }
+  | { kind: "rollback"; step: StepDetailDto };
+
+function sectionStepOfficeBlockBanner(
+  gate: ReturnType<typeof canMutateStepsForOffice>
+): string | null {
+  if (gate.allowed) return null;
+  if (gate.blockReason === "job_on_hold") {
+    return OFFICE_JOB_SECTION_STEP_ERROR_MESSAGE_BY_CODE[
+      OFFICE_JOB_SECTION_STEP_JOB_ERROR_CODE.JOB_ON_HOLD
+    ];
+  }
+  if (gate.blockReason === "job_status_not_allowed") {
+    return OFFICE_JOB_SECTION_STEP_ERROR_MESSAGE_BY_CODE[
+      OFFICE_JOB_SECTION_STEP_JOB_ERROR_CODE.OFFICE_STEP_JOB
+    ];
+  }
+  return "Job status is missing or unknown. Step correction actions are disabled.";
+}
+
+function resolveSectionStepOfficeError(err: unknown, fallback: string): string {
+  if (err instanceof OfficeApiError) {
+    const mapped = OFFICE_JOB_SECTION_STEP_ERROR_MESSAGE_BY_CODE[err.code];
+    if (mapped) return mapped;
+    const fe = err.fieldErrors;
+    if (fe && Object.keys(fe).length) {
+      return Object.entries(fe)
+        .map(([k, v]) => `${k}: ${v}`)
+        .join(" ");
+    }
+    return err.message || fallback;
+  }
+  if (err instanceof Error) return err.message;
+  return fallback;
+}
 
 const STATUS_ERROR_MESSAGE_BY_CODE: Record<string, string> = {
   JOB409_RESUME:
@@ -179,6 +231,16 @@ export default function JobEditPage() {
   const [creatingStep, setCreatingStep] = useState(false);
   const [updatingStepIds, setUpdatingStepIds] = useState<number[]>([]);
   const [deletingStepIds, setDeletingStepIds] = useState<number[]>([]);
+  const [sectionStepOfficeModal, setSectionStepOfficeModal] =
+    useState<SectionStepOfficeModalState>(null);
+  const [sectionStepOfficeReasonDetail, setSectionStepOfficeReasonDetail] =
+    useState("");
+  const [sectionStepOfficeReasonType, setSectionStepOfficeReasonType] =
+    useState("");
+  const [savingSectionStepOffice, setSavingSectionStepOffice] = useState(false);
+  const [officeSectionStepBusyIds, setOfficeSectionStepBusyIds] = useState<
+    number[]
+  >([]);
   const originalFileInputRef = useRef<HTMLInputElement | null>(null);
   const {
     options: workstationOptions,
@@ -903,6 +965,140 @@ export default function JobEditPage() {
       setError(resolveStatusActionErrorMessage(err, fallback));
     } finally {
       setSavingAction(false);
+    }
+  };
+
+  const sectionStepOfficeGate = useMemo(
+    () => canMutateStepsForOffice(job?.status),
+    [job?.status]
+  );
+
+  const closeSectionStepOfficeModal = useCallback(() => {
+    if (savingSectionStepOffice) return;
+    setSectionStepOfficeModal(null);
+    setSectionStepOfficeReasonDetail("");
+    setSectionStepOfficeReasonType("");
+  }, [savingSectionStepOffice]);
+
+  const openSectionStepOfficeModal = useCallback(
+    (
+      kind: "hold" | "resume" | "reset-start" | "rollback",
+      step: StepDetailDto
+    ) => {
+      setError(null);
+      setSectionStepOfficeReasonDetail("");
+      setSectionStepOfficeReasonType("");
+      if (kind === "hold") setSectionStepOfficeModal({ kind: "hold", step });
+      else if (kind === "resume") setSectionStepOfficeModal({ kind: "resume", step });
+      else if (kind === "reset-start")
+        setSectionStepOfficeModal({ kind: "reset-start", step });
+      else setSectionStepOfficeModal({ kind: "rollback", step });
+    },
+    []
+  );
+
+  const handleSubmitSectionStepOfficeModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const modal = sectionStepOfficeModal;
+    if (!modal || modal.kind === "resume") return;
+
+    const stepId = modal.step.stepId;
+    const expectedUpdatedAt = modal.step.updatedAt;
+
+    if (modal.kind === "hold" || modal.kind === "rollback") {
+      const trimmedDetail = sectionStepOfficeReasonDetail.trim();
+      if (!trimmedDetail) {
+        setError("Reason detail is required.");
+        return;
+      }
+      if (trimmedDetail.length > 2000) {
+        setError("Reason detail must be at most 2000 characters.");
+        return;
+      }
+      const trimmedType = sectionStepOfficeReasonType.trim();
+      if (trimmedType.length > 20) {
+        setError("Reason type must be at most 20 characters.");
+        return;
+      }
+    } else if (modal.kind === "reset-start") {
+      const trimmedDetail = sectionStepOfficeReasonDetail.trim();
+      if (trimmedDetail.length > 2000) {
+        setError("Reason detail must be at most 2000 characters.");
+        return;
+      }
+    }
+
+    setSavingSectionStepOffice(true);
+    setOfficeSectionStepBusyIds((p) => [...p, stepId]);
+    setError(null);
+    try {
+      if (modal.kind === "hold") {
+        await holdOfficeSectionStep(stepId, {
+          reasonDetail: sectionStepOfficeReasonDetail.trim(),
+          reasonType: sectionStepOfficeReasonType.trim() || undefined,
+          expectedUpdatedAt,
+        });
+        setSuccessMessage("Step held.");
+      } else if (modal.kind === "rollback") {
+        await rollbackCompleteOfficeSectionStep(stepId, {
+          reasonDetail: sectionStepOfficeReasonDetail.trim(),
+          reasonType: sectionStepOfficeReasonType.trim() || undefined,
+          expectedUpdatedAt,
+        });
+        setSuccessMessage("Step rolled back to pending.");
+      } else {
+        const rd = sectionStepOfficeReasonDetail.trim();
+        await resetStartOfficeSectionStep(stepId, {
+          ...(rd ? { reasonDetail: rd } : {}),
+          expectedUpdatedAt,
+        });
+        setSuccessMessage("Step start reset.");
+      }
+      setSectionStepOfficeModal(null);
+      setSectionStepOfficeReasonDetail("");
+      setSectionStepOfficeReasonType("");
+      await loadJobSteps();
+      setTimeout(() => setSuccessMessage(null), 2500);
+    } catch (err) {
+      if (
+        err instanceof OfficeApiError &&
+        err.code === OFFICE_JOB_SECTION_STEP_ERROR_CODE.OPTIMISTIC_LOCK
+      ) {
+        void loadJobSteps();
+      }
+      setError(resolveSectionStepOfficeError(err, "Step action failed."));
+    } finally {
+      setSavingSectionStepOffice(false);
+      setOfficeSectionStepBusyIds((p) => p.filter((id) => id !== stepId));
+    }
+  };
+
+  const confirmSectionStepResume = async () => {
+    const modal = sectionStepOfficeModal;
+    if (!modal || modal.kind !== "resume") return;
+    const stepId = modal.step.stepId;
+    setSavingSectionStepOffice(true);
+    setOfficeSectionStepBusyIds((p) => [...p, stepId]);
+    setError(null);
+    try {
+      await resumeOfficeSectionStep(stepId, {
+        expectedUpdatedAt: modal.step.updatedAt,
+      });
+      setSectionStepOfficeModal(null);
+      setSuccessMessage("Step resumed.");
+      await loadJobSteps();
+      setTimeout(() => setSuccessMessage(null), 2500);
+    } catch (err) {
+      if (
+        err instanceof OfficeApiError &&
+        err.code === OFFICE_JOB_SECTION_STEP_ERROR_CODE.OPTIMISTIC_LOCK
+      ) {
+        void loadJobSteps();
+      }
+      setError(resolveSectionStepOfficeError(err, "Failed to resume step."));
+    } finally {
+      setSavingSectionStepOffice(false);
+      setOfficeSectionStepBusyIds((p) => p.filter((id) => id !== stepId));
     }
   };
 
@@ -1830,6 +2026,14 @@ export default function JobEditPage() {
                   {stepsError}
                 </div>
               )}
+              {(() => {
+                const b = sectionStepOfficeBlockBanner(sectionStepOfficeGate);
+                return b ? (
+                  <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    {b}
+                  </div>
+                ) : null;
+              })()}
               {stepsLoading && jobStepsSections === null ? (
                 <p className="text-sm text-slate-500">Loading steps…</p>
               ) : jobStepsSections !== null && jobStepsSections.length === 0 ? (
@@ -1907,45 +2111,140 @@ export default function JobEditPage() {
                       ) : (
                         <ul className="space-y-2">
                           {steps.map((step) => {
+                            const st = step.status.trim().toUpperCase();
                             const deletingDisabled = !isStepDeleteAllowed(step.status);
                             const isUpdating = updatingStepIds.includes(step.stepId);
                             const isDeleting = deletingStepIds.includes(step.stepId);
+                            const isOfficeBusy =
+                              officeSectionStepBusyIds.includes(step.stepId);
+                            const stepBusy = isUpdating || isDeleting || isOfficeBusy;
+                            const {
+                              label: statusLabel,
+                              className: statusClass,
+                              Icon: StatusIcon,
+                            } = officeSectionStepStatusStyle(step.status);
+                            const gate = sectionStepOfficeGate;
+                            const showHold =
+                              gate.allowed &&
+                              (st === JOB_SECTION_STEP_STATUS.PENDING ||
+                                st === JOB_SECTION_STEP_STATUS.IN_PROGRESS);
+                            const showResume =
+                              gate.allowed && st === JOB_SECTION_STEP_STATUS.HOLD;
+                            const showResetStart =
+                              gate.allowed && st === JOB_SECTION_STEP_STATUS.IN_PROGRESS;
+                            const showRollback =
+                              gate.allowed && st === JOB_SECTION_STEP_STATUS.COMPLETED;
+                            const officeBtnClass =
+                              "rounded border border-slate-300 bg-white/90 px-2 py-1 text-xs font-medium text-slate-800 hover:bg-white disabled:cursor-not-allowed disabled:opacity-50";
+
                             return (
                               <li
                                 key={step.stepId}
-                                className="rounded-lg border-2 border-slate-200 bg-white p-3"
+                                className={`rounded-lg border-2 p-3 ${statusClass}`}
                               >
                                 <div className="flex flex-wrap items-start justify-between gap-2">
-                                  <div>
-                                    <p className="text-sm font-medium text-slate-900">
-                                      {step.stepName}
-                                    </p>
-                                    <p className="text-xs text-slate-500">
-                                      Status: {step.status} · User:{" "}
-                                      {step.userId ?? "—"}
-                                    </p>
+                                  <div className="flex min-w-0 flex-1 gap-2">
+                                    <span
+                                      className="flex h-8 w-8 shrink-0 items-center justify-center"
+                                      aria-hidden
+                                    >
+                                      {st === "IN_PROGRESS" ? (
+                                        <Loader2 className="h-5 w-5 animate-spin text-amber-800" />
+                                      ) : (
+                                        <StatusIcon className="h-5 w-5" />
+                                      )}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <p className="text-sm font-medium text-slate-900">
+                                          {step.stepName?.trim() || "—"}
+                                        </p>
+                                        <span className="rounded-full border border-black/10 bg-white/70 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+                                          {statusLabel}
+                                        </span>
+                                      </div>
+                                      <p className="text-xs text-slate-600">
+                                        User: {step.userId ?? "—"}
+                                      </p>
+                                    </div>
                                   </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteStep(step.stepId, step.status)}
-                                    disabled={deletingDisabled || isDeleting}
-                                    className="rounded border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
-                                    title={
-                                      deletingDisabled
-                                        ? "Only PENDING/HOLD can be deleted."
-                                        : undefined
-                                    }
-                                  >
-                                    {isDeleting ? "Deleting..." : "Delete"}
-                                  </button>
+                                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                                    {gate.allowed &&
+                                      (showHold ||
+                                        showResume ||
+                                        showResetStart ||
+                                        showRollback) && (
+                                      <>
+                                        {showHold && (
+                                          <button
+                                            type="button"
+                                            className={officeBtnClass}
+                                            disabled={stepBusy}
+                                            onClick={() =>
+                                              openSectionStepOfficeModal("hold", step)
+                                            }
+                                          >
+                                            Hold
+                                          </button>
+                                        )}
+                                        {showResume && (
+                                          <button
+                                            type="button"
+                                            className={officeBtnClass}
+                                            disabled={stepBusy}
+                                            onClick={() =>
+                                              openSectionStepOfficeModal("resume", step)
+                                            }
+                                          >
+                                            Resume
+                                          </button>
+                                        )}
+                                        {showResetStart && (
+                                          <button
+                                            type="button"
+                                            className={officeBtnClass}
+                                            disabled={stepBusy}
+                                            onClick={() =>
+                                              openSectionStepOfficeModal("reset-start", step)
+                                            }
+                                          >
+                                            Reset start
+                                          </button>
+                                        )}
+                                        {showRollback && (
+                                          <button
+                                            type="button"
+                                            className={officeBtnClass}
+                                            disabled={stepBusy}
+                                            onClick={() =>
+                                              openSectionStepOfficeModal("rollback", step)
+                                            }
+                                          >
+                                            Rollback complete
+                                          </button>
+                                        )}
+                                      </>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleDeleteStep(step.stepId, step.status)
+                                      }
+                                      disabled={deletingDisabled || isDeleting || isOfficeBusy}
+                                      className="rounded border border-red-300 bg-white/90 px-2.5 py-1 text-xs font-medium text-red-800 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                      title={
+                                        deletingDisabled
+                                          ? "Only PENDING/HOLD can be deleted."
+                                          : undefined
+                                      }
+                                    >
+                                      {isDeleting ? "Deleting..." : "Delete"}
+                                    </button>
+                                  </div>
                                 </div>
                                 <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-[220px_auto] md:items-center">
                                   <select
-                                    value={
-                                      step.workstationId != null
-                                        ? String(step.workstationId)
-                                        : ""
-                                    }
+                                    value={String(step.workstationId)}
                                     onChange={(e) => {
                                       const nextWorkstationId = Number(e.target.value);
                                       if (
@@ -1959,7 +2258,7 @@ export default function JobEditPage() {
                                         );
                                       }
                                     }}
-                                    disabled={isUpdating || workstationLoading}
+                                    disabled={isUpdating || workstationLoading || isOfficeBusy}
                                     className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20 disabled:opacity-50"
                                   >
                                     <option value="">Select workstation</option>
@@ -1969,13 +2268,13 @@ export default function JobEditPage() {
                                       </option>
                                     ))}
                                   </select>
-                                  <p className="text-xs text-slate-500">
-                                    Started: {formatDisplayDateTime(step.startedAt)} · Completed:{" "}
-                                    {formatDisplayDateTime(step.completedAt)}
+                                  <p className="text-xs text-slate-600">
+                                    Started: {formatDisplayDateTime(step.startedAt)} ·
+                                    Completed: {formatDisplayDateTime(step.completedAt)}
                                   </p>
                                 </div>
                                 {deletingDisabled && (
-                                  <p className="mt-2 text-xs text-amber-700">
+                                  <p className="mt-2 text-xs text-amber-800/90">
                                     Only PENDING/HOLD can be deleted.
                                   </p>
                                 )}
@@ -1998,9 +2297,9 @@ export default function JobEditPage() {
                 History
               </h2>
               <JobHistoryTablePanel
-                jobNo={job.jobNo ?? ""}
+                jobId={job.jobId}
                 showChangedByFilter
-                showJobNoFilter={false}
+                showJobIdFilter={false}
                 enableItemNavigation={false}
                 pageSize={20}
                 showPagination
@@ -2172,6 +2471,143 @@ export default function JobEditPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {sectionStepOfficeModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
+            {sectionStepOfficeModal.kind === "resume" ? (
+              <>
+                <h2 className="mb-2 text-base font-semibold text-slate-900">
+                  Resume step
+                </h2>
+                <p className="mb-4 text-sm text-slate-600">
+                  Clears hold. If the step had a start time it becomes In progress; otherwise
+                  Pending.
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={closeSectionStepOfficeModal}
+                    disabled={savingSectionStepOffice}
+                    className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void confirmSectionStepResume()}
+                    disabled={savingSectionStepOffice}
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#0070ba] px-4 py-2 text-sm font-medium text-white hover:bg-[#005ea6] disabled:opacity-50"
+                  >
+                    {savingSectionStepOffice && (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                    )}
+                    Resume
+                  </button>
+                </div>
+              </>
+            ) : (
+              <form onSubmit={handleSubmitSectionStepOfficeModal} className="space-y-4">
+                <h2 className="text-base font-semibold text-slate-900">
+                  {sectionStepOfficeModal.kind === "hold"
+                    ? "Hold step"
+                    : sectionStepOfficeModal.kind === "rollback"
+                      ? "Rollback completion"
+                      : "Reset start"}
+                </h2>
+                {(sectionStepOfficeModal.kind === "hold" ||
+                  sectionStepOfficeModal.kind === "rollback") && (
+                  <>
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="office-step-reason-type"
+                        className="text-sm text-slate-700"
+                      >
+                        Reason type{" "}
+                        <span className="font-normal text-slate-500">(optional, max 20)</span>
+                      </label>
+                      <input
+                        id="office-step-reason-type"
+                        type="text"
+                        maxLength={20}
+                        value={sectionStepOfficeReasonType}
+                        onChange={(e) => setSectionStepOfficeReasonType(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="office-step-reason-detail"
+                        className="text-sm text-slate-700"
+                      >
+                        Reason detail <span className="text-red-600">*</span>
+                      </label>
+                      <textarea
+                        id="office-step-reason-detail"
+                        rows={4}
+                        maxLength={2000}
+                        required
+                        value={sectionStepOfficeReasonDetail}
+                        onChange={(e) => setSectionStepOfficeReasonDetail(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                      />
+                      <p className="text-xs text-slate-500">
+                        {sectionStepOfficeReasonDetail.length} / 2000
+                      </p>
+                    </div>
+                  </>
+                )}
+                {sectionStepOfficeModal.kind === "reset-start" && (
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="office-step-reset-detail"
+                      className="text-sm text-slate-700"
+                    >
+                      Reason detail{" "}
+                      <span className="font-normal text-slate-500">(optional, max 2000)</span>
+                    </label>
+                    <textarea
+                      id="office-step-reset-detail"
+                      rows={3}
+                      maxLength={2000}
+                      value={sectionStepOfficeReasonDetail}
+                      onChange={(e) => setSectionStepOfficeReasonDetail(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                    />
+                    <p className="text-xs text-slate-500">
+                      {sectionStepOfficeReasonDetail.length} / 2000
+                    </p>
+                  </div>
+                )}
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={closeSectionStepOfficeModal}
+                    disabled={savingSectionStepOffice}
+                    className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingSectionStepOffice}
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#0070ba] px-4 py-2 text-sm font-medium text-white hover:bg-[#005ea6] disabled:opacity-50"
+                  >
+                    {savingSectionStepOffice && (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                    )}
+                    {sectionStepOfficeModal.kind === "hold"
+                      ? "Hold"
+                      : sectionStepOfficeModal.kind === "rollback"
+                        ? "Rollback"
+                        : "Reset start"}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

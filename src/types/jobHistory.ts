@@ -10,8 +10,8 @@ import type { BaseResponse } from "./api";
 
 export type JobHistoryTimelineQueryDto = {
   // 없으면 전체 변경 이력(페이지의 기본 필터만 적용)
-  // Job No (화면에 표시되는 식별자)
-  jobNo?: string;
+  /** 백엔드 job PK — GET /office/jobs/history?jobId= */
+  jobId?: number;
   // users.full_name 부분 일치(예: "조앤")
   changedBy?: string;
   // Spring pageable의 page (기본 0)
@@ -26,7 +26,7 @@ export type JobHistoryTimelineQueryDto = {
 // 2) 응답 DTO (BaseResponse + Slice 형태)
 // -----------------------------------------------------------------------------
 
-// Backend 스펙에서 "Slice"를 내려주는 형태로 가정
+/** FE 페이징 UI용 — 백엔드는 Spring Page를 줄 수 있어 API 레이어에서 정규화 */
 export type SliceDto<T> = {
   content: T[];
   number: number;
@@ -61,8 +61,11 @@ export type JobHistoryTimelineItemBaseDto = {
   // history_id 또는 log_id
   id: number;
   eventType: JobHistoryTimelineEventType;
+  jobId: number;
   // Job No (화면에 표시되는 식별자)
   jobNo: string;
+  /** 백엔드 선택 필드 */
+  displaySubject?: string | null;
   // ISO-8601
   changedAt: string;
   // 변경자 user_id

@@ -1,11 +1,10 @@
 "use client";
 
-import { Loader2, CheckCircle2, Circle } from "lucide-react";
+import { Loader2, CheckCircle2, Circle, Pause } from "lucide-react";
 import type { FieldSchemaItem, StepDetailDto, JobStepsSectionDto } from "@/types/job";
 
-function stepStatusStyle(
-  status: string
-): { label: string; className: string; Icon: typeof CheckCircle2 } {
+/** Section 스텝 카드·타임라인용 상태 표시 (StepDetailDto.status 대문자) */
+export function officeSectionStepStatusStyle(status: string) {
   const u = status.toUpperCase();
   if (u === "COMPLETED") {
     return {
@@ -21,8 +20,22 @@ function stepStatusStyle(
       Icon: Loader2,
     };
   }
+  if (u === "HOLD") {
+    return {
+      label: "Hold",
+      className: "bg-violet-50 border-violet-200 text-violet-900",
+      Icon: Pause,
+    };
+  }
+  if (u === "PENDING") {
+    return {
+      label: "Pending",
+      className: "bg-slate-50 border-slate-200 text-slate-600",
+      Icon: Circle,
+    };
+  }
   return {
-    label: "Pending",
+    label: status?.trim() || "Unknown",
     className: "bg-slate-50 border-slate-200 text-slate-600",
     Icon: Circle,
   };
@@ -74,7 +87,7 @@ export function StepsTimeline({
   return (
     <ul className="relative grid grid-cols-1 gap-3 md:grid-cols-2">
       {steps.map((step) => {
-        const { label, className, Icon } = stepStatusStyle(step.status);
+        const { label, className, Icon } = officeSectionStepStatusStyle(step.status);
         return (
           <li
             key={step.stepId}

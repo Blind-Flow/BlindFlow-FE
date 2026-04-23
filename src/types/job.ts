@@ -149,17 +149,16 @@ export interface JobSummaryResponse {
 export interface StepDetailDto {
   stepId: number;
   sectionId: number;
-  stepName: string;
+  stepName: string | null;
   userId: number | null;
-  workstationId: number | null;
+  workstationId: number;
   status: string;
-  startedAt: string | null; // ISO datetime
-  completedAt: string | null; // ISO datetime
+  startedAt: string | null;
+  completedAt: string | null;
   workerStartSig?: string | null;
   workerCompleteSig?: string | null;
-  createdAt: string; // ISO 8601
-  updatedAt: string; // ISO 8601
-  /** 구 응답 호환(표시 fallback) */
+  createdAt: string;
+  updatedAt: string;
   workerSig?: string | null;
 }
 
@@ -230,6 +229,32 @@ export interface CreateSectionStepRequest {
 /** PATCH /office/steps/{stepId}/workstation body */
 export interface UpdateStepWorkstationRequest {
   workstationId: number;
+}
+
+/** POST /office/steps/{stepId}/hold — reasonDetail 필수(≤2000), reasonType 선택(≤20) */
+export interface JobSectionStepOfficeHoldRequest {
+  reasonDetail: string;
+  reasonType?: string;
+  /** 생략·null이면 검사 안 함. non-null이면 스텝 updatedAt과 바이트 단위 일치 필요 */
+  expectedUpdatedAt?: string | null;
+}
+
+/** POST /office/steps/{stepId}/resume — reasonType 넣지 말 것(알 수 없는 필드 400). */
+export interface JobSectionStepOfficeResumeRequest {
+  expectedUpdatedAt?: string | null;
+}
+
+/** POST /office/steps/{stepId}/reset-start — reasonType 없음 */
+export interface JobSectionStepOfficeResetStartRequest {
+  reasonDetail?: string;
+  expectedUpdatedAt?: string | null;
+}
+
+/** POST /office/steps/{stepId}/rollback-complete — reasonDetail 필수 */
+export interface JobSectionStepOfficeRollbackCompleteRequest {
+  reasonDetail: string;
+  reasonType?: string;
+  expectedUpdatedAt?: string | null;
 }
 
 /** PATCH /office/jobs/{jobId} body */

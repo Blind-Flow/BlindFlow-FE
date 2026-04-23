@@ -59,11 +59,16 @@ function shouldAttemptRefresh(
   return false;
 }
 
+export interface FetchWithHttpStatusResult {
+  status: number;
+  body: unknown;
+}
+
 async function fetcherInternal(
   endpoint: string,
   options?: RequestInit,
   isAfterRefresh = false
-): Promise<unknown> {
+): Promise<FetchWithHttpStatusResult> {
   if (!API_URL) {
     throw new Error('NEXT_PUBLIC_API_URL is not set');
   }
@@ -99,10 +104,21 @@ async function fetcherInternal(
     return fetcherInternal(endpoint, options, true);
   }
 
-  return body;
+  return { status: response.status, body };
 }
 
 export const fetcher = async (
   endpoint: string,
   options?: RequestInit
-): Promise<unknown> => fetcherInternal(endpoint, options, false);
+): Promise<unknown> => {
+  const { body } = await fetcherInternal(endpoint, options, false);
+  return body;
+};
+
+/** Same auth/refresh as {@link fetcher}, but includes HTTP status (for office BaseResponse errors). */
+export async function fetchWithHttpStatus(
+  endpoint: string,
+  options?: RequestInit
+): Promise<FetchWithHttpStatusResult> {
+  return fetcherInternal(endpoint, options, false);
+}

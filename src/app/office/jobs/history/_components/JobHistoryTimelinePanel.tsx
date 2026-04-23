@@ -9,8 +9,8 @@ import type {
 } from "@/types/jobHistory";
 
 type Props = {
-  // 특정 Job에 대한 history만 보여줄 때 (Job별 페이지에서 사용)
-  jobNo?: string;
+  /** 특정 Job만 조회 — GET `jobId` 쿼리 */
+  jobId?: number;
 
   // 전체 페이지에서 changedBy 입력 UI를 노출할지 여부
   showChangedByFilter?: boolean;
@@ -68,7 +68,7 @@ function getEventBadgeStyle(eventType: JobHistoryTimelineItemDto["eventType"]): 
 }
 
 export default function JobHistoryTimelinePanel({
-  jobNo,
+  jobId: fixedJobId,
   showChangedByFilter = false,
   enableItemNavigation = false,
   pageSize = DEFAULT_PAGE_SIZE,
@@ -99,14 +99,13 @@ export default function JobHistoryTimelinePanel({
 
   const query = useMemo<JobHistoryTimelineQueryDto>(() => {
     return {
-      jobNo: jobNo,
+      jobId: fixedJobId,
       changedBy: changedByApplied,
       page,
       size: pageSize,
       sort: "changedAt,desc",
     };
-  }, 
-  [changedByApplied, jobNo, page, pageSize]);
+  }, [changedByApplied, fixedJobId, page, pageSize]);
 
   useEffect(() => {
     let cancelled = false;
@@ -282,7 +281,7 @@ export default function JobHistoryTimelinePanel({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => router.push(`/office/jobs/history/${item.jobNo}`)}
+                onClick={() => router.push(`/office/jobs/history/${item.jobId}`)}
                 className={cardClass}
               >
                 {content}

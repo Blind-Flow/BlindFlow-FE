@@ -10,16 +10,16 @@ import type {
 } from "@/types/jobHistory";
 
 type Props = {
-  // 특정 Job에 대한 history만 보여줄 때 (Job별 페이지에서 사용)
-  jobNo?: string;
+  /** 특정 Job만 조회할 때 — GET `jobId` 쿼리 */
+  jobId?: number;
   showChangedByFilter?: boolean;
-  // 전체 페이지에서 Job No 검색 필터를 보여줄지 여부
-  showJobNoFilter?: boolean;
-  // 전체(다른 job) 페이지에서 true면 row 클릭 → 해당 job의 history 페이지로 이동
+  /** 전체 페이지에서 Job ID 검색 필터 */
+  showJobIdFilter?: boolean;
+  /** row 클릭 시 `/office/jobs/history/{jobId}` 로 이동 */
   enableItemNavigation?: boolean;
   pageSize?: number;
   showPagination?: boolean;
-  // Job No 컬럼(해당 변경된 job no)을 표에 표시할지 여부
+  /** 응답의 jobNo 컬럼 표시 */
   showJobNoColumn?: boolean;
 };
 
@@ -86,10 +86,17 @@ function getSafeFirstLine(s: string | null): string {
   return collapseWhitespace(oneLine);
 }
 
+function parseJobIdFilterInput(v: string): number | undefined {
+  const t = v.trim();
+  if (!/^\d+$/.test(t)) return undefined;
+  const n = parseInt(t, 10);
+  return Number.isFinite(n) ? n : undefined;
+}
+
 export default function JobHistoryTablePanel({
-  jobNo,
+  jobId: fixedJobId,
   showChangedByFilter = false,
-  showJobNoFilter = false,
+  showJobIdFilter = false,
   enableItemNavigation = false,
   pageSize = DEFAULT_PAGE_SIZE,
   showPagination = true,
@@ -101,7 +108,7 @@ export default function JobHistoryTablePanel({
   const [changedAtSortDir, setChangedAtSortDir] = useState<"desc" | "asc">("desc");
   const [searchDraft, setSearchDraft] = useState("");
   const [changedByApplied, setChangedByApplied] = useState<string | undefined>(undefined);
-  const [jobNoApplied, setJobNoApplied] = useState<string | undefined>(undefined);
+  const [jobIdApplied, setJobIdApplied] = useState<number | undefined>(undefined);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -122,30 +129,29 @@ export default function JobHistoryTablePanel({
   }, [showChangedByFilter]);
 
   useEffect(() => {
-    // jobNo 고정 페이지에서는 Job No 필터를 의미 없게 처리
-    if (jobNo != null || !showJobNoFilter) {
-      setJobNoApplied(undefined);
+    if (fixedJobId != null || !showJobIdFilter) {
+      setJobIdApplied(undefined);
       return;
     }
     setPage(0);
-  }, [jobNo, showJobNoFilter]);
+  }, [fixedJobId, showJobIdFilter]);
 
   useEffect(() => {
-    if (!showJobNoFilter) {
-      setJobNoApplied(undefined);
+    if (!showJobIdFilter) {
+      setJobIdApplied(undefined);
     }
-  }, [showJobNoFilter]);
+  }, [showJobIdFilter]);
 
   const query = useMemo<JobHistoryTimelineQueryDto>(() => {
-    const effectiveJobNo = jobNo != null ? jobNo : jobNoApplied;
+    const effectiveJobId = fixedJobId != null ? fixedJobId : jobIdApplied;
     return {
-      jobNo: effectiveJobNo,
+      jobId: effectiveJobId,
       changedBy: changedByApplied,
       page,
       size: pageSize,
       sort: `changedAt,${changedAtSortDir}`,
     };
-  }, [changedAtSortDir, changedByApplied, jobNo, jobNoApplied, page, pageSize]);
+  }, [changedAtSortDir, changedByApplied, fixedJobId, jobIdApplied, page, pageSize]);
 
   useEffect(() => {
     let cancelled = false;
@@ -183,46 +189,41 @@ export default function JobHistoryTablePanel({
     const v = searchDraft.trim();
     if (!v) {
       setChangedByApplied(undefined);
-      setJobNoApplied(undefined);
+      setJobIdApplied(undefined);
       return;
     }
 
-    // 통합 입력 규칙:
-    // - Changed by와 Job No 둘 다 보이면, 숫자면 Job No로, 나머지는 Changed by로 처리
-    // - 하나만 보이면 해당 필터로 고정
-    const onlyChangedBy = showChangedByFilter && !showJobNoFilter;
-    const onlyJobNo = showJobNoFilter && !showChangedByFilter;
-    const both = showChangedByFilter && showJobNoFilter;
-    const isNumericJobNo = /^\d+$/.test(v);
-    const looksLikeJobNo =
-      /^job[-_]?/i.test(v) || isNumericJobNo;
+    const onlyChangedBy = showChangedByFilter && !showJobIdFilter;
+    const onlyJobId = showJobIdFilter && !showChangedByFilter;
+    const both = showChangedByFilter && showJobIdFilter;
+    const parsedId = parseJobIdFilterInput(v);
 
     if (onlyChangedBy) {
       setChangedByApplied(v);
-      setJobNoApplied(undefined);
+      setJobIdApplied(undefined);
       return;
     }
 
-    if (onlyJobNo) {
-      setJobNoApplied(v);
+    if (onlyJobId) {
+      setJobIdApplied(parsedId);
       setChangedByApplied(undefined);
       return;
     }
 
     if (both) {
-      if (looksLikeJobNo) {
-        setJobNoApplied(v);
+      if (parsedId != null) {
+        setJobIdApplied(parsedId);
         setChangedByApplied(undefined);
       } else {
         setChangedByApplied(v);
-        setJobNoApplied(undefined);
+        setJobIdApplied(undefined);
       }
     }
   };
 
   const onRowClick = (item: JobHistoryTimelineItemDto) => {
     if (enableItemNavigation) {
-      router.push(`/office/jobs/history/${item.jobNo}`);
+      router.push(`/office/jobs/history/${item.jobId}`);
       return;
     }
     setSelectedItem(item);
@@ -240,26 +241,26 @@ export default function JobHistoryTablePanel({
 
   return (
     <div className="space-y-3">
-      {jobNo == null && (showChangedByFilter || showJobNoFilter) && (
+      {fixedJobId == null && (showChangedByFilter || showJobIdFilter) && (
         <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex min-w-[240px] flex-1 flex-col gap-1">
             <p className="text-xs font-medium text-slate-600">
-              {showChangedByFilter && showJobNoFilter
-                ? "Search (Changed by / Job No)"
+              {showChangedByFilter && showJobIdFilter
+                ? "Search (Changed by / Job ID)"
                 : showChangedByFilter
                   ? "Changed by"
-                  : "Job No"}
+                  : "Job ID"}
             </p>
             <input
               type="text"
               value={searchDraft}
               onChange={(e) => setSearchDraft(e.target.value)}
               placeholder={
-                showChangedByFilter && showJobNoFilter
-                  ? "e.g. Jane or JOB-0001"
+                showChangedByFilter && showJobIdFilter
+                  ? "e.g. Jane or 42"
                   : showChangedByFilter
                     ? "e.g. Jane"
-                    : "e.g. JOB-0001"
+                    : "e.g. 42"
               }
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
             />
@@ -345,6 +346,7 @@ export default function JobHistoryTablePanel({
                   item.id,
                   item.changedAt,
                   item.eventType,
+                  item.jobId,
                   item.jobNo,
                   idx,
                 ].join("-");
@@ -375,7 +377,7 @@ export default function JobHistoryTablePanel({
                     </td>
                     {showJobNoColumn && (
                       <td className="border-b border-r border-slate-300 bg-white px-3 py-3 text-slate-600">
-                        {item.jobNo}
+                        {item.jobNo?.trim() ? item.jobNo : "—"}
                       </td>
                     )}
                     <td className="border-b border-r border-slate-300 bg-white px-3 py-3 text-slate-600">
@@ -534,4 +536,3 @@ export default function JobHistoryTablePanel({
     </div>
   );
 }
-

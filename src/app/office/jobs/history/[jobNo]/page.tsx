@@ -4,14 +4,20 @@ import JobHistoryTablePanel from "../_components/JobHistoryTablePanel";
 export default async function JobHistoryJobPage({
   params,
 }: {
-  params: Promise<{ jobId: string }>;
+  params: Promise<{ jobNo: string }>;
 }) {
-  const { jobId: jobIdParam } = await params;
-  const idRaw = jobIdParam?.trim() ?? "";
-  const parsedId = parseInt(idRaw, 10);
-  const validJobId = idRaw !== "" && /^\d+$/.test(idRaw) && Number.isFinite(parsedId);
+  const { jobNo: jobNoParam } = await params;
+  const raw = jobNoParam?.trim() ?? "";
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    decoded = raw;
+  }
+  const jobNo = decoded.trim();
+  const valid = jobNo.length > 0;
 
-  if (!validJobId) {
+  if (!valid) {
     return (
       <div className="space-y-4">
         <Link
@@ -21,7 +27,7 @@ export default async function JobHistoryJobPage({
           Back to history
         </Link>
         <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-          Invalid job ID.
+          Invalid job number.
         </div>
       </div>
     );
@@ -42,11 +48,11 @@ export default async function JobHistoryJobPage({
         <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
           Job History
         </h1>
-        <p className="text-sm text-slate-500">Job ID: {parsedId}</p>
+        <p className="text-sm text-slate-500">Job No: {jobNo}</p>
       </div>
 
       <JobHistoryTablePanel
-        jobId={parsedId}
+        jobNo={jobNo}
         showChangedByFilter={false}
         enableItemNavigation={false}
         pageSize={20}

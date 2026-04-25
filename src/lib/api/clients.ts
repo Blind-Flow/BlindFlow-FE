@@ -17,9 +17,14 @@ export interface GetClientsParams {
   page?: number;
   size?: number;
   sort?: string;
-  /** Filter: client code (e.g. contains). Backend may combine with name as OR for search. */
+  /**
+   * 비어 있지 않으면 code/name은 무시되고 고객 코드·고객명 통합 부분 검색(OR).
+   * 없거나 공백만이면 code/name 필터만 사용.
+   */
+  keyword?: string;
+  /** keyword가 없을 때: client code 필터 */
   code?: string;
-  /** Filter: client name (e.g. contains). Backend may combine with code as OR for search. */
+  /** keyword가 없을 때: client name 필터 */
   name?: string;
 }
 
@@ -30,10 +35,15 @@ export function getClients(
   if (params?.page != null) searchParams.set('page', String(params.page));
   if (params?.size != null) searchParams.set('size', String(params.size));
   if (params?.sort != null) searchParams.set('sort', params.sort);
-  if (params?.code != null && params.code.trim() !== '')
-    searchParams.set('code', params.code.trim());
-  if (params?.name != null && params.name.trim() !== '')
-    searchParams.set('name', params.name.trim());
+  const keywordTrim = params?.keyword?.trim() ?? '';
+  if (keywordTrim !== '') {
+    searchParams.set('keyword', keywordTrim);
+  } else {
+    if (params?.code != null && params.code.trim() !== '')
+      searchParams.set('code', params.code.trim());
+    if (params?.name != null && params.name.trim() !== '')
+      searchParams.set('name', params.name.trim());
+  }
   const query = searchParams.toString();
   const url = query ? `${BASE}?${query}` : BASE;
   return officeFetcher<PageResponse<ClientResponse>>(url);
@@ -43,10 +53,7 @@ export function getClient(clientId: number): Promise<ClientResponse> {
   return officeFetcher<ClientResponse>(`${BASE}/${clientId}`);
 }
 
-/**
- * Search clients by code + name (office: one query matches code or name).
- * Uses GET /office/clients with code and name params (same value → backend typically OR).
- */
+/** 통합 검색: GET /office/clients?keyword=… (code/name 중복 미전송) */
 export function searchClients(params?: {
   q?: string;
   page?: number;
@@ -56,7 +63,7 @@ export function searchClients(params?: {
   return getClients({
     page: params?.page ?? 0,
     size: params?.size ?? 25,
-    ...(q ? { code: q, name: q } : {}),
+    ...(q ? { keyword: q } : {}),
   });
 }
 

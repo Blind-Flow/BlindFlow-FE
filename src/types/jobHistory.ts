@@ -10,8 +10,8 @@ import type { BaseResponse } from "./api";
 
 export type JobHistoryTimelineQueryDto = {
   // 없으면 전체 변경 이력(페이지의 기본 필터만 적용)
-  /** 백엔드 job PK — GET /office/jobs/history?jobId= */
-  jobId?: number;
+  /** 주문번호 문자열 — GET /office/jobs/history?jobNo= */
+  jobNo?: string;
   // users.full_name 부분 일치(예: "조앤")
   changedBy?: string;
   // Spring pageable의 page (기본 0)

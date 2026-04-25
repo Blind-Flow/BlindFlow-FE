@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -54,12 +54,29 @@ export default function ClientsListPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const next = searchQuery.trim();
+      setDebouncedSearch((prev) => {
+        if (prev !== next) setPage(0);
+        return next;
+      });
+    }, 350);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
 
   const sortParam = `${sortField},${sortDir}`;
   const fetchList = () => {
     setLoading(true);
     setError(null);
-    getClients({ page, size: PAGE_SIZE, sort: sortParam })
+    getClients({
+      page,
+      size: PAGE_SIZE,
+      sort: sortParam,
+      ...(debouncedSearch !== "" ? { keyword: debouncedSearch } : {}),
+    })
       .then((res) => {
         setData({
           content: res.content,
@@ -79,17 +96,7 @@ export default function ClientsListPage() {
 
   useEffect(() => {
     fetchList();
-  }, [page, sortParam]);
-
-  // Frontend filter: by code or name
-  const filteredContent = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return data?.content ?? [];
-    return (data?.content ?? []).filter(
-      (c) =>
-        c.code.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)
-    );
-  }, [data?.content, searchQuery]);
+  }, [page, sortParam, debouncedSearch]);
 
   const handleDelete = (client: ClientResponse) => {
     if (!confirm(`Deactivate (delete) client "${client.name}"?`)) return;
@@ -124,6 +131,7 @@ export default function ClientsListPage() {
   const totalElements = data?.totalElements ?? 0;
   const start = data ? data.number * data.size + 1 : 0;
   const end = data ? Math.min((data.number + 1) * data.size, data.totalElements) : 0;
+  const hasActiveSearch = debouncedSearch !== "";
 
   const handleSort = (field: "createdAt" | "code" | "name") => {
     if (sortField === field) {
@@ -196,7 +204,7 @@ export default function ClientsListPage() {
         </div>
       </div>
 
-      {content.length === 0 ? (
+      {!loading && content.length === 0 && !hasActiveSearch ? (
         <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-12 text-center">
           <Building2 className="mx-auto h-12 w-12 text-slate-400" />
           <p className="mt-3 font-medium text-slate-700">No clients yet</p>
@@ -209,11 +217,11 @@ export default function ClientsListPage() {
             Add client
           </Link>
         </div>
-      ) : filteredContent.length === 0 ? (
+      ) : !loading && content.length === 0 && hasActiveSearch ? (
         <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-12 text-center">
           <Search className="mx-auto h-12 w-12 text-slate-400" />
           <p className="mt-3 font-medium text-slate-700">No clients match your search</p>
-          <p className="mt-1 text-sm text-slate-500">Try a different code or name, or clear the search.</p>
+          <p className="mt-1 text-sm text-slate-500">Try a different keyword, or clear the search.</p>
           <button
             type="button"
             onClick={() => setSearchQuery("")}
@@ -238,7 +246,7 @@ export default function ClientsListPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredContent.map((c, i) => (
+                {content.map((c, i) => (
                   <tr
                     key={c.clientId}
                     className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50"

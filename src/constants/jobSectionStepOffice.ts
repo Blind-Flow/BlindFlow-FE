@@ -59,7 +59,7 @@ export function canMutateStepsForOffice(
   };
 }
 
-/** StepDetailDto.status (서버 대문자) */
+/** StepDetailDto.status (서버 대문자). Kiosk `GET /kiosk/steps*` stepStatus 동일. */
 export const JOB_SECTION_STEP_STATUS = {
   PENDING: "PENDING",
   IN_PROGRESS: "IN_PROGRESS",

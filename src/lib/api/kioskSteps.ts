@@ -1,0 +1,90 @@
+// =============================================================================
+// Kiosk assigned steps — GET /kiosk/steps, GET /kiosk/steps/{stepId}
+// =============================================================================
+
+import { kioskFetcher } from "./kioskFetcher";
+import type {
+  KioskQueueFilteredStepsResult,
+  KioskQueueSearchResult,
+  KioskStepDetail,
+  KioskStepsPageResult,
+} from "@/types/kioskSteps";
+
+const BASE = "/kiosk/steps";
+const KIOSK_WORKSTATIONS_BASE = "/kiosk/workstations";
+
+export interface GetKioskStepsParams {
+  /** 0-based; default 0 */
+  page?: number;
+  /** default 20; server clamps to 1–100 */
+  size?: number;
+}
+
+export interface SearchKioskQueueCandidatesParams {
+  workstationId: number;
+  q?: string;
+  limit?: number;
+}
+
+export interface FilterKioskQueueJobsParams {
+  workstationId: number;
+  jobIds: number[];
+}
+
+function buildQuery(params: GetKioskStepsParams): string {
+  const page = params.page ?? 0;
+  const size = params.size ?? 20;
+  const q = new URLSearchParams();
+  q.set("page", String(page));
+  q.set("size", String(size));
+  return `?${q.toString()}`;
+}
+
+/** GET /kiosk/steps */
+export function getKioskSteps(
+  params: GetKioskStepsParams = {}
+): Promise<KioskStepsPageResult> {
+  return kioskFetcher<KioskStepsPageResult>(`${BASE}${buildQuery(params)}`, {
+    method: "GET",
+  });
+}
+
+/** GET /kiosk/steps/{stepId} */
+export function getKioskStepDetail(stepId: number): Promise<KioskStepDetail> {
+  return kioskFetcher<KioskStepDetail>(`${BASE}/${stepId}`, {
+    method: "GET",
+  });
+}
+
+/** GET /kiosk/workstations/{workstationId}/queue/search */
+export function searchKioskQueueCandidates({
+  workstationId,
+  q,
+  limit,
+}: SearchKioskQueueCandidatesParams): Promise<KioskQueueSearchResult> {
+  const query = new URLSearchParams();
+  if (q != null) query.set("q", q);
+  if (limit != null) query.set("limit", String(limit));
+  const suffix = query.size > 0 ? `?${query.toString()}` : "";
+
+  return kioskFetcher<KioskQueueSearchResult>(
+    `${KIOSK_WORKSTATIONS_BASE}/${workstationId}/queue/search${suffix}`,
+    {
+      method: "GET",
+    }
+  );
+}
+
+/** POST /kiosk/workstations/{workstationId}/queue/jobs/filter */
+export function filterKioskQueueJobs({
+  workstationId,
+  jobIds,
+}: FilterKioskQueueJobsParams): Promise<KioskQueueFilteredStepsResult> {
+  return kioskFetcher<KioskQueueFilteredStepsResult>(
+    `${KIOSK_WORKSTATIONS_BASE}/${workstationId}/queue/jobs/filter`,
+    {
+      method: "POST",
+      body: JSON.stringify({ jobIds }),
+    }
+  );
+}

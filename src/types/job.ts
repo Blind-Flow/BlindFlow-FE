@@ -110,7 +110,7 @@ export interface OfficeJobListRequest {
   category?: string;
   /** URGENT | NORMAL | LOW — 대소문자 무시, 그 외는 서버에서 무시 */
   priority?: string;
-  /** jobNo, remarks 부분 일치(대소문자 무시) */
+  /** jobNo·비고·고객 코드·고객명 등 통합 키워드(대소문자 무시; BE 스펙 기준) */
   keyword?: string;
   bayNumber?: number;
   dueStartDate?: string; // yyyy-MM-dd

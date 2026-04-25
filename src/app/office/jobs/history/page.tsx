@@ -8,13 +8,13 @@ export default function JobHistoryPage() {
           Job History
         </h1>
         <p className="text-sm text-slate-500">
-          View all changes across jobs. Click an item to open that job&apos;s history by Job ID.
+          View all changes across jobs. Click a row to open that order&apos;s history by Job No.
         </p>
       </div>
 
       <JobHistoryTablePanel
         showChangedByFilter
-        showJobIdFilter
+        showJobNoFilter
         enableItemNavigation
         pageSize={20}
         showPagination

@@ -716,9 +716,9 @@ export default function JobDetailPage() {
                   History
                 </h2>
                 <JobHistoryTablePanel
-                  jobId={job.jobId}
+                  jobNo={job.jobNo}
                   showChangedByFilter
-                  showJobIdFilter={false}
+                  showJobNoFilter={false}
                   enableItemNavigation={false}
                   pageSize={20}
                   showPagination

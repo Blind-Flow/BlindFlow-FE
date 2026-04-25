@@ -53,8 +53,8 @@ function normalizePageToSlice<T>(raw: JobHistoryPageLike<T>): SliceDto<T> {
 function buildHistoryQuery(params?: JobHistoryTimelineQueryDto): string {
   const searchParams = new URLSearchParams();
 
-  if (params?.jobId != null && Number.isFinite(params.jobId)) {
-    searchParams.set("jobId", String(params.jobId));
+  if (params?.jobNo != null && params.jobNo.trim() !== "") {
+    searchParams.set("jobNo", params.jobNo.trim());
   }
   if (params?.changedBy != null && params.changedBy.trim() !== "") {
     searchParams.set("changedBy", params.changedBy.trim());

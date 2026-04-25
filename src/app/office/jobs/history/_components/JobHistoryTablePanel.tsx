@@ -1,21 +1,29 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown, ChevronUp, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Loader2, X } from "lucide-react";
 import { getJobHistory } from "@/lib/api/jobHistory";
+import { getJobs } from "@/lib/api/jobs";
 import type {
   JobHistoryTimelineItemDto,
   JobHistoryTimelineQueryDto,
 } from "@/types/jobHistory";
+import type { JobSummaryResponse } from "@/types/job";
+
+type JobHistoryJobPick = {
+  jobId: number;
+  jobNo: string;
+  clientName: string;
+};
 
 type Props = {
-  /** 특정 Job만 조회할 때 — GET `jobId` 쿼리 */
-  jobId?: number;
+  /** 특정 주문만 조회할 때 — GET `jobNo` 쿼리 */
+  jobNo?: string;
   showChangedByFilter?: boolean;
-  /** 전체 페이지에서 Job ID 검색 필터 */
-  showJobIdFilter?: boolean;
-  /** row 클릭 시 `/office/jobs/history/{jobId}` 로 이동 */
+  /** 전체 페이지에서 주문번호(Job No) 검색 필터 */
+  showJobNoFilter?: boolean;
+  /** row 클릭 시 `/office/jobs/history/{jobNo}` 로 이동 */
   enableItemNavigation?: boolean;
   pageSize?: number;
   showPagination?: boolean;
@@ -80,23 +88,10 @@ function getChangedFromTo(item: JobHistoryTimelineItemDto): { from: string; to: 
   };
 }
 
-function getSafeFirstLine(s: string | null): string {
-  if (s == null) return "—";
-  const oneLine = s.split(/\r?\n/)[0];
-  return collapseWhitespace(oneLine);
-}
-
-function parseJobIdFilterInput(v: string): number | undefined {
-  const t = v.trim();
-  if (!/^\d+$/.test(t)) return undefined;
-  const n = parseInt(t, 10);
-  return Number.isFinite(n) ? n : undefined;
-}
-
 export default function JobHistoryTablePanel({
-  jobId: fixedJobId,
+  jobNo: fixedJobNo,
   showChangedByFilter = false,
-  showJobIdFilter = false,
+  showJobNoFilter = false,
   enableItemNavigation = false,
   pageSize = DEFAULT_PAGE_SIZE,
   showPagination = true,
@@ -106,9 +101,16 @@ export default function JobHistoryTablePanel({
 
   const [page, setPage] = useState(0);
   const [changedAtSortDir, setChangedAtSortDir] = useState<"desc" | "asc">("desc");
-  const [searchDraft, setSearchDraft] = useState("");
+  const [changedByDraft, setChangedByDraft] = useState("");
   const [changedByApplied, setChangedByApplied] = useState<string | undefined>(undefined);
-  const [jobIdApplied, setJobIdApplied] = useState<number | undefined>(undefined);
+  /** Job List의 Client 필터와 같은 패턴: 검색 후 선택 → history `jobNo` 쿼리 */
+  const [jobPick, setJobPick] = useState<JobHistoryJobPick | null>(null);
+  const [jobSearchOpen, setJobSearchOpen] = useState(false);
+  const [jobSearchQuery, setJobSearchQuery] = useState("");
+  const [jobSearchResults, setJobSearchResults] = useState<JobSummaryResponse[]>([]);
+  const [jobSearchLoading, setJobSearchLoading] = useState(false);
+  const jobFilterRef = useRef<HTMLDivElement>(null);
+  const jobSearchInputRef = useRef<HTMLInputElement>(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -125,33 +127,71 @@ export default function JobHistoryTablePanel({
   useEffect(() => {
     if (!showChangedByFilter) {
       setChangedByApplied(undefined);
+      setChangedByDraft("");
     }
   }, [showChangedByFilter]);
 
   useEffect(() => {
-    if (fixedJobId != null || !showJobIdFilter) {
-      setJobIdApplied(undefined);
-      return;
+    if (!showJobNoFilter) {
+      setJobPick(null);
+      setJobSearchOpen(false);
+      setJobSearchQuery("");
+      setJobSearchResults([]);
     }
-    setPage(0);
-  }, [fixedJobId, showJobIdFilter]);
+  }, [showJobNoFilter]);
 
   useEffect(() => {
-    if (!showJobIdFilter) {
-      setJobIdApplied(undefined);
-    }
-  }, [showJobIdFilter]);
+    if (!jobSearchOpen || !showJobNoFilter) return;
+    const t = setTimeout(() => {
+      const q = jobSearchQuery.trim();
+      setJobSearchLoading(true);
+      getJobs({
+        page: 0,
+        size: 25,
+        keyword: q || undefined,
+      })
+        .then((res) => setJobSearchResults(res.content ?? []))
+        .catch(() => setJobSearchResults([]))
+        .finally(() => setJobSearchLoading(false));
+    }, 320);
+    return () => clearTimeout(t);
+  }, [jobSearchQuery, jobSearchOpen, showJobNoFilter]);
+
+  useEffect(() => {
+    if (!jobSearchOpen) return;
+    const handle = (e: MouseEvent) => {
+      if (
+        jobFilterRef.current &&
+        !jobFilterRef.current.contains(e.target as Node)
+      ) {
+        setJobSearchOpen(false);
+        setJobSearchQuery("");
+      }
+    };
+    document.addEventListener("mousedown", handle);
+    return () => document.removeEventListener("mousedown", handle);
+  }, [jobSearchOpen]);
+
+  useEffect(() => {
+    if (!jobSearchOpen) return;
+    const id = requestAnimationFrame(() => jobSearchInputRef.current?.focus());
+    return () => cancelAnimationFrame(id);
+  }, [jobSearchOpen]);
+
+  const fixedJobNoTrim = fixedJobNo?.trim() ?? "";
 
   const query = useMemo<JobHistoryTimelineQueryDto>(() => {
-    const effectiveJobId = fixedJobId != null ? fixedJobId : jobIdApplied;
+    const picked = jobPick?.jobNo.trim();
+    const effectiveJobNo =
+      fixedJobNoTrim !== "" ? fixedJobNoTrim : picked ? picked : undefined;
     return {
-      jobId: effectiveJobId,
+      jobNo: effectiveJobNo,
       changedBy: changedByApplied,
       page,
       size: pageSize,
       sort: `changedAt,${changedAtSortDir}`,
     };
-  }, [changedAtSortDir, changedByApplied, fixedJobId, jobIdApplied, page, pageSize]);
+  }, [changedAtSortDir, changedByApplied, fixedJobNoTrim, jobPick, page, pageSize]);
 
   useEffect(() => {
     let cancelled = false;
@@ -185,46 +225,21 @@ export default function JobHistoryTablePanel({
   }, [query]);
 
   const applyFilters = () => {
+    if (!showChangedByFilter) return;
     setPage(0);
-    const v = searchDraft.trim();
-    if (!v) {
-      setChangedByApplied(undefined);
-      setJobIdApplied(undefined);
-      return;
-    }
-
-    const onlyChangedBy = showChangedByFilter && !showJobIdFilter;
-    const onlyJobId = showJobIdFilter && !showChangedByFilter;
-    const both = showChangedByFilter && showJobIdFilter;
-    const parsedId = parseJobIdFilterInput(v);
-
-    if (onlyChangedBy) {
-      setChangedByApplied(v);
-      setJobIdApplied(undefined);
-      return;
-    }
-
-    if (onlyJobId) {
-      setJobIdApplied(parsedId);
-      setChangedByApplied(undefined);
-      return;
-    }
-
-    if (both) {
-      if (parsedId != null) {
-        setJobIdApplied(parsedId);
-        setChangedByApplied(undefined);
-      } else {
-        setChangedByApplied(v);
-        setJobIdApplied(undefined);
-      }
-    }
+    const v = changedByDraft.trim();
+    setChangedByApplied(v || undefined);
   };
 
   const onRowClick = (item: JobHistoryTimelineItemDto) => {
     if (enableItemNavigation) {
-      router.push(`/office/jobs/history/${item.jobId}`);
-      return;
+      const path = item.jobNo?.trim()
+        ? `/office/jobs/history/${encodeURIComponent(item.jobNo.trim())}`
+        : null;
+      if (path) {
+        router.push(path);
+        return;
+      }
     }
     setSelectedItem(item);
   };
@@ -241,37 +256,151 @@ export default function JobHistoryTablePanel({
 
   return (
     <div className="space-y-3">
-      {fixedJobId == null && (showChangedByFilter || showJobIdFilter) && (
-        <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex min-w-[240px] flex-1 flex-col gap-1">
-            <p className="text-xs font-medium text-slate-600">
-              {showChangedByFilter && showJobIdFilter
-                ? "Search (Changed by / Job ID)"
+      {fixedJobNoTrim === "" && (showChangedByFilter || showJobNoFilter) && (
+        <div className="w-full max-w-3xl rounded-xl border border-slate-200 bg-white p-4">
+          <div
+            className={
+              showChangedByFilter && showJobNoFilter
+                ? "grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-stretch sm:gap-4"
                 : showChangedByFilter
-                  ? "Changed by"
-                  : "Job ID"}
-            </p>
-            <input
-              type="text"
-              value={searchDraft}
-              onChange={(e) => setSearchDraft(e.target.value)}
-              placeholder={
-                showChangedByFilter && showJobIdFilter
-                  ? "e.g. Jane or 42"
-                  : showChangedByFilter
-                    ? "e.g. Jane"
-                    : "e.g. 42"
-              }
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
-            />
-          </div>
-          <button
-            type="button"
-            onClick={applyFilters}
-            className="inline-flex items-center justify-center rounded-lg bg-[#0070ba] px-4 py-2 text-sm font-medium text-white hover:bg-[#005ea6]"
+                  ? "grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-stretch sm:gap-4"
+                  : "grid grid-cols-1 gap-3"
+            }
           >
-            Apply
-          </button>
+          {showChangedByFilter && (
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className="text-xs font-medium text-slate-600">Changed by</p>
+              <input
+                type="text"
+                value={changedByDraft}
+                onChange={(e) => setChangedByDraft(e.target.value)}
+                placeholder="e.g. Jane"
+                className="min-h-[38px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
+              />
+            </div>
+          )}
+          {showJobNoFilter && (
+            <div
+              ref={jobFilterRef}
+              className="relative flex min-w-0 flex-col gap-1"
+            >
+              <p className="text-xs font-medium text-slate-600">Job</p>
+              <div className="flex items-stretch gap-2">
+                <button
+                  type="button"
+                  aria-expanded={jobSearchOpen}
+                  aria-haspopup="listbox"
+                  onClick={() => setJobSearchOpen((o) => !o)}
+                  className="flex min-h-[38px] flex-1 items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+                >
+                  <span
+                    className={
+                      jobPick ? "truncate font-medium" : "text-slate-400"
+                    }
+                  >
+                    {jobPick
+                      ? `${jobPick.jobNo} — ${jobPick.clientName}`
+                      : "All jobs"}
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${jobSearchOpen ? "rotate-180" : ""}`}
+                    aria-hidden
+                  />
+                </button>
+                {jobPick ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setJobPick(null);
+                      setJobSearchQuery("");
+                      setJobSearchOpen(false);
+                      setPage(0);
+                    }}
+                    className="inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white px-2 text-slate-500 hover:bg-slate-50 hover:text-slate-700"
+                    aria-label="Clear job filter"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                ) : null}
+              </div>
+              {jobSearchOpen && (
+                <div className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden rounded-lg border border-slate-300 bg-white shadow-lg">
+                  <div className="border-b border-slate-100 p-1.5">
+                    <input
+                      ref={jobSearchInputRef}
+                      type="search"
+                      value={jobSearchQuery}
+                      onChange={(e) => setJobSearchQuery(e.target.value)}
+                      placeholder="Job no., client, remarks…"
+                      autoComplete="off"
+                      aria-controls="job-history-job-results"
+                      className="w-full rounded-md border border-slate-200 px-2 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+                    />
+                  </div>
+                  <ul
+                    id="job-history-job-results"
+                    role="listbox"
+                    aria-label="Jobs"
+                    className="max-h-48 overflow-y-auto py-1"
+                  >
+                    {jobSearchLoading ? (
+                      <li className="flex items-center justify-center gap-2 px-3 py-4 text-sm text-slate-500">
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                        Searching…
+                      </li>
+                    ) : jobSearchResults.length === 0 ? (
+                      <li className="px-3 py-3 text-sm text-slate-500">
+                        No jobs match. Try another search.
+                      </li>
+                    ) : (
+                      jobSearchResults.map((j) => (
+                        <li key={j.jobId} role="presentation">
+                          <button
+                            type="button"
+                            role="option"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setJobPick({
+                                jobId: j.jobId,
+                                jobNo: j.jobNo,
+                                clientName: j.clientName,
+                              });
+                              setJobSearchQuery("");
+                              setJobSearchOpen(false);
+                              setPage(0);
+                            }}
+                            className="flex w-full flex-col px-3 py-2 text-left text-sm hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
+                          >
+                            <span className="font-medium text-slate-900">
+                              {j.jobNo?.trim() ? j.jobNo : `Job #${j.jobId}`}
+                            </span>
+                            <span className="truncate text-xs text-slate-600">
+                              {j.clientName}
+                            </span>
+                          </button>
+                        </li>
+                      ))
+                    )}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+          {showChangedByFilter && (
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className="text-xs font-medium text-slate-600 opacity-0" aria-hidden>
+                Apply
+              </p>
+              <button
+                type="button"
+                onClick={applyFilters}
+                className="inline-flex min-h-[38px] min-w-[100px] shrink-0 items-center justify-center self-start rounded-lg bg-[#0070ba] px-4 text-sm font-medium text-white hover:bg-[#005ea6] sm:self-auto"
+              >
+                Apply
+              </button>
+            </div>
+          )}
+          </div>
         </div>
       )}
 

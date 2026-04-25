@@ -9,13 +9,13 @@ import type {
 } from "@/types/jobHistory";
 
 type Props = {
-  /** 특정 Job만 조회 — GET `jobId` 쿼리 */
-  jobId?: number;
+  /** 특정 주문만 조회 — GET `jobNo` 쿼리 */
+  jobNo?: string;
 
   // 전체 페이지에서 changedBy 입력 UI를 노출할지 여부
   showChangedByFilter?: boolean;
 
-  // 전체 페이지에서 아이템 클릭 시 /office/jobs/history/[jobId]로 이동할지 여부
+  // 전체 페이지에서 아이템 클릭 시 /office/jobs/history/[jobNo]로 이동할지 여부
   enableItemNavigation?: boolean;
 
   // 기본 size (1차는 20 고정으로 운용)
@@ -68,7 +68,7 @@ function getEventBadgeStyle(eventType: JobHistoryTimelineItemDto["eventType"]): 
 }
 
 export default function JobHistoryTimelinePanel({
-  jobId: fixedJobId,
+  jobNo: fixedJobNo,
   showChangedByFilter = false,
   enableItemNavigation = false,
   pageSize = DEFAULT_PAGE_SIZE,
@@ -88,7 +88,7 @@ export default function JobHistoryTimelinePanel({
     number: number;
   } | null>(null);
 
-  // 전체 페이지에서만 changedBy를 필터로 적용 (jobId 페이지는 기본적으로 숨김)
+  // 전체 페이지에서만 changedBy를 필터로 적용 (단일 주문 페이지는 기본적으로 숨김)
   useEffect(() => {
     if (!showChangedByFilter) {
       setChangedByDraft("");
@@ -98,14 +98,15 @@ export default function JobHistoryTimelinePanel({
   }, [showChangedByFilter]);
 
   const query = useMemo<JobHistoryTimelineQueryDto>(() => {
+    const jn = fixedJobNo?.trim();
     return {
-      jobId: fixedJobId,
+      jobNo: jn ? jn : undefined,
       changedBy: changedByApplied,
       page,
       size: pageSize,
       sort: "changedAt,desc",
     };
-  }, [changedByApplied, fixedJobId, page, pageSize]);
+  }, [changedByApplied, fixedJobNo, page, pageSize]);
 
   useEffect(() => {
     let cancelled = false;
@@ -277,11 +278,18 @@ export default function JobHistoryTimelinePanel({
             const cardClass =
               "w-full rounded-xl border-2 border-slate-300 bg-white p-4 text-left transition-colors hover:bg-slate-50";
 
+            const historyPath = item.jobNo?.trim()
+              ? `/office/jobs/history/${encodeURIComponent(item.jobNo.trim())}`
+              : null;
+
             return clickable ? (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => router.push(`/office/jobs/history/${item.jobId}`)}
+                onClick={() => {
+                  if (historyPath) router.push(historyPath);
+                }}
+                disabled={!historyPath}
                 className={cardClass}
               >
                 {content}

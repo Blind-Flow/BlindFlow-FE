@@ -54,7 +54,8 @@ export default function OfficeJobsListPage() {
   const { openManageCategories } = useOfficeCategoryModal();
   const [page, setPage] = useState(0);
   const [sortBy, setSortBy] = useState<OfficeJobListSortBy>("priority");
-  const [sortDir, setSortDir] = useState<SortDir>("desc");
+  /** 대시보드 기본: 긴급(1) → 일반(2) → 낮음(3) — BE sortBy=priority, sortDir=ASC */
+  const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [priorityFilter, setPriorityFilter] = useState<string>("");
   const [categoryFilter, setCategoryFilter] = useState<string>("");
@@ -174,7 +175,7 @@ export default function OfficeJobsListPage() {
       setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     } else {
       setSortBy(field);
-      setSortDir("desc");
+      setSortDir(field === "priority" ? "asc" : "desc");
     }
     setPage(0);
   };

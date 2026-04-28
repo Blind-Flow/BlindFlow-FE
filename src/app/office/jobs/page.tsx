@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -73,7 +73,7 @@ function activeCategoriesSorted(list: CategoryResponse[]) {
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
-export default function OfficeJobsListPage() {
+function OfficeJobsListPageContent() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -1092,5 +1092,19 @@ export default function OfficeJobsListPage() {
         </div>
       ) : null}
     </div>
+  );
+}
+
+export default function OfficeJobsListPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-[240px] items-center justify-center">
+          <p className="text-slate-500">Loading...</p>
+        </div>
+      }
+    >
+      <OfficeJobsListPageContent />
+    </Suspense>
   );
 }

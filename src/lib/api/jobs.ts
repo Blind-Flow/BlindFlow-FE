@@ -18,6 +18,10 @@ import type {
   JobShipFromHoldRequest,
   JobRemakeRequest,
   JobStatusActionResponse,
+  JobReviewApproveBatchRequest,
+  JobReviewApproveBatchResponse,
+  JobReviewRejectRequest,
+  JobReviewRejectResponse,
   JobFileAttachment,
   JobFileUploadPresignRequest,
   JobFileUploadPresignResponse,
@@ -147,6 +151,27 @@ export function remakeJob(
   body: JobRemakeRequest
 ): Promise<JobStatusActionResponse> {
   return officeFetcher<JobStatusActionResponse>(`${BASE}/${jobId}/remake`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export function approveJobsReviewBatch(
+  body: JobReviewApproveBatchRequest
+): Promise<JobReviewApproveBatchResponse> {
+  return officeFetcher<JobReviewApproveBatchResponse>(`${BASE}/review/approve-batch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export function rejectJobReview(
+  jobId: number,
+  body: JobReviewRejectRequest
+): Promise<JobReviewRejectResponse> {
+  return officeFetcher<JobReviewRejectResponse>(`${BASE}/${jobId}/review/reject`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

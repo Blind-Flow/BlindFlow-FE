@@ -28,17 +28,23 @@ export class OfficeApiError extends Error {
   readonly httpStatus: number;
 
   readonly fieldErrors: Record<string, string> | null;
+  readonly result: unknown;
 
   constructor(
     code: string,
     message: string,
-    meta?: { httpStatus?: number; fieldErrors?: Record<string, string> | null }
+    meta?: {
+      httpStatus?: number;
+      fieldErrors?: Record<string, string> | null;
+      result?: unknown;
+    }
   ) {
     super(message);
     this.name = 'OfficeApiError';
     this.code = code;
     this.httpStatus = meta?.httpStatus ?? 0;
     this.fieldErrors = meta?.fieldErrors ?? null;
+    this.result = meta?.result ?? null;
   }
 }
 
@@ -62,6 +68,7 @@ export async function officeFetcher<T>(
       httpStatus: status,
       // 400 @Valid만 result에 Map; 그 외 실패는 보통 result null
       fieldErrors: status === 400 ? fieldErrorsFromBaseResult(data.result) : null,
+      result: data.result,
     });
   }
   return data.result as T;

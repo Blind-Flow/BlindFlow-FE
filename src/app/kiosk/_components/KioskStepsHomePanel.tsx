@@ -10,8 +10,10 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
+import { KioskJobStatusBadge } from "@/app/kiosk/_components/KioskJobStatusBadge";
 import { KioskStepStatusBadge } from "@/app/kiosk/_components/KioskStepStatusBadge";
 import { getKioskPriorityDisplay } from "@/app/kiosk/_constants/kioskPriority";
+import { getKioskMe } from "@/lib/api/kioskMe";
 import {
   filterKioskQueueJobs,
   getKioskSteps,
@@ -41,7 +43,7 @@ const KIOSK_TASK_LIST_OUTER = "flex min-w-0 w-full items-center gap-x-3";
 
 /** Priority ↔ Status ↔ Job no. ↔ Step */
 const KIOSK_TASK_LIST_MAIN_FIVE =
-  "grid min-w-0 flex-1 grid-cols-[5.75rem_7.5rem_6.5rem_minmax(0,1fr)] gap-x-10 items-center";
+  "grid min-w-0 flex-1 grid-cols-[5.75rem_7.5rem_9rem_6.5rem_minmax(0,1fr)] gap-x-6 items-center";
 
 function isKioskApiError(e: unknown): e is KioskApiError {
   return e instanceof KioskApiError;
@@ -61,6 +63,7 @@ export function KioskStepsHomePanel() {
   const [data, setData] = useState<KioskStepsPageResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [workstationName, setWorkstationName] = useState<string | null>(null);
   const [listMode, setListMode] = useState<KioskListMode>("assigned");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchMatches, setSearchMatches] = useState<KioskQueueSearchMatch[]>(
@@ -96,8 +99,12 @@ export function KioskStepsHomePanel() {
     setLoading(true);
     setError(null);
     try {
-      const res = await getKioskSteps({ page, size: PAGE_SIZE });
+      const [res, me] = await Promise.all([
+        getKioskSteps({ page, size: PAGE_SIZE }),
+        getKioskMe().catch(() => null),
+      ]);
       setData(res);
+      setWorkstationName(me?.workstationName?.trim() || null);
     } catch (e) {
       setData(null);
       if (isKioskApiError(e)) {
@@ -278,6 +285,12 @@ export function KioskStepsHomePanel() {
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 md:text-3xl">
             Tasks
           </h1>
+          {workstationName ? (
+            <p className="mt-1 text-base text-slate-600 md:text-lg">
+              Workstation:{" "}
+              <span className="font-medium text-slate-800">{workstationName}</span>
+            </p>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-3">
           <button
@@ -462,7 +475,8 @@ export function KioskStepsHomePanel() {
               <span className="w-8 shrink-0 tabular-nums">#</span>
               <div className={KIOSK_TASK_LIST_MAIN_FIVE}>
                 <span>Priority</span>
-                <span>Status</span>
+                <span>Step status</span>
+                <span>Job status</span>
                 <span>Job no.</span>
                 <span className="min-w-0">Step</span>
               </div>
@@ -540,15 +554,22 @@ function KioskStepRow({
   rowNumber: number;
 }) {
   const priority = getKioskPriorityDisplay(row.priority);
+  const isJobOnHold = row.jobStatus.trim().toUpperCase() === "HOLD";
 
   return (
     <li>
       <Link
         href={`/kiosk/steps/${row.stepId}`}
-        className={`${KIOSK_TASK_LIST_OUTER} min-h-[4rem] px-4 py-2.5 text-base transition hover:bg-slate-50/90 md:min-h-[4.5rem] md:px-5 md:py-3 md:text-lg`}
+        className={`${KIOSK_TASK_LIST_OUTER} min-h-[4rem] px-4 py-2.5 text-base transition md:min-h-[4.5rem] md:px-5 md:py-3 md:text-lg ${
+          isJobOnHold
+            ? "bg-rose-50/70 hover:bg-rose-100/70"
+            : "hover:bg-slate-50/90"
+        }`}
       >
         <span
-          className="w-8 shrink-0 tabular-nums text-slate-600"
+          className={`w-8 shrink-0 tabular-nums ${
+            isJobOnHold ? "text-rose-700" : "text-slate-600"
+          }`}
           aria-label={`Row ${rowNumber}`}
         >
           {rowNumber}
@@ -562,6 +583,9 @@ function KioskStepRow({
           </span>
           <span className="min-w-0 shrink-0">
             <KioskStepStatusBadge status={row.stepStatus} />
+          </span>
+          <span className="min-w-0 shrink-0">
+            <KioskJobStatusBadge status={row.jobStatus} />
           </span>
           <span className="min-w-0 truncate font-semibold text-slate-900">
             {row.jobNo}

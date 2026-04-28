@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Plus,
   Briefcase,
@@ -14,35 +15,57 @@ import {
   ExternalLink,
   Loader2,
   X,
+  Check,
 } from "lucide-react";
-import { getJobs } from "@/lib/api/jobs";
+import {
+  approveJobsReviewBatch,
+  getJob,
+  getJobs,
+  rejectJobReview,
+} from "@/lib/api/jobs";
+import { OfficeApiError } from "@/lib/api/office";
 import { getCategoryList } from "@/lib/api/categories";
 import { searchClients } from "@/lib/api/clients";
 import type { JobSummaryResponse, OfficeJobListSortBy } from "@/types/job";
 import type { CategoryResponse } from "@/types/category";
 import type { ClientResponse } from "@/types/client";
 import {
-  OFFICE_JOB_STATUS_VALUES,
   OFFICE_JOB_STATUS_LABEL,
   JOB_LIST_PRIORITY_FILTER,
   formatJobListPriority,
   isUrgentJobListPriority,
 } from "@/constants/job";
+import {
+  OFFICE_JOBS_ACTIVE_STATUSES,
+  OFFICE_JOBS_QUEUE_KEYS,
+  OFFICE_JOBS_QUEUE_LABEL_BY_KEY,
+  OFFICE_JOBS_QUEUE_STATUS_BY_KEY,
+  type OfficeJobsQueueKey,
+  parseOfficeJobsQueueKey,
+} from "@/constants/officeJobsQueue";
 import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryModalContext";
 
 const PAGE_SIZE = 20;
 type SortDir = "asc" | "desc";
-
-const STATUS_OPTIONS = OFFICE_JOB_STATUS_VALUES.map((value) => ({
-  value,
-  label: OFFICE_JOB_STATUS_LABEL[value],
-}));
+const REVIEW_REJECT_REASON_TYPE = "REVIEW_REJECT";
+const REVIEW_APPROVE_CONFLICT_CODE = "JOB409_BATCH_REVIEW_APPROVE";
 
 const PRIORITY_OPTIONS: { value: string; label: string }[] = [
   { value: JOB_LIST_PRIORITY_FILTER.URGENT, label: "Urgent" },
   { value: JOB_LIST_PRIORITY_FILTER.NORMAL, label: "Normal" },
   { value: JOB_LIST_PRIORITY_FILTER.LOW, label: "Low" },
 ];
+const ALL_ACTIVE_STATUS_OPTIONS = OFFICE_JOBS_ACTIVE_STATUSES.map((status) => ({
+  value: status,
+  label: OFFICE_JOB_STATUS_LABEL[status],
+}));
+
+function getOfficeJobStatusBadgeClass(status: string): string {
+  if (status.trim().toUpperCase() === "IN_PROGRESS") {
+    return "bg-amber-100 text-amber-950 ring-1 ring-inset ring-amber-200/90";
+  }
+  return "bg-slate-100 text-slate-700";
+}
 
 function activeCategoriesSorted(list: CategoryResponse[]) {
   return list
@@ -51,6 +74,9 @@ function activeCategoriesSorted(list: CategoryResponse[]) {
 }
 
 export default function OfficeJobsListPage() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { openManageCategories } = useOfficeCategoryModal();
   const [page, setPage] = useState(0);
   const [sortBy, setSortBy] = useState<OfficeJobListSortBy>("priority");
@@ -86,8 +112,53 @@ export default function OfficeJobsListPage() {
   const [categoryOptions, setCategoryOptions] = useState<CategoryResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [queueCounts, setQueueCounts] = useState<
+    Partial<Record<OfficeJobsQueueKey, number>>
+  >({});
+  const [queueCountsLoading, setQueueCountsLoading] = useState(true);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [selectedJobIds, setSelectedJobIds] = useState<number[]>([]);
+  const [isBatchApproving, setIsBatchApproving] = useState(false);
+  const [rejectTargetJob, setRejectTargetJob] = useState<JobSummaryResponse | null>(
+    null
+  );
+  const [rejectReasonDetail, setRejectReasonDetail] = useState("");
+  const [isRejectSubmitting, setIsRejectSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    tone: "success" | "error";
+    message: string;
+    failedJobIds?: number[];
+  } | null>(null);
 
   const sortDirParam = sortDir === "asc" ? "ASC" : "DESC";
+  const queueParam = searchParams.get("queue");
+  const activeQueue = parseOfficeJobsQueueKey(queueParam);
+  const isReviewQueue = activeQueue === "review";
+  const isAllActiveQueue = activeQueue === "all_active";
+  const activeStatusFilter = isAllActiveQueue ? statusFilter : "";
+  const selectedStatuses = useMemo(
+    () =>
+      isAllActiveQueue
+        ? activeStatusFilter
+          ? [activeStatusFilter]
+          : OFFICE_JOBS_ACTIVE_STATUSES
+        : [OFFICE_JOBS_QUEUE_STATUS_BY_KEY[activeQueue]],
+    [activeQueue, activeStatusFilter, isAllActiveQueue]
+  );
+
+  useEffect(() => {
+    if (queueParam === activeQueue) return;
+    const next = new URLSearchParams(searchParams.toString());
+    next.set("queue", activeQueue);
+    router.replace(`${pathname}?${next.toString()}`);
+  }, [activeQueue, pathname, queueParam, router, searchParams]);
+
+  useEffect(() => {
+    if (!isAllActiveQueue && statusFilter) {
+      setStatusFilter("");
+      setPage(0);
+    }
+  }, [isAllActiveQueue, statusFilter]);
 
   useEffect(() => {
     getCategoryList()
@@ -138,7 +209,7 @@ export default function OfficeJobsListPage() {
       size: PAGE_SIZE,
       sortBy,
       sortDir: sortDirParam,
-      status: statusFilter ? [statusFilter] : undefined,
+      status: selectedStatuses,
       priority: priorityFilter || undefined,
       category: categoryFilter !== "" ? categoryFilter : undefined,
       keyword: appliedKeyword.trim() || undefined,
@@ -163,12 +234,208 @@ export default function OfficeJobsListPage() {
     page,
     sortBy,
     sortDir,
-    statusFilter,
+    selectedStatuses,
     priorityFilter,
     categoryFilter,
     appliedKeyword,
     listClientFilter?.clientId,
+    reloadNonce,
   ]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setQueueCountsLoading(true);
+    Promise.allSettled(
+      OFFICE_JOBS_QUEUE_KEYS.map(async (queueKey) => {
+        const res = await getJobs({
+          page: 0,
+          size: 1,
+          status:
+            queueKey === "all_active"
+              ? OFFICE_JOBS_ACTIVE_STATUSES
+              : [OFFICE_JOBS_QUEUE_STATUS_BY_KEY[queueKey]],
+          priority: priorityFilter || undefined,
+          category: categoryFilter !== "" ? categoryFilter : undefined,
+          keyword: appliedKeyword.trim() || undefined,
+          clientId: listClientFilter?.clientId,
+        });
+        return { queueKey, total: res.totalElements };
+      })
+    )
+      .then((results) => {
+        if (cancelled) return;
+        const next: Partial<Record<OfficeJobsQueueKey, number>> = {};
+        results.forEach((result) => {
+          if (result.status !== "fulfilled") return;
+          next[result.value.queueKey] = result.value.total;
+        });
+        setQueueCounts(next);
+      })
+      .finally(() => {
+        if (!cancelled) setQueueCountsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    priorityFilter,
+    categoryFilter,
+    appliedKeyword,
+    listClientFilter?.clientId,
+    reloadNonce,
+  ]);
+
+  const content = data?.content ?? [];
+  const totalPages = data?.totalPages ?? 1;
+  const totalElements = data?.totalElements ?? 0;
+  const start = data ? data.number * data.size + 1 : 0;
+  const end = data
+    ? Math.min((data.number + 1) * data.size, data.totalElements)
+    : 0;
+
+  useEffect(() => {
+    setSelectedJobIds([]);
+  }, [content.length, page, isReviewQueue, activeQueue]);
+
+  const triggerReload = () => setReloadNonce((prev) => prev + 1);
+
+  const selectedIdSet = useMemo(() => new Set(selectedJobIds), [selectedJobIds]);
+  const selectedJobsOnPage = useMemo(
+    () => content.filter((job) => selectedIdSet.has(job.jobId)),
+    [content, selectedIdSet]
+  );
+  const isAllSelectedOnPage =
+    isReviewQueue &&
+    content.length > 0 &&
+    content.every((job) => selectedIdSet.has(job.jobId));
+
+  const parseFailedJobIds = (value: unknown): number[] => {
+    if (!value || typeof value !== "object") return [];
+    const failed = (value as { failedJobIds?: unknown }).failedJobIds;
+    if (!Array.isArray(failed)) return [];
+    return failed
+      .map((id) => Number(id))
+      .filter((id) => Number.isInteger(id) && id > 0);
+  };
+
+  const resolveExpectedUpdatedAt = async (job: JobSummaryResponse) => {
+    if (job.updatedAt && job.updatedAt.trim()) return job.updatedAt;
+    const latest = await getJob(job.jobId);
+    if (!latest.updatedAt?.trim()) {
+      throw new Error("Unable to resolve expectedUpdatedAt.");
+    }
+    return latest.updatedAt;
+  };
+
+  const toggleSelectOne = (jobId: number) => {
+    setSelectedJobIds((prev) =>
+      prev.includes(jobId) ? prev.filter((id) => id !== jobId) : [...prev, jobId]
+    );
+  };
+
+  const toggleSelectAllOnPage = () => {
+    if (isAllSelectedOnPage) {
+      setSelectedJobIds([]);
+      return;
+    }
+    setSelectedJobIds(content.map((job) => job.jobId));
+  };
+
+  const handleApproveSelected = async () => {
+    if (!isReviewQueue || selectedJobsOnPage.length === 0 || isBatchApproving) return;
+    setFeedback(null);
+    setIsBatchApproving(true);
+    try {
+      const uniqueJobs = Array.from(
+        new Map(selectedJobsOnPage.map((job) => [job.jobId, job])).values()
+      );
+      const items = await Promise.all(
+        uniqueJobs.map(async (job) => ({
+          jobId: job.jobId,
+          expectedUpdatedAt: await resolveExpectedUpdatedAt(job),
+        }))
+      );
+      await approveJobsReviewBatch({ items });
+      setFeedback({
+        tone: "success",
+        message: `${items.length} job(s) approved in review queue.`,
+      });
+      setSelectedJobIds([]);
+      triggerReload();
+    } catch (err) {
+      if (
+        err instanceof OfficeApiError &&
+        err.code === REVIEW_APPROVE_CONFLICT_CODE
+      ) {
+        setFeedback({
+          tone: "error",
+          message: err.message || "Review approve conflict occurred.",
+          failedJobIds: parseFailedJobIds(err.result),
+        });
+      } else {
+        setFeedback({
+          tone: "error",
+          message: err instanceof Error ? err.message : "Failed to approve jobs.",
+        });
+      }
+      triggerReload();
+    } finally {
+      setIsBatchApproving(false);
+    }
+  };
+
+  const openRejectModal = (job: JobSummaryResponse) => {
+    setRejectTargetJob(job);
+    setRejectReasonDetail("");
+    setFeedback(null);
+  };
+
+  const closeRejectModal = () => {
+    if (isRejectSubmitting) return;
+    setRejectTargetJob(null);
+    setRejectReasonDetail("");
+  };
+
+  const handleRejectSubmit = async () => {
+    const target = rejectTargetJob;
+    const reasonDetail = rejectReasonDetail.trim();
+    if (!target || !reasonDetail || isRejectSubmitting) return;
+    setIsRejectSubmitting(true);
+    setFeedback(null);
+    try {
+      const expectedUpdatedAt = await resolveExpectedUpdatedAt(target);
+      await rejectJobReview(target.jobId, {
+        reasonType: REVIEW_REJECT_REASON_TYPE,
+        reasonDetail,
+        expectedUpdatedAt,
+      });
+      setFeedback({
+        tone: "success",
+        message: `Job #${target.jobId} rejected and moved to in progress.`,
+      });
+      setRejectTargetJob(null);
+      setRejectReasonDetail("");
+      setSelectedJobIds((prev) => prev.filter((id) => id !== target.jobId));
+      triggerReload();
+    } catch (err) {
+      setFeedback({
+        tone: "error",
+        message: err instanceof Error ? err.message : "Failed to reject review.",
+      });
+      triggerReload();
+    } finally {
+      setIsRejectSubmitting(false);
+    }
+  };
+
+  const selectQueue = (queueKey: OfficeJobsQueueKey) => {
+    if (queueKey === activeQueue) return;
+    const next = new URLSearchParams(searchParams.toString());
+    next.set("queue", queueKey);
+    router.push(`${pathname}?${next.toString()}`);
+    setPage(0);
+  };
 
   const handleSort = (field: OfficeJobListSortBy) => {
     if (sortBy === field) {
@@ -184,14 +451,6 @@ export default function OfficeJobsListPage() {
     setAppliedKeyword(keyword);
     setPage(0);
   };
-
-  const content = data?.content ?? [];
-  const totalPages = data?.totalPages ?? 1;
-  const totalElements = data?.totalElements ?? 0;
-  const start = data ? data.number * data.size + 1 : 0;
-  const end = data
-    ? Math.min((data.number + 1) * data.size, data.totalElements)
-    : 0;
 
   const SortableTh = ({
     field,
@@ -290,7 +549,42 @@ export default function OfficeJobsListPage() {
         </Link>
       </div>
 
-      {/* Filters — Priority → Status → Client → Category */}
+      <div className="mb-4 flex justify-end">
+        <div
+          role="tablist"
+          aria-label="Jobs queue tabs"
+          className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-1"
+        >
+          {OFFICE_JOBS_QUEUE_KEYS.map((queueKey) => {
+            const isActive = queueKey === activeQueue;
+            const count = queueCounts[queueKey];
+            const countLabel =
+              queueCountsLoading && count == null
+                ? "..."
+                : count == null
+                  ? "-"
+                  : String(count);
+            return (
+              <button
+                key={queueKey}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => selectQueue(queueKey)}
+                className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                  isActive
+                    ? "bg-[#0070ba] text-white"
+                    : "text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                {OFFICE_JOBS_QUEUE_LABEL_BY_KEY[queueKey]} ({countLabel})
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Filters — Priority → Status(All Active) → Client → Category */}
       <div className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
         <div className="min-w-[140px]">
           <label
@@ -316,30 +610,32 @@ export default function OfficeJobsListPage() {
             ))}
           </select>
         </div>
-        <div className="min-w-[120px]">
-          <label
-            htmlFor="filter-status"
-            className="mb-1 block text-xs font-medium text-slate-600"
-          >
-            Status
-          </label>
-          <select
-            id="filter-status"
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-              setPage(0);
-            }}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-          >
-            <option value="">All</option>
-            {STATUS_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        {isAllActiveQueue ? (
+          <div className="min-w-[150px]">
+            <label
+              htmlFor="filter-status"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
+              Status
+            </label>
+            <select
+              id="filter-status"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPage(0);
+              }}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+            >
+              <option value="">All statuses</option>
+              {ALL_ACTIVE_STATUS_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
         <div
           ref={clientFilterRef}
           className="relative min-w-[220px] max-w-[min(100%,280px)]"
@@ -514,12 +810,60 @@ export default function OfficeJobsListPage() {
         </button>
       </div>
 
+      {feedback ? (
+        <div
+          className={`mb-4 rounded-lg border px-4 py-3 text-sm ${
+            feedback.tone === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-red-200 bg-red-50 text-red-800"
+          }`}
+        >
+          <p className="font-medium">{feedback.message}</p>
+          {feedback.failedJobIds && feedback.failedJobIds.length > 0 ? (
+            <p className="mt-1">
+              Failed jobIds: {feedback.failedJobIds.join(", ")}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {isReviewQueue ? (
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+          <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              checked={isAllSelectedOnPage}
+              onChange={toggleSelectAllOnPage}
+              className="h-4 w-4 rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba]"
+              disabled={content.length === 0 || isBatchApproving}
+            />
+            Select all on page
+          </label>
+          <span className="text-sm text-slate-500">
+            {selectedJobsOnPage.length} selected
+          </span>
+          <button
+            type="button"
+            onClick={handleApproveSelected}
+            disabled={selectedJobsOnPage.length === 0 || isBatchApproving}
+            className="inline-flex items-center gap-2 rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:pointer-events-none disabled:opacity-60"
+          >
+            {isBatchApproving ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Check className="h-4 w-4" />
+            )}
+            Approve selected
+          </button>
+        </div>
+      ) : null}
+
       {content.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-12 text-center">
           <Briefcase className="mx-auto h-12 w-12 text-slate-400" />
           <p className="mt-3 font-medium text-slate-700">No jobs yet</p>
           <p className="mt-1 text-sm text-slate-500">
-            {statusFilter ||
+            {activeStatusFilter ||
             priorityFilter ||
             categoryFilter ||
             appliedKeyword ||
@@ -544,6 +888,11 @@ export default function OfficeJobsListPage() {
                   <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">
                     #
                   </th>
+                  {isReviewQueue ? (
+                    <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">
+                      <span className="sr-only">Select</span>
+                    </th>
+                  ) : null}
                   <SortableTh field="priority" label="Priority" />
                   <th className="px-4 py-3 font-medium text-slate-700">
                     Status
@@ -573,11 +922,25 @@ export default function OfficeJobsListPage() {
                 {content.map((job, i) => (
                   <tr
                     key={job.jobId}
-                    className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50"
+                    className={`border-b border-slate-200 last:border-b-0 hover:bg-slate-50 ${
+                      selectedIdSet.has(job.jobId) ? "bg-blue-50/60" : ""
+                    }`}
                   >
                     <td className="w-10 px-2 py-3 text-center text-xs text-slate-500">
                       {page * PAGE_SIZE + i + 1}
                     </td>
+                    {isReviewQueue ? (
+                      <td className="w-10 px-2 py-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={selectedIdSet.has(job.jobId)}
+                          onChange={() => toggleSelectOne(job.jobId)}
+                          className="h-4 w-4 rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba]"
+                          disabled={isBatchApproving}
+                          aria-label={`Select job ${job.jobNo}`}
+                        />
+                      </td>
+                    ) : null}
                     <td className="px-4 py-3">
                       <span
                         className={
@@ -590,7 +953,9 @@ export default function OfficeJobsListPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3">
-                      <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                      <span
+                        className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${getOfficeJobStatusBadgeClass(job.status)}`}
+                      >
                         {job.status}
                       </span>
                     </td>
@@ -619,14 +984,26 @@ export default function OfficeJobsListPage() {
                       {formatProgress(job.progressRate)}
                     </td>
                     <td className="px-4 py-3">
-                      <Link
-                        href={`/office/jobs/${job.jobId}`}
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0070ba]"
-                        title="View detail"
-                      >
-                        <ExternalLink className="h-4 w-4" />
-                        <span className="sr-only sm:not-sr-only">Detail</span>
-                      </Link>
+                      <div className="flex items-center justify-end gap-1">
+                        {isReviewQueue ? (
+                          <button
+                            type="button"
+                            onClick={() => openRejectModal(job)}
+                            className="inline-flex items-center rounded-md border border-red-200 px-2 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                            disabled={isRejectSubmitting}
+                          >
+                            Reject
+                          </button>
+                        ) : null}
+                        <Link
+                          href={`/office/jobs/${job.jobId}`}
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0070ba]"
+                          title="View detail"
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                          <span className="sr-only sm:not-sr-only">Detail</span>
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -667,6 +1044,53 @@ export default function OfficeJobsListPage() {
           )}
         </div>
       )}
+
+      {rejectTargetJob ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-xl">
+            <h2 className="text-lg font-semibold text-slate-900">Reject review</h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Job <span className="font-medium">{rejectTargetJob.jobNo}</span> will
+              move back to in progress.
+            </p>
+            <label className="mt-4 block text-sm font-medium text-slate-700">
+              Reason detail
+            </label>
+            <textarea
+              value={rejectReasonDetail}
+              onChange={(e) => setRejectReasonDetail(e.target.value)}
+              rows={5}
+              maxLength={2000}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+              placeholder="Enter reject reason"
+            />
+            <p className="mt-1 text-right text-xs text-slate-500">
+              {rejectReasonDetail.length}/2000
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={closeRejectModal}
+                className="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                disabled={isRejectSubmitting}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleRejectSubmit}
+                disabled={!rejectReasonDetail.trim() || isRejectSubmitting}
+                className="inline-flex items-center gap-2 rounded-md bg-red-600 px-3 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:pointer-events-none disabled:opacity-60"
+              >
+                {isRejectSubmitting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : null}
+                Submit reject
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

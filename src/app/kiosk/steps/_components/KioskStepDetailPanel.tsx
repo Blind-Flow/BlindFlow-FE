@@ -3,15 +3,26 @@
 import {
   AlertCircle,
   ArrowLeft,
+  CheckCircle2,
+  Circle,
   ClipboardList,
   RefreshCw,
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { KioskJobStatusBadge } from "@/app/kiosk/_components/KioskJobStatusBadge";
 import { getKioskPriorityDisplay } from "@/app/kiosk/_constants/kioskPriority";
 import { KioskStepStatusBadge } from "@/app/kiosk/_components/KioskStepStatusBadge";
-import { getKioskStepDetail } from "@/lib/api/kioskSteps";
+import { KioskStepJobFilesSection } from "./KioskStepJobFilesSection";
+import { JOB_SECTION_STEP_STATUS } from "@/constants/jobSectionStepOffice";
+import {
+  getKioskStepDetail,
+  postKioskStepCompleteSignaturePresignDownload,
+  postKioskStepStartSignaturePresignDownload,
+  getKioskWorkers,
+  runKioskStepActionWithSignature,
+} from "@/lib/api/kioskSteps";
 import {
   KIOSK_CLIENT_CODE_NO_CREDENTIALS,
   KioskApiError,
@@ -22,6 +33,7 @@ import type {
   KioskFieldSchemaItem,
   KioskStepDetail,
   KioskStepSection,
+  KioskWorker,
 } from "@/types/kioskSteps";
 
 function isKioskApiError(e: unknown): e is KioskApiError {
@@ -75,7 +87,22 @@ function normalizeItemData(
 }
 
 function normalizeFieldSchemaName(schema: KioskFieldSchemaItem): string | null {
-  return schema.name ?? schema.field_id ?? null;
+  return schema.field_id ?? schema.name ?? null;
+}
+
+function getFieldSchemaKeys(schema: KioskFieldSchemaItem): string[] {
+  const keys = [schema.field_id, schema.name]
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+  return Array.from(new Set(keys));
+}
+
+function getKioskStepActionErrorMessage(code: string): string {
+  if (code === "JOB400_ATTACHMENT_NOT_UPLOADED") {
+    return "Signature upload is not completed yet. Please retry upload.";
+  }
+  return "Something went wrong while processing this step. Please try again.";
 }
 
 const HIDDEN_COLUMNS_STORAGE_KEY = "kiosk-step-detail-hidden-columns:v1";
@@ -95,6 +122,28 @@ export function KioskStepDetailPanel({
   const [notFound, setNotFound] = useState(false);
   const [authSetup, setAuthSetup] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [workers, setWorkers] = useState<KioskWorker[]>([]);
+  const [workersLoading, setWorkersLoading] = useState(false);
+  const [workersError, setWorkersError] = useState<string | null>(null);
+  const [startWorkerUserId, setStartWorkerUserId] = useState<number | null>(null);
+  const [completeWorkerUserId, setCompleteWorkerUserId] = useState<number | null>(null);
+  const [lastSelectedWorkerUserId, setLastSelectedWorkerUserId] = useState<number | null>(
+    null
+  );
+  const [signatureDialogPhase, setSignatureDialogPhase] = useState<
+    "start" | "complete" | null
+  >(null);
+  const [isSubmittingAction, setIsSubmittingAction] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [signatureViewLoadingPhase, setSignatureViewLoadingPhase] = useState<
+    "start" | "complete" | null
+  >(null);
+  const [signatureViewError, setSignatureViewError] = useState<string | null>(null);
+  const [signatureEmptyMessage, setSignatureEmptyMessage] = useState<string | null>(
+    null
+  );
+  const [isCanvasEmpty, setIsCanvasEmpty] = useState(true);
   const [itemSectionTabId, setItemSectionTabId] = useState<number | null>(null);
   const [hiddenColumnsBySection, setHiddenColumnsBySection] = useState<
     Record<number, string[]>
@@ -149,6 +198,8 @@ export function KioskStepDetailPanel({
 
   const loadRef = useRef(load);
   loadRef.current = load;
+  const signatureCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const isDrawingRef = useRef(false);
 
   const onDetailResume = useCallback(() => {
     if (!hasKioskCredentials()) return;
@@ -162,10 +213,236 @@ export function KioskStepDetailPanel({
     void load();
   }, [load]);
 
-  const invalidId = !Number.isFinite(stepId) || stepId <= 0;
+  useEffect(() => {
+    if (!Number.isFinite(stepId) || stepId <= 0) return;
+    if (!hasKioskCredentials()) return;
 
-  const files = detail?.originalFiles;
-  const fileList = Array.isArray(files) ? files : [];
+    let active = true;
+    setWorkersLoading(true);
+    setWorkersError(null);
+
+    void getKioskWorkers()
+      .then((list) => {
+        if (!active) return;
+        setWorkers(list);
+      })
+      .catch((e: unknown) => {
+        if (!active) return;
+        const message =
+          e instanceof Error ? e.message : "Failed to load workers.";
+        setWorkers([]);
+        setWorkersError(message);
+      })
+      .finally(() => {
+        if (!active) return;
+        setWorkersLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [stepId]);
+
+  useEffect(() => {
+    if (workers.length === 0) {
+      setStartWorkerUserId(null);
+      setCompleteWorkerUserId(null);
+      setLastSelectedWorkerUserId(null);
+      return;
+    }
+    const defaultWorkerUserId = workers[0].userId;
+    setStartWorkerUserId((prev) =>
+      prev != null && workers.some((worker) => worker.userId === prev) ? prev : defaultWorkerUserId
+    );
+    setCompleteWorkerUserId((prev) =>
+      prev != null && workers.some((worker) => worker.userId === prev) ? prev : defaultWorkerUserId
+    );
+    setLastSelectedWorkerUserId((prev) =>
+      prev != null && workers.some((worker) => worker.userId === prev) ? prev : defaultWorkerUserId
+    );
+  }, [workers]);
+
+  const getWorkerUserIdForPhase = useCallback(
+    (phase: "start" | "complete"): number | null =>
+      (phase === "start" ? startWorkerUserId : completeWorkerUserId) ??
+      lastSelectedWorkerUserId,
+    [completeWorkerUserId, lastSelectedWorkerUserId, startWorkerUserId]
+  );
+
+  useEffect(() => {
+    if (!signatureDialogPhase) return;
+    const canvas = signatureCanvasRef.current;
+    if (!canvas) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.strokeStyle = "#0f172a";
+    context.lineWidth = 2;
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    setIsCanvasEmpty(true);
+  }, [signatureDialogPhase]);
+
+  const beginStroke = useCallback((x: number, y: number) => {
+    const canvas = signatureCanvasRef.current;
+    if (!canvas) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.beginPath();
+    context.moveTo(x, y);
+    isDrawingRef.current = true;
+  }, []);
+
+  const continueStroke = useCallback((x: number, y: number) => {
+    if (!isDrawingRef.current) return;
+    const canvas = signatureCanvasRef.current;
+    if (!canvas) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.lineTo(x, y);
+    context.stroke();
+    setIsCanvasEmpty(false);
+  }, []);
+
+  const endStroke = useCallback(() => {
+    isDrawingRef.current = false;
+  }, []);
+
+  const getPointerPosition = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return {
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top,
+    };
+  }, []);
+
+  const clearSignatureCanvas = useCallback(() => {
+    const canvas = signatureCanvasRef.current;
+    if (!canvas) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    setIsCanvasEmpty(true);
+  }, []);
+
+  const closeSignatureDialog = useCallback(() => {
+    setSignatureDialogPhase(null);
+    setIsCanvasEmpty(true);
+    isDrawingRef.current = false;
+  }, []);
+
+  const handleOpenSignatureDialog = useCallback(
+    (phase: "start" | "complete") => {
+      const workerUserId = getWorkerUserIdForPhase(phase);
+      if (workerUserId == null) {
+        setActionError("Please select a worker first.");
+        return;
+      }
+      setActionError(null);
+      setActionSuccess(null);
+      setSignatureDialogPhase(phase);
+    },
+    [getWorkerUserIdForPhase]
+  );
+
+  const submitSignatureAction = useCallback(async () => {
+    if (!detail) return;
+    const workerUserId = getWorkerUserIdForPhase(signatureDialogPhase);
+    if (workerUserId == null) {
+      setActionError("Please select a worker first.");
+      return;
+    }
+    if (!signatureDialogPhase) return;
+    const canvas = signatureCanvasRef.current;
+    if (!canvas) return;
+    if (isCanvasEmpty) {
+      setActionError("Please draw your signature before submitting.");
+      return;
+    }
+
+    const signatureBlob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), "image/png");
+    });
+    if (!signatureBlob) {
+      setActionError("Failed to capture signature image. Please try again.");
+      return;
+    }
+
+    setIsSubmittingAction(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await runKioskStepActionWithSignature({
+        stepId: detail.stepId,
+        phase: signatureDialogPhase,
+        workerUserId,
+        signatureBlob,
+        originalFilename: "signature.png",
+        contentType: "image/png",
+      });
+      closeSignatureDialog();
+      setActionSuccess(
+        signatureDialogPhase === "start"
+          ? "Step started successfully."
+          : "Step completed successfully."
+      );
+      await loadRef.current();
+    } catch (e) {
+      if (isKioskApiError(e)) {
+        setActionError(getKioskStepActionErrorMessage(e.code));
+      } else {
+        setActionError(e instanceof Error ? e.message : "Something went wrong.");
+      }
+    } finally {
+      setIsSubmittingAction(false);
+    }
+  }, [
+    closeSignatureDialog,
+    detail,
+    getWorkerUserIdForPhase,
+    isCanvasEmpty,
+    signatureDialogPhase,
+  ]);
+
+  const handleOpenSignatureDownload = useCallback(
+    async (phase: "start" | "complete") => {
+      if (!detail) return;
+      setSignatureViewLoadingPhase(phase);
+      setSignatureViewError(null);
+      setSignatureEmptyMessage(null);
+
+      try {
+        const result =
+          phase === "start"
+            ? await postKioskStepStartSignaturePresignDownload(detail.stepId)
+            : await postKioskStepCompleteSignaturePresignDownload(detail.stepId);
+        window.open(result.downloadUrl, "_blank", "noopener,noreferrer");
+      } catch (e) {
+        if (isKioskApiError(e) && e.code === "JOB404_KIOSK_STEP_SIG") {
+          setSignatureEmptyMessage("No signature is registered.");
+          return;
+        }
+        setSignatureViewError(
+          e instanceof Error
+            ? e.message
+            : "서명 조회 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요."
+        );
+      } finally {
+        setSignatureViewLoadingPhase(null);
+      }
+    },
+    [detail]
+  );
+
+  const invalidId = !Number.isFinite(stepId) || stepId <= 0;
+  const canStartStep =
+    detail?.stepStatus.trim().toUpperCase() === JOB_SECTION_STEP_STATUS.PENDING;
+  const canCompleteStep =
+    detail?.stepStatus.trim().toUpperCase() === JOB_SECTION_STEP_STATUS.IN_PROGRESS;
+
   const priorityDisplay = detail
     ? getKioskPriorityDisplay(detail.priority)
     : null;
@@ -221,12 +498,11 @@ export function KioskStepDetailPanel({
     );
     const fieldsSchema = activeItemSection.fieldsSchema ?? [];
     const schemaOrderedKeys = fieldsSchema
-      .map((schema) => ({
-        key: normalizeFieldSchemaName(schema),
-        order: schema.options?.order ?? Number.MAX_SAFE_INTEGER,
-      }))
-      .filter(
-        (entry): entry is { key: string; order: number } => entry.key !== null
+      .flatMap((schema) =>
+        getFieldSchemaKeys(schema).map((key) => ({
+          key,
+          order: schema.options?.order ?? Number.MAX_SAFE_INTEGER,
+        }))
       )
       .sort((a, b) => a.order - b.order)
       .map((entry) => entry.key);
@@ -246,8 +522,7 @@ export function KioskStepDetailPanel({
     const map = new Map<string, KioskFieldSchemaItem>();
     const fieldsSchema = activeItemSection?.fieldsSchema ?? [];
     fieldsSchema.forEach((schema) => {
-      const key = normalizeFieldSchemaName(schema);
-      if (key) map.set(key, schema);
+      getFieldSchemaKeys(schema).forEach((key) => map.set(key, schema));
     });
     return map;
   }, [activeItemSection]);
@@ -302,8 +577,7 @@ export function KioskStepDetailPanel({
             )
           ).concat(
             (section.fieldsSchema ?? [])
-              .map((schema) => normalizeFieldSchemaName(schema))
-              .filter((key): key is string => key != null)
+              .flatMap((schema) => getFieldSchemaKeys(schema))
           )
         );
         const current = prev[section.sectionId] ?? [];
@@ -334,7 +608,7 @@ export function KioskStepDetailPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-6">
-      <div className="flex flex-col gap-2">
+      <div className="flex items-start justify-between gap-3">
         <Link
           href="/kiosk"
           className="inline-flex w-fit min-h-12 items-center gap-2 text-lg font-semibold text-slate-800 hover:text-slate-950 md:min-h-14 md:text-xl"
@@ -342,16 +616,6 @@ export function KioskStepDetailPanel({
           <ArrowLeft className="size-6 shrink-0 md:size-7" aria-hidden />
           Back to tasks
         </Link>
-        <div>
-          <button
-            type="button"
-            onClick={() => void load()}
-            className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 md:text-base"
-          >
-            <RefreshCw className="size-4 md:size-5" aria-hidden />
-            Refresh
-          </button>
-        </div>
       </div>
 
       {invalidId ? (
@@ -456,11 +720,22 @@ export function KioskStepDetailPanel({
       {detail && !loading && !invalidId && !authSetup && !notFound ? (
         <div className="flex flex-col gap-8">
           <header className="flex flex-col gap-3 border-b border-slate-200 pb-6">
-            <div className="flex flex-wrap items-center gap-3">
-              <h1 className="text-2xl font-semibold tracking-tight text-slate-900 md:text-3xl">
-                {detail.jobNo}
-              </h1>
-              <KioskStepStatusBadge status={detail.stepStatus} />
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => void load()}
+                className="order-2 inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 md:order-2 md:text-base"
+              >
+                <RefreshCw className="size-4 md:size-5" aria-hidden />
+                Refresh
+              </button>
+              <div className="order-1 flex min-w-0 flex-wrap items-center gap-3">
+                <h1 className="text-2xl font-semibold tracking-tight text-slate-900 md:text-3xl">
+                  {detail.jobNo}
+                </h1>
+                <KioskStepStatusBadge status={detail.stepStatus} />
+                <KioskJobStatusBadge status={detail.jobStatus} />
+              </div>
             </div>
             <p className="text-xl text-slate-800 md:text-2xl">{detail.stepName}</p>
           </header>
@@ -491,6 +766,12 @@ export function KioskStepDetailPanel({
                 </dd>
               </div>
               <div>
+                <dt className="font-medium text-slate-500">Job status</dt>
+                <dd className="mt-1">
+                  <KioskJobStatusBadge status={detail.jobStatus} />
+                </dd>
+              </div>
+              <div>
                 <dt className="font-medium text-slate-500">Due date</dt>
                 <dd className="mt-1 text-slate-900">
                   {formatDash(detail.estimateDelivery)}
@@ -515,6 +796,10 @@ export function KioskStepDetailPanel({
                 </dd>
               </div>
             </dl>
+            <KioskStepJobFilesSection
+              key={detail.jobId}
+              jobId={detail.jobId}
+            />
           </section>
 
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:p-6">
@@ -651,36 +936,193 @@ export function KioskStepDetailPanel({
           </section>
 
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:p-6">
-            <h2 className="text-lg font-semibold text-slate-900 md:text-xl">
-              Attachments
-            </h2>
-            {fileList.length === 0 ? (
-              <p className="mt-4 text-lg text-slate-600 md:text-xl">
-                No attachments for this task.
+            <h2 className="text-lg font-semibold text-slate-900 md:text-xl">Step action</h2>
+            <div className="mt-4 space-y-4">
+              <div className="flex flex-col gap-2 md:flex-row md:items-end md:gap-3">
+                <div className="w-full md:max-w-56">
+                  <label
+                    htmlFor="kiosk-start-worker-user-id"
+                    className="mb-1.5 block text-sm font-medium text-slate-600"
+                  >
+                    Start worker
+                  </label>
+                  <select
+                    id="kiosk-start-worker-user-id"
+                    value={startWorkerUserId != null ? String(startWorkerUserId) : ""}
+                    onChange={(event) => {
+                      const workerUserId = Number.parseInt(event.target.value, 10);
+                      setStartWorkerUserId(workerUserId);
+                      if (Number.isFinite(workerUserId)) {
+                        setLastSelectedWorkerUserId(workerUserId);
+                      }
+                    }}
+                    disabled={workersLoading || workers.length === 0}
+                    className="min-h-12 w-full rounded-md border border-slate-300 bg-white px-3 text-base text-slate-900 shadow-sm outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200 disabled:bg-slate-100 disabled:text-slate-500 md:min-h-14 md:text-lg"
+                  >
+                    {workers.length === 0 ? (
+                      <option value="">
+                        {workersLoading ? "Loading workers..." : "No workers available"}
+                      </option>
+                    ) : null}
+                    {workers.map((worker) => (
+                      <option key={worker.userId} value={worker.userId}>
+                        {worker.fullName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleOpenSignatureDialog("start")}
+                  disabled={!canStartStep || isSubmittingAction || workers.length === 0}
+                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md bg-slate-900 px-5 text-base font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 md:min-h-14 md:text-lg"
+                >
+                  <Circle className="size-5 md:size-6" aria-hidden />
+                  Start
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleOpenSignatureDownload("start")}
+                  disabled={signatureViewLoadingPhase != null}
+                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 md:min-h-14 md:text-base"
+                >
+                  <ClipboardList className="size-5 md:size-6" aria-hidden />
+                  {signatureViewLoadingPhase === "start" ? "Loading..." : "Sig"}
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-2 md:flex-row md:items-end md:gap-3">
+                <div className="w-full md:max-w-56">
+                  <label
+                    htmlFor="kiosk-complete-worker-user-id"
+                    className="mb-1.5 block text-sm font-medium text-slate-600"
+                  >
+                    Complete worker
+                  </label>
+                  <select
+                    id="kiosk-complete-worker-user-id"
+                    value={completeWorkerUserId != null ? String(completeWorkerUserId) : ""}
+                    onChange={(event) => {
+                      const workerUserId = Number.parseInt(event.target.value, 10);
+                      setCompleteWorkerUserId(workerUserId);
+                      if (Number.isFinite(workerUserId)) {
+                        setLastSelectedWorkerUserId(workerUserId);
+                      }
+                    }}
+                    disabled={workersLoading || workers.length === 0}
+                    className="min-h-12 w-full rounded-md border border-slate-300 bg-white px-3 text-base text-slate-900 shadow-sm outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200 disabled:bg-slate-100 disabled:text-slate-500 md:min-h-14 md:text-lg"
+                  >
+                    {workers.length === 0 ? (
+                      <option value="">
+                        {workersLoading ? "Loading workers..." : "No workers available"}
+                      </option>
+                    ) : null}
+                    {workers.map((worker) => (
+                      <option key={worker.userId} value={worker.userId}>
+                        {worker.fullName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleOpenSignatureDialog("complete")}
+                  disabled={!canCompleteStep || isSubmittingAction || workers.length === 0}
+                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md bg-emerald-700 px-5 text-base font-semibold text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50 md:min-h-14 md:text-lg"
+                >
+                  <CheckCircle2 className="size-5 md:size-6" aria-hidden />
+                  Complete
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleOpenSignatureDownload("complete")}
+                  disabled={signatureViewLoadingPhase != null}
+                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 md:min-h-14 md:text-base"
+                >
+                  <ClipboardList className="size-5 md:size-6" aria-hidden />
+                  {signatureViewLoadingPhase === "complete" ? "Loading..." : "Sig"}
+                </button>
+              </div>
+            </div>
+            {workersError ? <p className="mt-3 text-sm text-red-700">{workersError}</p> : null}
+            {signatureEmptyMessage ? (
+              <p className="mt-3 text-sm text-slate-600 md:text-base">
+                {signatureEmptyMessage}
               </p>
-            ) : (
-              <ul className="mt-4 space-y-3">
-                {fileList.map((f) => (
-                  <li key={f.fileId}>
-                    {f.url ? (
-                      <a
-                        href={f.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-lg font-medium text-sky-800 underline decoration-sky-300 underline-offset-4 hover:text-sky-950 md:text-xl"
-                      >
-                        {f.name || `File #${f.fileId}`}
-                      </a>
-                    ) : (
-                      <span className="text-lg text-slate-800 md:text-xl">
-                        {f.name || `File #${f.fileId}`}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
+            ) : null}
+            {signatureViewError ? (
+              <p className="mt-3 text-sm text-red-700 md:text-base">{signatureViewError}</p>
+            ) : null}
+            {actionError ? (
+              <p className="mt-3 text-sm text-red-700 md:text-base">{actionError}</p>
+            ) : null}
+            {actionSuccess ? (
+              <p className="mt-3 text-sm text-emerald-700 md:text-base">{actionSuccess}</p>
+            ) : null}
           </section>
+
+        </div>
+      ) : null}
+
+      {signatureDialogPhase ? (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/45 p-4">
+          <div className="w-full max-w-2xl rounded-xl bg-white p-5 shadow-xl md:p-6">
+            <h3 className="text-lg font-semibold text-slate-900 md:text-xl">
+              {signatureDialogPhase === "start"
+                ? "Sign to start step"
+                : "Sign to complete step"}
+            </h3>
+            <p className="mt-2 text-sm text-slate-600 md:text-base">
+              Draw your signature in the canvas below.
+            </p>
+            <div className="mt-4 overflow-hidden rounded-lg border border-slate-300">
+              <canvas
+                ref={signatureCanvasRef}
+                width={900}
+                height={280}
+                className="h-56 w-full touch-none bg-white"
+                onPointerDown={(event) => {
+                  const point = getPointerPosition(event);
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  beginStroke(point.x, point.y);
+                }}
+                onPointerMove={(event) => {
+                  const point = getPointerPosition(event);
+                  continueStroke(point.x, point.y);
+                }}
+                onPointerUp={() => endStroke()}
+                onPointerCancel={() => endStroke()}
+                onPointerLeave={() => endStroke()}
+              />
+            </div>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={clearSignatureCanvas}
+                className="inline-flex min-h-10 items-center justify-center rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+              >
+                Clear signature
+              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={closeSignatureDialog}
+                  disabled={isSubmittingAction}
+                  className="inline-flex min-h-10 items-center justify-center rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void submitSignatureAction()}
+                  disabled={isSubmittingAction}
+                  className="inline-flex min-h-10 items-center justify-center rounded-md bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {isSubmittingAction ? "Processing..." : "Submit"}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       ) : null}
     </div>

@@ -143,6 +143,8 @@ export interface JobSummaryResponse {
   orderAt: string | null; // ISO datetime
   referencedJobIds: number[] | null;
   createdAt: string; // ISO 8601
+  /** 백엔드 반영 전까지는 없을 수 있으므로 optional */
+  updatedAt?: string; // ISO 8601
 }
 
 /** GET /office/jobs/{jobId}/steps 의 sections[].steps 한 행 */
@@ -318,6 +320,39 @@ export interface JobRemakeRequest {
 }
 
 export interface JobStatusActionResponse {
+  jobId: number;
+  status: string;
+  updatedAt: string;
+}
+
+export interface JobReviewApproveBatchItem {
+  jobId: number;
+  expectedUpdatedAt: string;
+}
+
+export interface JobReviewApproveBatchRequest {
+  items: JobReviewApproveBatchItem[];
+  reasonType?: string;
+}
+
+export interface JobReviewApproveBatchResultJob {
+  jobId: number;
+  status: string;
+  updatedAt: string;
+}
+
+export interface JobReviewApproveBatchResponse {
+  jobs: JobReviewApproveBatchResultJob[];
+  failedJobIds?: number[] | null;
+}
+
+export interface JobReviewRejectRequest {
+  reasonType?: string;
+  reasonDetail: string;
+  expectedUpdatedAt: string;
+}
+
+export interface JobReviewRejectResponse {
   jobId: number;
   status: string;
   updatedAt: string;

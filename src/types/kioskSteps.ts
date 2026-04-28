@@ -12,6 +12,8 @@ export interface KioskStepListItem {
   stepId: number;
   jobId: number;
   jobNo: string;
+  /** Job.status (ex: HOLD, IN_PROGRESS, ...). */
+  jobStatus: string;
   stepName: string;
   stepStatus: string;
   priority: number | null;
@@ -82,6 +84,7 @@ export interface KioskStepDetail {
   sectionId: number;
   jobId: number;
   jobNo: string;
+  jobStatus: string;
   orderNo: string | null;
   remarks: string | null;
   stepName: string;
@@ -93,5 +96,65 @@ export interface KioskStepDetail {
   completedAt: string | null;
   itemData: Record<string, unknown>;
   sections?: KioskStepSection[] | null;
-  originalFiles: KioskStepOriginalFile[];
+  originalFiles?: KioskStepOriginalFile[];
+}
+
+// =============================================================================
+// Kiosk step signature/start/complete — POST /kiosk/steps/{stepId}/*
+// =============================================================================
+
+/** POST /kiosk/steps/{stepId}/start request body */
+export interface KioskStepStartRequest {
+  workerUserId: number;
+  signatureObjectKey: string;
+}
+
+/** POST /kiosk/steps/{stepId}/complete request body */
+export interface KioskStepCompleteRequest {
+  workerUserId: number;
+  signatureObjectKey: string;
+}
+
+/** Common result shape returned by start/complete APIs. */
+export interface KioskStepActionResult {
+  stepId: number;
+  sectionId: number;
+  stepName: string;
+  userId: number;
+  workstationId: number;
+  status: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  workerStartSig: string | null;
+  workerCompleteSig: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** POST /kiosk/steps/{stepId}/signatures/{phase}/presign request body */
+export interface KioskSignaturePresignRequest {
+  originalFilename: string;
+  contentType: string;
+}
+
+/** POST /kiosk/steps/{stepId}/signatures/{phase}/presign result */
+export interface KioskSignaturePresignResult {
+  uploadUrl: string;
+  objectKey: string;
+  expiresAt: string;
+}
+
+/** POST /kiosk/steps/{stepId}/signatures/{phase}/presign-download result */
+export interface KioskSignatureDownloadPresignResult {
+  downloadUrl: string;
+  expiresAt: string;
+}
+
+// =============================================================================
+// Kiosk workers — GET /kiosk/workers
+// =============================================================================
+
+export interface KioskWorker {
+  userId: number;
+  fullName: string;
 }

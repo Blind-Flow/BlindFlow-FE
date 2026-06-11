@@ -75,8 +75,11 @@ async function fetcherInternal(
 
   const token = getAccessToken();
   const headers = new Headers(options?.headers);
+  const requestBody = options?.body;
+  const isFormDataBody =
+    typeof FormData !== 'undefined' && requestBody instanceof FormData;
 
-  if (!headers.has('Content-Type')) {
+  if (!headers.has('Content-Type') && !isFormDataBody) {
     headers.set('Content-Type', 'application/json');
   }
   if (token && !headers.has('Authorization')) {

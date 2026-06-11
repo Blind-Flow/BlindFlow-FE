@@ -71,6 +71,11 @@ function collapseWhitespace(s: string): string {
   return s.replace(/\s+/g, " ").trim();
 }
 
+function historyFieldLabel(item: JobHistoryTimelineItemDto): string {
+  if (item.eventType !== "CONTENT_CHANGED") return item.fieldName ?? "Field";
+  return item.displaySubject?.trim() || item.fieldName?.trim() || "Field";
+}
+
 function getChangedFromTo(item: JobHistoryTimelineItemDto): { from: string; to: string } {
   if (item.eventType === "STATUS_CHANGED") {
     return {
@@ -79,7 +84,7 @@ function getChangedFromTo(item: JobHistoryTimelineItemDto): { from: string; to: 
     };
   }
 
-  const field = item.fieldName ?? "Field";
+  const field = historyFieldLabel(item);
   const oldV = item.oldValue ?? "—";
   const newV = item.newValue ?? "—";
   return {
@@ -599,7 +604,10 @@ export default function JobHistoryTablePanel({
               {selectedItem.eventType === "CONTENT_CHANGED" ? (
                 <div className="space-y-3">
                   <div className="text-xs text-slate-600">
-                    Field: <span className="font-medium text-slate-800">{selectedItem.fieldName ?? "—"}</span>
+                    Field:{" "}
+                    <span className="font-medium text-slate-800">
+                      {historyFieldLabel(selectedItem)}
+                    </span>
                   </div>
 
                   {(selectedItem.fromStatus || selectedItem.toStatus) && (

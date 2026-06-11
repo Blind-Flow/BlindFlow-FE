@@ -25,11 +25,10 @@ export interface JobCreateRequest {
   jobNo: string;
   orderNo: string;
   remarks?: string;
-  priority?: 1 | 2 | 3;
+  priority?: 0 | 1 | 2 | 3;
   pickupType?: string;
   orderAt?: string; // ISO datetime
   confirmAt?: string; // ISO datetime
-  estimateDelivery?: string; // YYYY-MM-DD
   /** 다른 Job jobId 참조. 생략·null·[] → 참조 없음 */
   referencedJobIds?: number[];
   sections: SectionCreateDto[];
@@ -99,22 +98,24 @@ export interface TemplateDetailForGrid {
 // Office Job 대시보드 — 리스트/상세/수정/상태
 // =============================================================================
 
-/** GET /office/jobs — sortBy (dueDate → DB estimateDelivery) */
-export type OfficeJobListSortBy = "dueDate" | "priority" | "createdAt";
+/** GET /office/jobs — sortBy */
+export type OfficeJobListSortBy = "priority" | "createdAt" | "updatedAt";
+
+/** GET /office/jobs — scope (기본 active) */
+export type OfficeJobListScope = "active" | "archive";
 
 /** GET /office/jobs 쿼리 파라미터 (전부 선택) */
 export interface OfficeJobListRequest {
+  /** active(기본) | archive — shipped/cancelled는 archive */
+  scope?: OfficeJobListScope;
   status?: string[];
   clientId?: number;
   /** 카테고리 코드(예: W, T, C) */
   category?: string;
-  /** URGENT | NORMAL | LOW — 대소문자 무시, 그 외는 서버에서 무시 */
+  /** SUPER_URGENT | URGENT | NORMAL | LOW — 대소문자 무시, 그 외는 서버에서 무시 */
   priority?: string;
   /** jobNo·비고·고객 코드·고객명 등 통합 키워드(대소문자 무시; BE 스펙 기준) */
   keyword?: string;
-  bayNumber?: number;
-  dueStartDate?: string; // yyyy-MM-dd
-  dueEndDate?: string; // yyyy-MM-dd
   page?: number;
   size?: number;
   /** Spring 표준, 예: sort=createdAt,desc */
@@ -122,6 +123,24 @@ export interface OfficeJobListRequest {
   sortBy?: OfficeJobListSortBy;
   /** ASC만 오름차순, 그 외·생략 → 내림차순 */
   sortDir?: string;
+}
+
+/** GET /office/jobs/summary — active Job 탭 badge용 count (shipped/cancelled 제외) */
+export interface OfficeJobsSummaryResponse {
+  all: number;
+  pending: number;
+  inProgress: number;
+  hold: number;
+  readyForReview: number;
+  readyForInvoice: number;
+  invoiced: number;
+  pickupScheduled: number;
+  inTransit: number;
+}
+
+/** GET /office/jobs/summary 쿼리 */
+export interface OfficeJobsSummaryParams {
+  clientId?: number;
 }
 
 /** 리스트 한 행 (GET /office/jobs result.content) */
@@ -134,15 +153,16 @@ export interface JobSummaryResponse {
   categoryId: number;
   categoryCode: string;
   categoryName: string;
-  /** 1=긴급, 2=일반, 3=낮음 (0은 비정형일 수 있음) */
+  /** 0=초긴급, 1=긴급, 2=일반, 3=낮음 */
   priority: number;
   status: string;
-  progressRate: number;
-  bayNumber: number | null;
-  estimateDelivery: string | null; // date
+  /** 0–100, 완료 스텝 ÷ 전체 스텝(정수 내림) */
+  productionProgressPercent: number;
   orderAt: string | null; // ISO datetime
   referencedJobIds: number[] | null;
   createdAt: string; // ISO 8601
+  createdByUserId?: number;
+  createdByName?: string | null;
   /** 백엔드 반영 전까지는 없을 수 있으므로 optional */
   updatedAt?: string; // ISO 8601
 }
@@ -153,6 +173,9 @@ export interface StepDetailDto {
   sectionId: number;
   stepName: string | null;
   userId: number | null;
+  /** DTO 변경 대응: 응답에 userName / user_name 으로 올 수 있음 */
+  userName?: string | null;
+  user_name?: string | null;
   workstationId: number;
   status: string;
   startedAt: string | null;
@@ -168,7 +191,10 @@ export interface StepDetailDto {
 export interface ItemDetailDto {
   itemId: number;
   sectionId: number;
+  /** Persisted keys for API/cutting plan (canonical field names). */
   itemData: Record<string, unknown>;
+  /** Label-keyed display copy from API; not used for cutting calculate. */
+  itemDisplayData?: Record<string, unknown> | null;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
 }
@@ -198,11 +224,12 @@ export interface JobDetailResponse {
   pickupType: string | null;
   status: string;
   /** 리스트/요약과 동일 지표(선택) */
-  progressRate?: number;
-  bayNumber: number | null;
+  productionProgressPercent?: number;
   orderAt: string | null; // ISO datetime
   confirmAt: string | null; // ISO datetime
-  estimateDelivery: string | null; // date
+  createdByName?: string | null;
+  /** soft delete 시각 — 목록에서 숨김 처리된 Job */
+  deletedAt?: string | null;
   /** 다른 Job jobId 참조 (GET JSON 배열; 없으면 null·[]) */
   referencedJobIds: number[] | null;
   createdAt: string; // ISO 8601
@@ -276,8 +303,9 @@ export interface JobUpdateRequest {
   remarks?: string;
   orderNo?: string;
   pickupType?: string;
-  bayNumber?: number;
-  priority?: 1 | 2 | 3;
+  priority?: 0 | 1 | 2 | 3;
+  /** ISO datetime. null이면 주문 일시 제거 */
+  orderAt?: string | null;
   /** 미전송 시 변경 없음, 빈 배열([])이면 참조 전부 제거 */
   referencedJobIds?: number[];
   items?: JobUpdateItem[];
@@ -292,7 +320,7 @@ export interface JobContentUpdateResponse {
 /** PATCH /office/jobs/{jobId}/status body */
 export interface JobStatusUpdateRequest {
   status: string;
-  reasonType: string;
+  reasonType?: string;
   reasonDetail: string;
   expectedUpdatedAt: string;
 }
@@ -309,8 +337,14 @@ export interface JobResumeRequest {
 }
 
 export interface JobShipFromHoldRequest {
-  reasonType: string;
+  reasonType?: string;
   reasonDetail: string;
+  expectedUpdatedAt: string;
+}
+
+/** DELETE /office/jobs/{jobId} — soft delete (목록 숨김) */
+export interface JobSoftDeleteRequest {
+  reasonDetail?: string;
   expectedUpdatedAt: string;
 }
 
@@ -356,4 +390,91 @@ export interface JobReviewRejectResponse {
   jobId: number;
   status: string;
   updatedAt: string;
+}
+
+// =============================================================================
+// Invoice Queue — batch mark, skip, send, documents
+// =============================================================================
+
+export interface JobInvoiceMarkBatchItem {
+  jobId: number;
+  expectedUpdatedAt: string;
+}
+
+export interface JobInvoiceMarkBatchRequest {
+  items: JobInvoiceMarkBatchItem[];
+  reasonType?: string;
+}
+
+export interface JobInvoiceMarkBatchResultJob {
+  jobId: number;
+  status: string;
+  updatedAt: string;
+}
+
+/** 성공(200) 또는 부분 실패(409)에서 공통으로 사용 가능하도록 optional 처리 */
+export interface JobInvoiceMarkBatchResponse {
+  jobs?: JobInvoiceMarkBatchResultJob[] | null;
+  failedJobIds?: number[] | null;
+}
+
+export interface JobInvoiceSkipRequest {
+  reasonType?: string;
+  reasonDetail: string;
+  expectedUpdatedAt: string;
+}
+
+export interface JobInvoiceStatusUpdate {
+  jobId: number;
+  status: string;
+  updatedAt: string;
+}
+
+export interface JobInvoiceDocumentItem {
+  invoiceDocumentId: number;
+  fileName: string;
+  uploadedAt: string;
+}
+
+/** POST upload / DELETE invoice document success — full job invoice document list */
+export interface JobInvoiceDocumentsMutationResponse {
+  jobId: number;
+  updatedAt: string;
+  documents: JobInvoiceDocumentItem[];
+}
+
+export interface JobInvoiceDocumentsResponse {
+  jobId: number;
+  updatedAt: string;
+  documents: JobInvoiceDocumentItem[];
+}
+
+export interface JobInvoiceSendMailItem {
+  jobId: number;
+  expectedUpdatedAt: string;
+  invoiceDocumentIds: number[];
+}
+
+export interface JobInvoiceSendMailRequest {
+  items: JobInvoiceSendMailItem[];
+  subject: string;
+  bodyHtml: string;
+  recipientUserId?: number;
+  recipientEmail?: string;
+}
+
+/** POST /office/jobs/invoice/send-mail — BaseResponse.result */
+export interface JobInvoiceSentDocumentItem {
+  jobId: number;
+  invoiceDocumentId: number;
+  fileName?: string;
+}
+
+export interface JobInvoiceSendMailResponse {
+  sentDocuments: JobInvoiceSentDocumentItem[];
+  recipientEmail: string;
+}
+
+export interface JobInvoiceDocumentDeleteRequest {
+  expectedUpdatedAt: string;
 }

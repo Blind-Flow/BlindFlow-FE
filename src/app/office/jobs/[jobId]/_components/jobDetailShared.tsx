@@ -1,7 +1,13 @@
 "use client";
 
 import { Loader2, CheckCircle2, Circle, Pause } from "lucide-react";
-import type { FieldSchemaItem, StepDetailDto, JobStepsSectionDto } from "@/types/job";
+import type {
+  FieldSchemaItem,
+  ItemDetailDto,
+  SectionDetailDto,
+  StepDetailDto,
+  JobStepsSectionDto,
+} from "@/types/job";
 
 /** Section 스텝 카드·타임라인용 상태 표시 (StepDetailDto.status 대문자) */
 export function officeSectionStepStatusStyle(status: string) {
@@ -108,11 +114,7 @@ export function StepsTimeline({
             </span>
             <div className="min-w-0 flex-1 text-sm">
               <p className="font-medium">
-                {step.stepName?.trim()
-                  ? step.stepName.trim()
-                  : step.workerSig?.trim()
-                    ? step.workerSig.trim()
-                    : step.status}
+                {step.stepName?.trim() ? step.stepName.trim() : step.status}
               </p>
               <div className="mt-1 grid grid-cols-2 gap-x-4 gap-y-0.5 text-xs">
                 <span className="text-slate-500">Status</span>
@@ -123,17 +125,11 @@ export function StepsTimeline({
                     (step.workstationId != null ? String(step.workstationId) : "—")}
                 </span>
                 <span className="text-slate-500">User</span>
-                <span>{step.userId ?? "—"}</span>
+                <span>{formatStepUserLabel(step)}</span>
                 <span className="text-slate-500">Started</span>
                 <span>{formatDateTime(step.startedAt)}</span>
                 <span className="text-slate-500">Completed</span>
                 <span>{formatDateTime(step.completedAt)}</span>
-                <span className="text-slate-500">Worker start</span>
-                <span className="break-all">
-                  {step.workerStartSig?.trim() || step.workerSig?.trim() || "—"}
-                </span>
-                <span className="text-slate-500">Worker complete</span>
-                <span className="break-all">{step.workerCompleteSig?.trim() || "—"}</span>
               </div>
             </div>
           </li>
@@ -143,6 +139,56 @@ export function StepsTimeline({
   );
 }
 
+export function formatStepUserLabel(step: StepDetailDto): string {
+  const name =
+    step.userName?.trim() ||
+    step.user_name?.trim() ||
+    (step.userId != null ? String(step.userId) : "");
+  return name || "—";
+}
+
 export function normalizeFieldSchemaName(schema: FieldSchemaItem): string | null {
   return schema.name ?? schema.field_id ?? null;
+}
+
+export function getJobSectionFieldKeys(section: SectionDetailDto): string[] {
+  const discoveredFieldKeys = Array.from(
+    new Set(
+      section.items.flatMap((item) => Object.keys(item.itemData ?? {}))
+    )
+  ).filter((key) => key !== "workstationId");
+  const fieldsSchema = section.fieldsSchema ?? [];
+  const schemaOrderedKeys = fieldsSchema
+    .map((schema) => ({
+      key: normalizeFieldSchemaName(schema),
+      order: schema.options?.order ?? Number.MAX_SAFE_INTEGER,
+    }))
+    .filter((entry): entry is { key: string; order: number } => entry.key !== null)
+    .sort((a, b) => a.order - b.order)
+    .map((entry) => entry.key);
+  const extraKeys = discoveredFieldKeys.filter(
+    (key) => !schemaOrderedKeys.includes(key)
+  );
+  return [...schemaOrderedKeys, ...extraKeys];
+}
+
+export function getJobSectionFieldSchemaByKey(
+  section: SectionDetailDto
+): Map<string, FieldSchemaItem> {
+  const fieldsSchema = section.fieldsSchema ?? [];
+  return new Map(
+    fieldsSchema
+      .map((schema) => {
+        const key = normalizeFieldSchemaName(schema);
+        return key ? ([key, schema] as const) : null;
+      })
+      .filter((entry): entry is [string, FieldSchemaItem] => entry !== null)
+  );
+}
+
+export function formatJobItemCellText(item: ItemDetailDto, key: string): string {
+  const data = item.itemData ?? {};
+  const value = data[key];
+  if (value == null) return "—";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
 }

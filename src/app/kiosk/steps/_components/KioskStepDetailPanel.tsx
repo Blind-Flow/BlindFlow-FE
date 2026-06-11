@@ -3,9 +3,10 @@
 import {
   AlertCircle,
   ArrowLeft,
-  CheckCircle2,
-  Circle,
+  Check,
+  ChevronDown,
   ClipboardList,
+  Play,
   RefreshCw,
 } from "lucide-react";
 import Link from "next/link";
@@ -14,26 +15,51 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { KioskJobStatusBadge } from "@/app/kiosk/_components/KioskJobStatusBadge";
 import { getKioskPriorityDisplay } from "@/app/kiosk/_constants/kioskPriority";
 import { KioskStepStatusBadge } from "@/app/kiosk/_components/KioskStepStatusBadge";
+import { kioskItemTableSticky } from "@/app/kiosk/steps/_constants/kioskItemTableSticky";
+import { KioskOpenIssueBadge } from "@/app/kiosk/_components/KioskOpenIssueBadge";
+import { KioskStepIssuesSection } from "./KioskStepIssuesSection";
 import { KioskStepJobFilesSection } from "./KioskStepJobFilesSection";
+import { KioskCuttingMapEntry } from "./KioskCuttingMapEntry";
+import { KioskCuttingWorkModeModal } from "./KioskCuttingWorkModeModal";
+import { KioskItemWorkListModal } from "./KioskItemWorkListModal";
 import { JOB_SECTION_STEP_STATUS } from "@/constants/jobSectionStepOffice";
+import { getKioskCuttingPlan } from "@/lib/api/cuttingPlan";
 import {
   getKioskStepDetail,
-  postKioskStepCompleteSignaturePresignDownload,
-  postKioskStepStartSignaturePresignDownload,
-  getKioskWorkers,
-  runKioskStepActionWithSignature,
+  postKioskStepComplete,
+  postKioskStepStart,
 } from "@/lib/api/kioskSteps";
 import {
   KIOSK_CLIENT_CODE_NO_CREDENTIALS,
   KioskApiError,
 } from "@/lib/api/kioskFetcher";
 import { hasKioskCredentials } from "@/lib/kiosk/kioskCredentials";
+import { useKioskWorker } from "@/lib/kiosk/KioskWorkerContext";
 import { useKioskResumeRefetch } from "@/lib/kiosk/useKioskResumeRefetch";
+import { KioskStepBlockingBanner } from "@/components/notifications/KioskStepBlockingBanner";
+import { useKioskBlocking } from "@/lib/notifications/kioskBlockingContext";
+import { useKioskStepWork } from "@/lib/notifications/kioskStepWorkContext";
+import { useKioskWsReload } from "@/lib/notifications/useKioskWsReload";
+import {
+  countCompletedCuts,
+  flattenCuttingPlanCuts,
+  isCuttingPlanWorkable,
+  pruneCompletedCutKeys,
+  readCutProgressMap,
+} from "@/lib/kiosk/cutWorkList";
+import {
+  CUT_PROGRESS_STORAGE_KEY,
+  HIDDEN_COLUMNS_STORAGE_KEY,
+  ITEM_PROGRESS_STORAGE_KEY,
+  pruneKioskStepLocalStorageOnComplete,
+} from "@/lib/kiosk/kioskStepLocalStorage";
+import type { ItemWorkListSectionInput } from "@/lib/kiosk/itemWorkList";
+import type { CuttingPlanResponse } from "@/types/cuttingPlan";
+import type { ItemDetailDto } from "@/types/job";
 import type {
   KioskFieldSchemaItem,
   KioskStepDetail,
   KioskStepSection,
-  KioskWorker,
 } from "@/types/kioskSteps";
 
 function isKioskApiError(e: unknown): e is KioskApiError {
@@ -98,20 +124,128 @@ function getFieldSchemaKeys(schema: KioskFieldSchemaItem): string[] {
   return Array.from(new Set(keys));
 }
 
-function getKioskStepActionErrorMessage(code: string): string {
-  if (code === "JOB400_ATTACHMENT_NOT_UPLOADED") {
-    return "Signature upload is not completed yet. Please retry upload.";
-  }
+function getItemCellValue(item: ItemDetailDto, key: string): unknown {
+  const display = normalizeItemData(item.itemDisplayData);
+  const raw = normalizeItemData(item.itemData);
+  return Object.prototype.hasOwnProperty.call(display, key)
+    ? display[key]
+    : raw[key];
+}
+
+function getKioskStepActionErrorMessage(): string {
   return "Something went wrong while processing this step. Please try again.";
 }
 
-const HIDDEN_COLUMNS_STORAGE_KEY = "kiosk-step-detail-hidden-columns:v1";
+function getAllWorkDoneCompleteNudgeMessage(mode: "item" | "cut"): string {
+  return mode === "cut"
+    ? "All cuts are done. Complete this task?"
+    : "All items are done. Complete this task?";
+}
+
+/** sessionStorage JSON: stepId string -> server-assigned worker userId after Start. */
+const SESSION_STEP_WORKER_MAP_KEY = "blindflow.kiosk.stepWorkerUserIdByStepId";
+
+type KioskStepItemProgressEntry = {
+  completedItemIds: number[];
+  updatedAt: string;
+};
+
+function readStepItemProgressMap(): Record<string, KioskStepItemProgressEntry> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(ITEM_PROGRESS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, KioskStepItemProgressEntry> = {};
+    Object.entries(parsed as Record<string, unknown>).forEach(([stepKey, value]) => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return;
+      const record = value as Record<string, unknown>;
+      const completedRaw = record.completedItemIds;
+      if (!Array.isArray(completedRaw)) return;
+      const completedItemIds = Array.from(
+        new Set(
+          completedRaw
+            .map((id) => (typeof id === "number" ? id : Number.parseInt(String(id), 10)))
+            .filter((id) => Number.isFinite(id))
+        )
+      );
+      out[stepKey] = {
+        completedItemIds,
+        updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : "",
+      };
+    });
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function readStepWorkerUserIdMap(): Record<string, number> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = sessionStorage.getItem(SESSION_STEP_WORKER_MAP_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    Object.entries(parsed as Record<string, unknown>).forEach(([k, v]) => {
+      const n =
+        typeof v === "number" ? v : Number.parseInt(String(v), 10);
+      if (Number.isFinite(n)) out[k] = n;
+    });
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function readStepWorkerUserId(stepId: number): number | null {
+  const v = readStepWorkerUserIdMap()[String(stepId)];
+  return v != null && Number.isFinite(v) ? v : null;
+}
+
+function writeStepWorkerUserId(stepId: number, userId: number): void {
+  if (typeof window === "undefined") return;
+  try {
+    const map = readStepWorkerUserIdMap();
+    map[String(stepId)] = userId;
+    sessionStorage.setItem(SESSION_STEP_WORKER_MAP_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore quota */
+  }
+}
+
+function clearStepWorkerUserId(stepId: number): void {
+  if (typeof window === "undefined") return;
+  try {
+    const map = readStepWorkerUserIdMap();
+    delete map[String(stepId)];
+    if (Object.keys(map).length === 0) {
+      sessionStorage.removeItem(SESSION_STEP_WORKER_MAP_KEY);
+    } else {
+      sessionStorage.setItem(SESSION_STEP_WORKER_MAP_KEY, JSON.stringify(map));
+    }
+  } catch {
+    /* ignore */
+  }
+}
 
 export function KioskStepDetailPanel({
   stepIdParam,
 }: {
   stepIdParam: string;
 }) {
+  const {
+    workers,
+    workersLoading,
+    workersError,
+    selectedWorkerUserId,
+  } = useKioskWorker();
+  const { setWorkSnapshot, registerCloseWorkModals } = useKioskStepWork();
+  const { blocking, isStepBannerActive, isStepActionBlocked } =
+    useKioskBlocking();
+
   const stepId = useMemo(() => {
     const n = Number.parseInt(stepIdParam.trim(), 10);
     return Number.isFinite(n) && n > 0 ? n : NaN;
@@ -122,32 +256,33 @@ export function KioskStepDetailPanel({
   const [notFound, setNotFound] = useState(false);
   const [authSetup, setAuthSetup] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [workers, setWorkers] = useState<KioskWorker[]>([]);
-  const [workersLoading, setWorkersLoading] = useState(false);
-  const [workersError, setWorkersError] = useState<string | null>(null);
-  const [startWorkerUserId, setStartWorkerUserId] = useState<number | null>(null);
-  const [completeWorkerUserId, setCompleteWorkerUserId] = useState<number | null>(null);
-  const [lastSelectedWorkerUserId, setLastSelectedWorkerUserId] = useState<number | null>(
-    null
-  );
-  const [signatureDialogPhase, setSignatureDialogPhase] = useState<
-    "start" | "complete" | null
-  >(null);
   const [isSubmittingAction, setIsSubmittingAction] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
-  const [signatureViewLoadingPhase, setSignatureViewLoadingPhase] = useState<
-    "start" | "complete" | null
-  >(null);
-  const [signatureViewError, setSignatureViewError] = useState<string | null>(null);
-  const [signatureEmptyMessage, setSignatureEmptyMessage] = useState<string | null>(
-    null
-  );
-  const [isCanvasEmpty, setIsCanvasEmpty] = useState(true);
   const [itemSectionTabId, setItemSectionTabId] = useState<number | null>(null);
   const [hiddenColumnsBySection, setHiddenColumnsBySection] = useState<
     Record<number, string[]>
   >({});
+  const [hasHydratedHiddenColumns, setHasHydratedHiddenColumns] =
+    useState(false);
+  const [completedItemIds, setCompletedItemIds] = useState<number[]>([]);
+  const [hasHydratedItemProgress, setHasHydratedItemProgress] = useState(false);
+  const [itemWorkListOpen, setItemWorkListOpen] = useState(false);
+  const [cuttingWorkModeOpen, setCuttingWorkModeOpen] = useState(false);
+  const [cuttingPlan, setCuttingPlan] = useState<CuttingPlanResponse | null>(null);
+  const [cuttingPlanFetchSettled, setCuttingPlanFetchSettled] = useState(false);
+  const [completedCutKeys, setCompletedCutKeys] = useState<string[]>([]);
+  const [hasHydratedCutProgress, setHasHydratedCutProgress] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+
+  const pendingAutoOpenWorkListRef = useRef(false);
+  const completeInFlightRef = useRef(false);
+  const runStepActionRef = useRef<
+    (
+      phase: "start" | "complete",
+      options?: { skipConfirm?: boolean }
+    ) => Promise<void>
+  >(async () => {});
 
   const load = useCallback(async () => {
     if (!Number.isFinite(stepId) || stepId <= 0) {
@@ -198,8 +333,6 @@ export function KioskStepDetailPanel({
 
   const loadRef = useRef(load);
   loadRef.current = load;
-  const signatureCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const isDrawingRef = useRef(false);
 
   const onDetailResume = useCallback(() => {
     if (!hasKioskCredentials()) return;
@@ -209,257 +342,194 @@ export function KioskStepDetailPanel({
 
   useKioskResumeRefetch(onDetailResume, true);
 
+  useKioskWsReload(
+    useCallback(() => {
+      onDetailResume();
+    }, [onDetailResume]),
+    hasKioskCredentials()
+  );
+
   useEffect(() => {
     void load();
   }, [load]);
 
   useEffect(() => {
-    if (!Number.isFinite(stepId) || stepId <= 0) return;
-    if (!hasKioskCredentials()) return;
-
-    let active = true;
-    setWorkersLoading(true);
-    setWorkersError(null);
-
-    void getKioskWorkers()
-      .then((list) => {
-        if (!active) return;
-        setWorkers(list);
-      })
-      .catch((e: unknown) => {
-        if (!active) return;
-        const message =
-          e instanceof Error ? e.message : "Failed to load workers.";
-        setWorkers([]);
-        setWorkersError(message);
-      })
-      .finally(() => {
-        if (!active) return;
-        setWorkersLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [stepId]);
-
-  useEffect(() => {
-    if (workers.length === 0) {
-      setStartWorkerUserId(null);
-      setCompleteWorkerUserId(null);
-      setLastSelectedWorkerUserId(null);
+    if (!Number.isFinite(stepId) || stepId <= 0 || detail == null) {
+      setWorkSnapshot(null);
       return;
     }
-    const defaultWorkerUserId = workers[0].userId;
-    setStartWorkerUserId((prev) =>
-      prev != null && workers.some((worker) => worker.userId === prev) ? prev : defaultWorkerUserId
-    );
-    setCompleteWorkerUserId((prev) =>
-      prev != null && workers.some((worker) => worker.userId === prev) ? prev : defaultWorkerUserId
-    );
-    setLastSelectedWorkerUserId((prev) =>
-      prev != null && workers.some((worker) => worker.userId === prev) ? prev : defaultWorkerUserId
-    );
-  }, [workers]);
-
-  const getWorkerUserIdForPhase = useCallback(
-    (phase: "start" | "complete"): number | null =>
-      (phase === "start" ? startWorkerUserId : completeWorkerUserId) ??
-      lastSelectedWorkerUserId,
-    [completeWorkerUserId, lastSelectedWorkerUserId, startWorkerUserId]
-  );
+    setWorkSnapshot({
+      stepId: detail.stepId,
+      jobId: detail.jobId,
+      itemWorkListOpen,
+      cuttingWorkModeOpen,
+    });
+    return () => setWorkSnapshot(null);
+  }, [
+    stepId,
+    detail,
+    itemWorkListOpen,
+    cuttingWorkModeOpen,
+    setWorkSnapshot,
+  ]);
 
   useEffect(() => {
-    if (!signatureDialogPhase) return;
-    const canvas = signatureCanvasRef.current;
-    if (!canvas) return;
-    const context = canvas.getContext("2d");
-    if (!context) return;
+    registerCloseWorkModals(() => {
+      setItemWorkListOpen(false);
+      setCuttingWorkModeOpen(false);
+    });
+    return () => registerCloseWorkModals(null);
+  }, [registerCloseWorkModals]);
 
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.strokeStyle = "#0f172a";
-    context.lineWidth = 2;
-    context.lineCap = "round";
-    context.lineJoin = "round";
-    setIsCanvasEmpty(true);
-  }, [signatureDialogPhase]);
+  useEffect(() => {
+    pendingAutoOpenWorkListRef.current = false;
+  }, [stepId]);
 
-  const beginStroke = useCallback((x: number, y: number) => {
-    const canvas = signatureCanvasRef.current;
-    if (!canvas) return;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    context.beginPath();
-    context.moveTo(x, y);
-    isDrawingRef.current = true;
-  }, []);
+  const activeWorkerDisplayName = useMemo(() => {
+    if (selectedWorkerUserId == null) return "—";
+    const w = workers.find((x) => x.userId === selectedWorkerUserId);
+    return w?.fullName ?? `User #${selectedWorkerUserId}`;
+  }, [workers, selectedWorkerUserId]);
 
-  const continueStroke = useCallback((x: number, y: number) => {
-    if (!isDrawingRef.current) return;
-    const canvas = signatureCanvasRef.current;
-    if (!canvas) return;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    context.lineTo(x, y);
-    context.stroke();
-    setIsCanvasEmpty(false);
-  }, []);
+  const workerUserIdForComplete =
+    detail != null
+      ? readStepWorkerUserId(detail.stepId) ?? selectedWorkerUserId ?? null
+      : null;
 
-  const endStroke = useCallback(() => {
-    isDrawingRef.current = false;
-  }, []);
+  const runStepAction = useCallback(async (
+    phase: "start" | "complete",
+    options?: { skipConfirm?: boolean }
+  ) => {
+    if (!detail) return;
 
-  const getPointerPosition = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    return {
-      x: event.clientX - rect.left,
-      y: event.clientY - rect.top,
-    };
-  }, []);
+    if (phase === "complete") {
+      if (
+        detail.stepStatus.trim().toUpperCase() !==
+        JOB_SECTION_STEP_STATUS.IN_PROGRESS
+      ) {
+        return;
+      }
+      if (completeInFlightRef.current) return;
 
-  const clearSignatureCanvas = useCallback(() => {
-    const canvas = signatureCanvasRef.current;
-    if (!canvas) return;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    setIsCanvasEmpty(true);
-  }, []);
-
-  const closeSignatureDialog = useCallback(() => {
-    setSignatureDialogPhase(null);
-    setIsCanvasEmpty(true);
-    isDrawingRef.current = false;
-  }, []);
-
-  const handleOpenSignatureDialog = useCallback(
-    (phase: "start" | "complete") => {
-      const workerUserId = getWorkerUserIdForPhase(phase);
-      if (workerUserId == null) {
+      const workerForComplete =
+        readStepWorkerUserId(detail.stepId) ?? selectedWorkerUserId ?? null;
+      if (workerForComplete == null) {
         setActionError("Please select a worker first.");
         return;
       }
+
+      if (!options?.skipConfirm) {
+        const confirmMessage = "Do you want to complete this task?";
+        if (!window.confirm(confirmMessage)) return;
+      }
+
+      completeInFlightRef.current = true;
+      setIsSubmittingAction(true);
       setActionError(null);
       setActionSuccess(null);
-      setSignatureDialogPhase(phase);
-    },
-    [getWorkerUserIdForPhase]
-  );
+      try {
+        await postKioskStepComplete(detail.stepId, {
+          workerUserId: workerForComplete,
+        });
+        clearStepWorkerUserId(detail.stepId);
+        pruneKioskStepLocalStorageOnComplete({
+          stepId: detail.stepId,
+          sectionId: detail.sectionId,
+          planId:
+            cuttingPlan != null && isCuttingPlanWorkable(cuttingPlan)
+              ? cuttingPlan.planId
+              : null,
+        });
+        setCompletedItemIds([]);
+        setCompletedCutKeys([]);
+        setHiddenColumnsBySection((prev) => {
+          if (!(detail.sectionId in prev)) return prev;
+          const next = { ...prev };
+          delete next[detail.sectionId];
+          return next;
+        });
+        setActionSuccess("Step completed successfully.");
+        setItemWorkListOpen(false);
+        setCuttingWorkModeOpen(false);
+        await loadRef.current();
+      } catch (e) {
+        if (isKioskApiError(e)) {
+          setActionError(getKioskStepActionErrorMessage());
+        } else {
+          setActionError(e instanceof Error ? e.message : "Something went wrong.");
+        }
+      } finally {
+        completeInFlightRef.current = false;
+        setIsSubmittingAction(false);
+      }
+      return;
+    }
 
-  const submitSignatureAction = useCallback(async () => {
-    if (!detail) return;
-    const workerUserId = getWorkerUserIdForPhase(signatureDialogPhase);
-    if (workerUserId == null) {
+    if (selectedWorkerUserId == null) {
       setActionError("Please select a worker first.");
       return;
     }
-    if (!signatureDialogPhase) return;
-    const canvas = signatureCanvasRef.current;
-    if (!canvas) return;
-    if (isCanvasEmpty) {
-      setActionError("Please draw your signature before submitting.");
-      return;
-    }
 
-    const signatureBlob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob((blob) => resolve(blob), "image/png");
-    });
-    if (!signatureBlob) {
-      setActionError("Failed to capture signature image. Please try again.");
-      return;
-    }
+    const confirmMessage = "Do you want to start this task?";
+    if (!window.confirm(confirmMessage)) return;
 
     setIsSubmittingAction(true);
     setActionError(null);
     setActionSuccess(null);
     try {
-      await runKioskStepActionWithSignature({
-        stepId: detail.stepId,
-        phase: signatureDialogPhase,
-        workerUserId,
-        signatureBlob,
-        originalFilename: "signature.png",
-        contentType: "image/png",
+      const startResult = await postKioskStepStart(detail.stepId, {
+        workerUserId: selectedWorkerUserId,
       });
-      closeSignatureDialog();
-      setActionSuccess(
-        signatureDialogPhase === "start"
-          ? "Step started successfully."
-          : "Step completed successfully."
-      );
+      writeStepWorkerUserId(detail.stepId, startResult.userId);
+      setActionSuccess("Step started successfully.");
       await loadRef.current();
+      pendingAutoOpenWorkListRef.current = true;
     } catch (e) {
       if (isKioskApiError(e)) {
-        setActionError(getKioskStepActionErrorMessage(e.code));
+        setActionError(getKioskStepActionErrorMessage());
       } else {
         setActionError(e instanceof Error ? e.message : "Something went wrong.");
       }
     } finally {
       setIsSubmittingAction(false);
     }
-  }, [
-    closeSignatureDialog,
-    detail,
-    getWorkerUserIdForPhase,
-    isCanvasEmpty,
-    signatureDialogPhase,
-  ]);
+  }, [cuttingPlan, detail, selectedWorkerUserId]);
 
-  const handleOpenSignatureDownload = useCallback(
-    async (phase: "start" | "complete") => {
-      if (!detail) return;
-      setSignatureViewLoadingPhase(phase);
-      setSignatureViewError(null);
-      setSignatureEmptyMessage(null);
+  runStepActionRef.current = runStepAction;
 
-      try {
-        const result =
-          phase === "start"
-            ? await postKioskStepStartSignaturePresignDownload(detail.stepId)
-            : await postKioskStepCompleteSignaturePresignDownload(detail.stepId);
-        window.open(result.downloadUrl, "_blank", "noopener,noreferrer");
-      } catch (e) {
-        if (isKioskApiError(e) && e.code === "JOB404_KIOSK_STEP_SIG") {
-          setSignatureEmptyMessage("No signature is registered.");
-          return;
-        }
-        setSignatureViewError(
-          e instanceof Error
-            ? e.message
-            : "서명 조회 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요."
-        );
-      } finally {
-        setSignatureViewLoadingPhase(null);
-      }
-    },
-    [detail]
-  );
+  const scrollToIssues = useCallback(() => {
+    document
+      .getElementById("kiosk-step-issues")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
 
   const invalidId = !Number.isFinite(stepId) || stepId <= 0;
+  const stepWsActionBlocked =
+    detail != null && isStepActionBlocked(detail.stepId);
+  const showWsBlockingBanner =
+    detail != null && isStepBannerActive(detail.stepId) && blocking != null;
   const canStartStep =
-    detail?.stepStatus.trim().toUpperCase() === JOB_SECTION_STEP_STATUS.PENDING;
+    detail?.stepStatus.trim().toUpperCase() ===
+      JOB_SECTION_STEP_STATUS.PENDING && !stepWsActionBlocked;
   const canCompleteStep =
-    detail?.stepStatus.trim().toUpperCase() === JOB_SECTION_STEP_STATUS.IN_PROGRESS;
+    detail?.stepStatus.trim().toUpperCase() ===
+      JOB_SECTION_STEP_STATUS.IN_PROGRESS && !stepWsActionBlocked;
 
   const priorityDisplay = detail
     ? getKioskPriorityDisplay(detail.priority)
     : null;
   const itemSections = useMemo<KioskStepSection[]>(() => {
     if (!detail) return [];
-    if (Array.isArray(detail.sections) && detail.sections.length > 0) {
-      return detail.sections;
-    }
     return [
       {
         sectionId: detail.sectionId,
         sectionName: null,
-        fieldsSchema: null,
-        items:
-          detail.itemId != null
-            ? [{ itemId: detail.itemId, itemData: normalizeItemData(detail.itemData) }]
-            : [{ itemId: 1, itemData: normalizeItemData(detail.itemData) }],
+        fieldsSchema: detail.fieldsSchema ?? null,
+        items: (detail.items ?? []).map((item) => ({
+          ...item,
+          itemData: normalizeItemData(item.itemData),
+          itemDisplayData: normalizeItemData(item.itemDisplayData),
+        })),
       },
     ];
   }, [detail]);
@@ -491,9 +561,11 @@ export function KioskStepDetailPanel({
     if (!activeItemSection) return [];
     const discoveredFieldKeys = Array.from(
       new Set(
-        activeItemSection.items.flatMap((item) =>
-          Object.keys(normalizeItemData(item.itemData))
-        )
+        activeItemSection.items.flatMap((item) => {
+          const rawKeys = Object.keys(normalizeItemData(item.itemData));
+          const displayKeys = Object.keys(normalizeItemData(item.itemDisplayData));
+          return [...rawKeys, ...displayKeys];
+        })
       )
     );
     const fieldsSchema = activeItemSection.fieldsSchema ?? [];
@@ -527,6 +599,59 @@ export function KioskStepDetailPanel({
     return map;
   }, [activeItemSection]);
 
+  const currentItemIds = useMemo(() => {
+    if (!detail) return [];
+    return Array.from(
+      new Set(
+        (detail.items ?? [])
+          .map((item) => item.itemId)
+          .filter((id): id is number => Number.isFinite(id))
+      )
+    );
+  }, [detail]);
+
+  const progressDoneCount = useMemo(() => {
+    if (!detail) return 0;
+    const allowed = new Set(currentItemIds);
+    return completedItemIds.filter((id) => allowed.has(id)).length;
+  }, [completedItemIds, currentItemIds, detail]);
+
+  const progressTotalCount = currentItemIds.length;
+
+  const hasCuttingPlan = isCuttingPlanWorkable(cuttingPlan);
+
+  const allCutEntries = useMemo(() => {
+    if (!cuttingPlan?.planData) return [];
+    return flattenCuttingPlanCuts(cuttingPlan.planData);
+  }, [cuttingPlan]);
+
+  const validCutKeySet = useMemo(
+    () => new Set(allCutEntries.map((entry) => entry.cutKey)),
+    [allCutEntries]
+  );
+
+  const cutProgressDoneCount = useMemo(
+    () => countCompletedCuts(allCutEntries, new Set(completedCutKeys)),
+    [allCutEntries, completedCutKeys]
+  );
+
+  const cutProgressTotalCount = allCutEntries.length;
+
+  const triggerDoneCount = hasCuttingPlan
+    ? cutProgressDoneCount
+    : progressDoneCount;
+  const triggerTotalCount = hasCuttingPlan
+    ? cutProgressTotalCount
+    : progressTotalCount;
+
+  const itemWorkListSection = useMemo<ItemWorkListSectionInput | null>(() => {
+    if (!activeItemSection) return null;
+    return {
+      fieldsSchema: activeItemSection.fieldsSchema,
+      items: activeItemSection.items,
+    };
+  }, [activeItemSection]);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
@@ -547,11 +672,14 @@ export function KioskStepDetailPanel({
       }
     } catch {
       setHiddenColumnsBySection({});
+    } finally {
+      setHasHydratedHiddenColumns(true);
     }
   }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (!hasHydratedHiddenColumns) return;
     try {
       window.localStorage.setItem(
         HIDDEN_COLUMNS_STORAGE_KEY,
@@ -560,7 +688,130 @@ export function KioskStepDetailPanel({
     } catch {
       // Ignore storage failures (quota or restricted mode).
     }
-  }, [hiddenColumnsBySection]);
+  }, [hiddenColumnsBySection, hasHydratedHiddenColumns]);
+
+  useEffect(() => {
+    if (!detail) {
+      setCompletedItemIds([]);
+      setHasHydratedItemProgress(false);
+      return;
+    }
+    const map = readStepItemProgressMap();
+    const entry = map[String(detail.stepId)];
+    const allowed = new Set(currentItemIds);
+    const normalized = entry
+      ? entry.completedItemIds.filter((id) => allowed.has(id))
+      : [];
+    setCompletedItemIds(normalized);
+    setHasHydratedItemProgress(true);
+  }, [detail, currentItemIds]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!detail || !hasHydratedItemProgress) return;
+    try {
+      const map = readStepItemProgressMap();
+      if (completedItemIds.length === 0) {
+        delete map[String(detail.stepId)];
+      } else {
+        map[String(detail.stepId)] = {
+          completedItemIds,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      if (Object.keys(map).length === 0) {
+        window.localStorage.removeItem(ITEM_PROGRESS_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(ITEM_PROGRESS_STORAGE_KEY, JSON.stringify(map));
+      }
+    } catch {
+      // Ignore storage failures (quota or restricted mode).
+    }
+  }, [completedItemIds, detail, hasHydratedItemProgress]);
+
+  useEffect(() => {
+    if (!detail?.sectionId) {
+      setCuttingPlan(null);
+      setCuttingPlanFetchSettled(false);
+      return;
+    }
+    setCuttingPlanFetchSettled(false);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await getKioskCuttingPlan(detail.sectionId);
+        if (cancelled) return;
+        setCuttingPlan(isCuttingPlanWorkable(res) ? res : null);
+      } catch {
+        if (!cancelled) setCuttingPlan(null);
+      } finally {
+        if (!cancelled) setCuttingPlanFetchSettled(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [detail?.sectionId]);
+
+  useEffect(() => {
+    if (!pendingAutoOpenWorkListRef.current) return;
+    if (!detail || !cuttingPlanFetchSettled) return;
+    if (
+      detail.stepStatus.trim().toUpperCase() !==
+      JOB_SECTION_STEP_STATUS.IN_PROGRESS
+    ) {
+      return;
+    }
+
+    pendingAutoOpenWorkListRef.current = false;
+    if (isCuttingPlanWorkable(cuttingPlan)) {
+      setCuttingWorkModeOpen(true);
+      return;
+    }
+    setItemWorkListOpen(true);
+  }, [cuttingPlan, cuttingPlanFetchSettled, detail]);
+
+  useEffect(() => {
+    if (!cuttingPlan?.planId || !isCuttingPlanWorkable(cuttingPlan)) {
+      setCompletedCutKeys([]);
+      setHasHydratedCutProgress(false);
+      return;
+    }
+    const map = readCutProgressMap();
+    const entry = map[String(cuttingPlan.planId)];
+    const normalized = pruneCompletedCutKeys(
+      entry?.completedCutKeys ?? [],
+      validCutKeySet
+    );
+    setCompletedCutKeys(normalized);
+    setHasHydratedCutProgress(true);
+  }, [cuttingPlan, validCutKeySet]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!cuttingPlan?.planId || !hasHydratedCutProgress) return;
+    try {
+      const map = readCutProgressMap();
+      if (completedCutKeys.length === 0) {
+        delete map[String(cuttingPlan.planId)];
+      } else {
+        map[String(cuttingPlan.planId)] = {
+          completedCutKeys,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      if (Object.keys(map).length === 0) {
+        window.localStorage.removeItem(CUT_PROGRESS_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(
+          CUT_PROGRESS_STORAGE_KEY,
+          JSON.stringify(map)
+        );
+      }
+    } catch {
+      // Ignore storage failures.
+    }
+  }, [completedCutKeys, cuttingPlan?.planId, hasHydratedCutProgress]);
 
   useEffect(() => {
     if (itemSections.length === 0) return;
@@ -571,9 +822,10 @@ export function KioskStepDetailPanel({
         const allowed = new Set(
           Array.from(
             new Set(
-              section.items.flatMap((item) =>
-                Object.keys(normalizeItemData(item.itemData))
-              )
+              section.items.flatMap((item) => [
+                ...Object.keys(normalizeItemData(item.itemData)),
+                ...Object.keys(normalizeItemData(item.itemDisplayData)),
+              ])
             )
           ).concat(
             (section.fieldsSchema ?? [])
@@ -605,6 +857,97 @@ export function KioskStepDetailPanel({
       return { ...prev, [sectionId]: [] };
     });
   }, []);
+
+  const maybeNudgeComplete = useCallback(
+    (
+      mode: "item" | "cut",
+      prevDone: number,
+      nextDone: number,
+      total: number,
+      stepInProgress: boolean
+    ) => {
+      if (!stepInProgress || total === 0) return;
+      if (nextDone !== total || prevDone === total) return;
+
+      if (
+        window.confirm(getAllWorkDoneCompleteNudgeMessage(mode))
+      ) {
+        void runStepActionRef.current("complete", { skipConfirm: true });
+      }
+    },
+    []
+  );
+
+  const toggleItemDone = useCallback(
+    (itemId: number) => {
+      if (!Number.isFinite(itemId)) return;
+
+      const allowed = new Set(currentItemIds);
+      const prevDone = completedItemIds.filter((id) => allowed.has(id)).length;
+      const next = completedItemIds.includes(itemId)
+        ? completedItemIds.filter((id) => id !== itemId)
+        : [...completedItemIds, itemId];
+      const nextDone = next.filter((id) => allowed.has(id)).length;
+      const total = currentItemIds.length;
+      const stepInProgress =
+        detail?.stepStatus.trim().toUpperCase() ===
+        JOB_SECTION_STEP_STATUS.IN_PROGRESS;
+
+      setCompletedItemIds(next);
+      maybeNudgeComplete("item", prevDone, nextDone, total, stepInProgress);
+    },
+    [
+      completedItemIds,
+      currentItemIds,
+      detail?.stepStatus,
+      maybeNudgeComplete,
+    ]
+  );
+
+  const toggleCutDone = useCallback(
+    (cutKey: string) => {
+      if (!cutKey) return;
+
+      const prevDone = countCompletedCuts(allCutEntries, new Set(completedCutKeys));
+      const next = completedCutKeys.includes(cutKey)
+        ? completedCutKeys.filter((key) => key !== cutKey)
+        : [...completedCutKeys, cutKey];
+      const nextDone = countCompletedCuts(allCutEntries, new Set(next));
+      const total = allCutEntries.length;
+      const stepInProgress =
+        detail?.stepStatus.trim().toUpperCase() ===
+        JOB_SECTION_STEP_STATUS.IN_PROGRESS;
+
+      setCompletedCutKeys(next);
+      maybeNudgeComplete("cut", prevDone, nextDone, total, stepInProgress);
+    },
+    [
+      allCutEntries,
+      completedCutKeys,
+      detail?.stepStatus,
+      maybeNudgeComplete,
+    ]
+  );
+
+  const openWorkList = useCallback(() => {
+    if (hasCuttingPlan && cuttingPlan) {
+      setCuttingWorkModeOpen(true);
+      return;
+    }
+    setItemWorkListOpen(true);
+  }, [cuttingPlan, hasCuttingPlan]);
+
+  const summaryPreview = useMemo(() => {
+    if (!detail) return "";
+    const parts: string[] = [];
+    const orderNo = detail.orderNo?.trim();
+    if (orderNo) parts.push(`Order ${formatDash(detail.orderNo)}`);
+    if (detail.remarks?.trim()) {
+      parts.push("Remarks");
+    }
+    parts.push("Job files");
+    return parts.join(" · ");
+  }, [detail]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-6">
@@ -718,94 +1061,109 @@ export function KioskStepDetailPanel({
       ) : null}
 
       {detail && !loading && !invalidId && !authSetup && !notFound ? (
-        <div className="flex flex-col gap-8">
-          <header className="flex flex-col gap-3 border-b border-slate-200 pb-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => void load()}
-                className="order-2 inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 md:order-2 md:text-base"
+        <div className="flex flex-col gap-6">
+          {showWsBlockingBanner ? (
+            <KioskStepBlockingBanner
+              title={blocking.title}
+              body={blocking.body}
+            />
+          ) : null}
+          <div className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 py-5 backdrop-blur supports-[backdrop-filter]:bg-white/80 md:py-6">
+            <div className="flex flex-wrap items-center gap-3 px-2 md:gap-5 md:px-3">
+              <span
+                className={`inline-flex items-center rounded-md bg-slate-50 px-3.5 py-2 text-sm md:text-base ${priorityDisplay?.className ?? "text-slate-700"}`}
               >
-                <RefreshCw className="size-4 md:size-5" aria-hidden />
-                Refresh
-              </button>
-              <div className="order-1 flex min-w-0 flex-wrap items-center gap-3">
-                <h1 className="text-2xl font-semibold tracking-tight text-slate-900 md:text-3xl">
-                  {detail.jobNo}
-                </h1>
-                <KioskStepStatusBadge status={detail.stepStatus} />
-                <KioskJobStatusBadge status={detail.jobStatus} />
+                {priorityDisplay?.label ?? "—"}
+              </span>
+              <span className="text-xl font-semibold text-slate-900 md:text-2xl">
+                {detail.jobNo}
+              </span>
+              <KioskJobStatusBadge status={detail.jobStatus} />
+              <KioskStepStatusBadge status={detail.stepStatus} />
+              <KioskOpenIssueBadge
+                count={detail.openIssueCount}
+                onClick={scrollToIssues}
+              />
+
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-3 md:gap-4">
+                {canStartStep ? (
+                  <>
+                    <p className="max-w-[min(100%,18rem)] truncate text-base text-slate-700 md:max-w-[22rem] md:text-lg">
+                      <span className="font-medium text-slate-600">
+                        Active worker:
+                      </span>{" "}
+                      <span className="font-semibold text-slate-900">
+                        {workersLoading ? "Loading…" : activeWorkerDisplayName}
+                      </span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void runStepAction("start")}
+                      disabled={
+                        isSubmittingAction || selectedWorkerUserId == null
+                      }
+                      className="inline-flex min-h-14 min-w-[9.5rem] shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 text-base font-semibold text-slate-800 shadow-sm hover:border-slate-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 md:min-h-16 md:text-lg"
+                    >
+                      <Play className="size-5 shrink-0 text-slate-500" aria-hidden />
+                      Start
+                    </button>
+                  </>
+                ) : null}
+                {canCompleteStep ? (
+                  <button
+                    type="button"
+                    onClick={() => void runStepAction("complete")}
+                    disabled={
+                      isSubmittingAction || workerUserIdForComplete == null
+                    }
+                    className="inline-flex min-h-14 min-w-[9.5rem] items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 text-base font-semibold text-slate-800 shadow-sm hover:border-slate-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 md:min-h-16 md:text-lg"
+                  >
+                    <Check className="size-5 shrink-0 text-slate-500" aria-hidden />
+                    Complete
+                  </button>
+                ) : null}
               </div>
             </div>
+          </div>
+
+          <header className="flex flex-col gap-2">
             <p className="text-xl text-slate-800 md:text-2xl">{detail.stepName}</p>
+            {workersError ? <p className="text-sm text-red-700">{workersError}</p> : null}
+            {actionError ? (
+              <p className="text-sm text-red-700 md:text-base">{actionError}</p>
+            ) : null}
+            {actionSuccess ? (
+              <p className="text-sm text-emerald-700 md:text-base">{actionSuccess}</p>
+            ) : null}
           </header>
 
-          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:p-6">
-            <h2 className="text-lg font-semibold text-slate-900 md:text-xl">
-              Summary
-            </h2>
-            <dl className="mt-4 grid gap-4 text-base md:grid-cols-2 md:text-lg">
-              <div>
-                <dt className="font-medium text-slate-500">Job number</dt>
-                <dd className="mt-1 text-slate-900">{detail.jobNo}</dd>
-              </div>
-              <div>
-                <dt className="font-medium text-slate-500">Order number</dt>
-                <dd className="mt-1 text-slate-900">
-                  {formatDash(detail.orderNo)}
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-slate-500">Priority</dt>
-                <dd
-                  className={`mt-1 text-slate-900 ${
-                    priorityDisplay?.className ?? ""
-                  }`}
-                >
-                  {priorityDisplay?.label ?? "—"}
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-slate-500">Job status</dt>
-                <dd className="mt-1">
-                  <KioskJobStatusBadge status={detail.jobStatus} />
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-slate-500">Due date</dt>
-                <dd className="mt-1 text-slate-900">
-                  {formatDash(detail.estimateDelivery)}
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-slate-500">Started</dt>
-                <dd className="mt-1 text-slate-900">
-                  {formatDateTime(detail.startedAt)}
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-slate-500">Completed</dt>
-                <dd className="mt-1 text-slate-900">
-                  {formatDateTime(detail.completedAt)}
-                </dd>
-              </div>
-              <div className="md:col-span-2">
-                <dt className="font-medium text-slate-500">Remarks</dt>
-                <dd className="mt-1 whitespace-pre-wrap text-slate-900">
-                  {formatDash(detail.remarks)}
-                </dd>
-              </div>
-            </dl>
-            <KioskStepJobFilesSection
-              key={detail.jobId}
-              jobId={detail.jobId}
-            />
-          </section>
+          <KioskStepIssuesSection
+            jobId={detail.jobId}
+            stepId={detail.stepId}
+            openIssueCount={detail.openIssueCount}
+            reporterUserId={selectedWorkerUserId}
+            reporterReady={selectedWorkerUserId != null && !workersLoading}
+            onIssuesChanged={() => void loadRef.current()}
+          />
 
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:p-6">
-            <h2 className="text-lg font-semibold text-slate-900 md:text-xl">
-              Item data
-            </h2>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <h2 className="text-lg font-semibold text-slate-900 md:text-xl">
+                Item data
+              </h2>
+              <aside className="flex w-full flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:w-auto">
+                <p className="shrink-0 text-sm font-semibold tabular-nums text-slate-900">
+                  {triggerDoneCount}/{triggerTotalCount}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => openWorkList()}
+                  className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-100"
+                >
+                  Open work list
+                </button>
+              </aside>
+            </div>
             {itemSections.length === 0 || !activeItemSection ? (
               <p className="mt-4 text-lg text-slate-600 md:text-xl">
                 No extra fields for this task.
@@ -839,7 +1197,7 @@ export function KioskStepDetailPanel({
                   </div>
                 ) : null}
 
-                <div className="overflow-x-auto rounded-lg border border-slate-200">
+                <div className="rounded-lg border border-slate-200">
                   <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2">
                     <p className="text-sm text-slate-600">
                       {activeItemSection.sectionName?.trim()
@@ -850,7 +1208,7 @@ export function KioskStepDetailPanel({
                     <button
                       type="button"
                       onClick={() => resetHiddenColumns(activeItemSection.sectionId)}
-                      className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                      className="shrink-0 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                       disabled={
                         (hiddenColumnsBySection[activeItemSection.sectionId] ?? [])
                           .length === 0
@@ -859,16 +1217,19 @@ export function KioskStepDetailPanel({
                       Reset hidden columns
                     </button>
                   </div>
+                  <div className="max-h-[min(65vh,800px)] overflow-auto">
                   <table className="w-full min-w-[480px] border-collapse text-left text-sm">
                     <thead className="bg-slate-50">
                       <tr>
-                        <th className="border-b border-r border-slate-200 px-3 py-2 font-semibold text-slate-700">
+                        <th
+                          className={`border-b border-r border-slate-200 px-3 py-2 font-semibold text-slate-700 ${kioskItemTableSticky.rowIndexHeader}`}
+                        >
                           #
                         </th>
                         {visibleItemFieldKeys.map((key) => (
                           <th
                             key={key}
-                            className="border-b border-r border-slate-200 px-3 py-2 font-semibold text-slate-700 last:border-r-0"
+                            className={`border-b border-r border-slate-200 px-3 py-2 font-semibold text-slate-700 last:border-r-0 ${kioskItemTableSticky.headerCell}`}
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="truncate">
@@ -891,11 +1252,11 @@ export function KioskStepDetailPanel({
                       </tr>
                     </thead>
                     <tbody>
-                      {activeItemSection.items.map((item, index) => {
-                        const rowData = normalizeItemData(item.itemData);
-                        return (
+                      {activeItemSection.items.map((item, index) => (
                           <tr key={`${item.itemId}-${index}`}>
-                            <td className="border-b border-r border-slate-200 px-3 py-2 text-slate-700">
+                            <td
+                              className={`border-b border-r border-slate-200 px-3 py-2 text-slate-700 ${kioskItemTableSticky.rowIndexCell}`}
+                            >
                               {index + 1}
                             </td>
                             {visibleItemFieldKeys.map((key) => (
@@ -903,12 +1264,11 @@ export function KioskStepDetailPanel({
                                 key={key}
                                 className="border-b border-r border-slate-200 px-3 py-2 text-slate-900 last:border-r-0"
                               >
-                                {formatItemDataValue(rowData[key])}
+                                {formatItemDataValue(getItemCellValue(item, key))}
                               </td>
                             ))}
                           </tr>
-                        );
-                      })}
+                        ))}
                       {activeItemSection.items.length === 0 ? (
                         <tr>
                           <td
@@ -930,199 +1290,111 @@ export function KioskStepDetailPanel({
                       ) : null}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               </div>
             )}
           </section>
 
-          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:p-6">
-            <h2 className="text-lg font-semibold text-slate-900 md:text-xl">Step action</h2>
-            <div className="mt-4 space-y-4">
-              <div className="flex flex-col gap-2 md:flex-row md:items-end md:gap-3">
-                <div className="w-full md:max-w-56">
-                  <label
-                    htmlFor="kiosk-start-worker-user-id"
-                    className="mb-1.5 block text-sm font-medium text-slate-600"
-                  >
-                    Start worker
-                  </label>
-                  <select
-                    id="kiosk-start-worker-user-id"
-                    value={startWorkerUserId != null ? String(startWorkerUserId) : ""}
-                    onChange={(event) => {
-                      const workerUserId = Number.parseInt(event.target.value, 10);
-                      setStartWorkerUserId(workerUserId);
-                      if (Number.isFinite(workerUserId)) {
-                        setLastSelectedWorkerUserId(workerUserId);
-                      }
-                    }}
-                    disabled={workersLoading || workers.length === 0}
-                    className="min-h-12 w-full rounded-md border border-slate-300 bg-white px-3 text-base text-slate-900 shadow-sm outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200 disabled:bg-slate-100 disabled:text-slate-500 md:min-h-14 md:text-lg"
-                  >
-                    {workers.length === 0 ? (
-                      <option value="">
-                        {workersLoading ? "Loading workers..." : "No workers available"}
-                      </option>
-                    ) : null}
-                    {workers.map((worker) => (
-                      <option key={worker.userId} value={worker.userId}>
-                        {worker.fullName}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleOpenSignatureDialog("start")}
-                  disabled={!canStartStep || isSubmittingAction || workers.length === 0}
-                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md bg-slate-900 px-5 text-base font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 md:min-h-14 md:text-lg"
-                >
-                  <Circle className="size-5 md:size-6" aria-hidden />
-                  Start
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleOpenSignatureDownload("start")}
-                  disabled={signatureViewLoadingPhase != null}
-                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 md:min-h-14 md:text-base"
-                >
-                  <ClipboardList className="size-5 md:size-6" aria-hidden />
-                  {signatureViewLoadingPhase === "start" ? "Loading..." : "Sig"}
-                </button>
-              </div>
+          <KioskItemWorkListModal
+            open={itemWorkListOpen}
+            onClose={() => setItemWorkListOpen(false)}
+            stepId={detail.stepId}
+            section={itemWorkListSection}
+            visibleFieldKeys={visibleItemFieldKeys}
+            fieldsSchema={activeItemSection?.fieldsSchema}
+            completedItemIds={completedItemIds}
+            progressDoneCount={progressDoneCount}
+            progressTotalCount={progressTotalCount}
+            onToggleItemDone={toggleItemDone}
+          />
 
-              <div className="flex flex-col gap-2 md:flex-row md:items-end md:gap-3">
-                <div className="w-full md:max-w-56">
-                  <label
-                    htmlFor="kiosk-complete-worker-user-id"
-                    className="mb-1.5 block text-sm font-medium text-slate-600"
-                  >
-                    Complete worker
-                  </label>
-                  <select
-                    id="kiosk-complete-worker-user-id"
-                    value={completeWorkerUserId != null ? String(completeWorkerUserId) : ""}
-                    onChange={(event) => {
-                      const workerUserId = Number.parseInt(event.target.value, 10);
-                      setCompleteWorkerUserId(workerUserId);
-                      if (Number.isFinite(workerUserId)) {
-                        setLastSelectedWorkerUserId(workerUserId);
-                      }
-                    }}
-                    disabled={workersLoading || workers.length === 0}
-                    className="min-h-12 w-full rounded-md border border-slate-300 bg-white px-3 text-base text-slate-900 shadow-sm outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200 disabled:bg-slate-100 disabled:text-slate-500 md:min-h-14 md:text-lg"
-                  >
-                    {workers.length === 0 ? (
-                      <option value="">
-                        {workersLoading ? "Loading workers..." : "No workers available"}
-                      </option>
-                    ) : null}
-                    {workers.map((worker) => (
-                      <option key={worker.userId} value={worker.userId}>
-                        {worker.fullName}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleOpenSignatureDialog("complete")}
-                  disabled={!canCompleteStep || isSubmittingAction || workers.length === 0}
-                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md bg-emerald-700 px-5 text-base font-semibold text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50 md:min-h-14 md:text-lg"
-                >
-                  <CheckCircle2 className="size-5 md:size-6" aria-hidden />
-                  Complete
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleOpenSignatureDownload("complete")}
-                  disabled={signatureViewLoadingPhase != null}
-                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 md:min-h-14 md:text-base"
-                >
-                  <ClipboardList className="size-5 md:size-6" aria-hidden />
-                  {signatureViewLoadingPhase === "complete" ? "Loading..." : "Sig"}
-                </button>
-              </div>
-            </div>
-            {workersError ? <p className="mt-3 text-sm text-red-700">{workersError}</p> : null}
-            {signatureEmptyMessage ? (
-              <p className="mt-3 text-sm text-slate-600 md:text-base">
-                {signatureEmptyMessage}
-              </p>
-            ) : null}
-            {signatureViewError ? (
-              <p className="mt-3 text-sm text-red-700 md:text-base">{signatureViewError}</p>
-            ) : null}
-            {actionError ? (
-              <p className="mt-3 text-sm text-red-700 md:text-base">{actionError}</p>
-            ) : null}
-            {actionSuccess ? (
-              <p className="mt-3 text-sm text-emerald-700 md:text-base">{actionSuccess}</p>
-            ) : null}
-          </section>
+          {cuttingPlan && hasCuttingPlan ? (
+            <KioskCuttingWorkModeModal
+              open={cuttingWorkModeOpen}
+              onClose={() => setCuttingWorkModeOpen(false)}
+              stepId={detail.stepId}
+              plan={cuttingPlan}
+              sectionItems={detail.items ?? []}
+              completedCutKeys={completedCutKeys}
+              progressDoneCount={cutProgressDoneCount}
+              progressTotalCount={cutProgressTotalCount}
+              onToggleCutDone={toggleCutDone}
+            />
+          ) : null}
 
-        </div>
-      ) : null}
+          <div className="flex flex-col gap-3">
+            <KioskCuttingMapEntry
+              sectionId={detail.sectionId}
+              sectionItems={detail.items ?? []}
+            />
 
-      {signatureDialogPhase ? (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/45 p-4">
-          <div className="w-full max-w-2xl rounded-xl bg-white p-5 shadow-xl md:p-6">
-            <h3 className="text-lg font-semibold text-slate-900 md:text-xl">
-              {signatureDialogPhase === "start"
-                ? "Sign to start step"
-                : "Sign to complete step"}
-            </h3>
-            <p className="mt-2 text-sm text-slate-600 md:text-base">
-              Draw your signature in the canvas below.
-            </p>
-            <div className="mt-4 overflow-hidden rounded-lg border border-slate-300">
-              <canvas
-                ref={signatureCanvasRef}
-                width={900}
-                height={280}
-                className="h-56 w-full touch-none bg-white"
-                onPointerDown={(event) => {
-                  const point = getPointerPosition(event);
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                  beginStroke(point.x, point.y);
-                }}
-                onPointerMove={(event) => {
-                  const point = getPointerPosition(event);
-                  continueStroke(point.x, point.y);
-                }}
-                onPointerUp={() => endStroke()}
-                onPointerCancel={() => endStroke()}
-                onPointerLeave={() => endStroke()}
-              />
-            </div>
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <section
+              className="rounded-lg border border-slate-200 bg-slate-50/80"
+              aria-labelledby="kiosk-step-summary-heading"
+            >
               <button
                 type="button"
-                onClick={clearSignatureCanvas}
-                className="inline-flex min-h-10 items-center justify-center rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+                onClick={() => setSummaryOpen((open) => !open)}
+                className="flex w-full min-h-12 items-center justify-between gap-3 px-4 py-3 text-left md:min-h-14 md:px-5"
+                aria-expanded={summaryOpen}
               >
-                Clear signature
+                <div className="min-w-0">
+                  <span
+                    id="kiosk-step-summary-heading"
+                    className="text-base font-semibold text-slate-800 md:text-lg"
+                  >
+                    Job details
+                  </span>
+                  {!summaryOpen ? (
+                    <p className="mt-0.5 truncate text-sm text-slate-600 md:text-base">
+                      {summaryPreview}
+                    </p>
+                  ) : null}
+                </div>
+                <ChevronDown
+                  className={`size-5 shrink-0 text-slate-500 transition-transform md:size-6 ${
+                    summaryOpen ? "rotate-180" : ""
+                  }`}
+                  aria-hidden
+                />
               </button>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={closeSignatureDialog}
-                  disabled={isSubmittingAction}
-                  className="inline-flex min-h-10 items-center justify-center rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void submitSignatureAction()}
-                  disabled={isSubmittingAction}
-                  className="inline-flex min-h-10 items-center justify-center rounded-md bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-                >
-                  {isSubmittingAction ? "Processing..." : "Submit"}
-                </button>
-              </div>
-            </div>
+
+              {summaryOpen ? (
+                <div className="border-t border-slate-200 px-4 pb-5 pt-4 md:px-5">
+                  <dl className="grid gap-4 text-base md:grid-cols-2 md:gap-x-6 md:text-lg">
+                    <div>
+                      <dt className="font-medium text-slate-500">Order number</dt>
+                      <dd className="mt-1 text-slate-900">
+                        {formatDash(detail.orderNo)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="font-medium text-slate-500">Started</dt>
+                      <dd className="mt-1 text-slate-900">
+                        {formatDateTime(detail.startedAt)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="font-medium text-slate-500">Completed</dt>
+                      <dd className="mt-1 text-slate-900">
+                        {formatDateTime(detail.completedAt)}
+                      </dd>
+                    </div>
+                    <div className="md:col-span-2">
+                      <dt className="font-medium text-slate-500">Remarks</dt>
+                      <dd className="mt-1 whitespace-pre-wrap text-slate-900">
+                        {formatDash(detail.remarks)}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <KioskStepJobFilesSection key={detail.jobId} jobId={detail.jobId} />
+                </div>
+              ) : null}
+            </section>
           </div>
+
         </div>
       ) : null}
     </div>

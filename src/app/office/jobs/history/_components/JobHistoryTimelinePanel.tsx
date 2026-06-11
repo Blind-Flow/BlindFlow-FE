@@ -48,6 +48,11 @@ function ValueScrollBox({ value }: { value: string | null }) {
   );
 }
 
+function historyFieldLabel(item: JobHistoryTimelineItemDto): string {
+  if (item.eventType !== "CONTENT_CHANGED") return item.fieldName ?? "Field";
+  return item.displaySubject?.trim() || item.fieldName?.trim() || "Field";
+}
+
 function getEventBadgeStyle(eventType: JobHistoryTimelineItemDto["eventType"]): {
   label: string;
   className: string;
@@ -219,7 +224,10 @@ export default function JobHistoryTimelinePanel({
                 {item.eventType === "CONTENT_CHANGED" ? (
                   <div className="space-y-2">
                     <div className="text-xs text-slate-600">
-                      Field: <span className="font-medium text-slate-800">{item.fieldName ?? "—"}</span>
+                      Field:{" "}
+                      <span className="font-medium text-slate-800">
+                        {historyFieldLabel(item)}
+                      </span>
                     </div>
 
                     {(item.reasonType || item.reasonDetail) && (

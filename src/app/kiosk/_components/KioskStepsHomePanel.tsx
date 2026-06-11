@@ -3,13 +3,17 @@
 import {
   AlertCircle,
   ClipboardList,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   RefreshCw,
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
+import { KioskPinnedNoticesBanner } from "@/app/kiosk/_components/KioskPinnedNoticesBanner";
+import { KioskOpenIssueBadge } from "@/app/kiosk/_components/KioskOpenIssueBadge";
 import { KioskJobStatusBadge } from "@/app/kiosk/_components/KioskJobStatusBadge";
 import { KioskStepStatusBadge } from "@/app/kiosk/_components/KioskStepStatusBadge";
 import { getKioskPriorityDisplay } from "@/app/kiosk/_constants/kioskPriority";
@@ -27,7 +31,11 @@ import {
   getKioskWorkstationId,
   hasKioskCredentials,
 } from "@/lib/kiosk/kioskCredentials";
+import { useKioskQueue } from "@/lib/kiosk/KioskQueueContext";
+import { useKioskWorker } from "@/lib/kiosk/KioskWorkerContext";
+import { useHasKioskCredentials } from "@/lib/kiosk/useHasKioskCredentials";
 import { useKioskResumeRefetch } from "@/lib/kiosk/useKioskResumeRefetch";
+import { useKioskWsReload } from "@/lib/notifications/useKioskWsReload";
 import type {
   KioskQueueSearchMatch,
   KioskStepListItem,
@@ -38,7 +46,7 @@ const PAGE_SIZE = 20;
 const SEARCH_LIMIT = 25;
 const SEARCH_DEBOUNCE_MS = 300;
 
-/** # and Open sit in the outer flex; five middle columns share tighter gaps. */
+/** # and Issues sit in the outer flex; five middle columns share tighter gaps. */
 const KIOSK_TASK_LIST_OUTER = "flex min-w-0 w-full items-center gap-x-3";
 
 /** Priority ↔ Status ↔ Job no. ↔ Step */
@@ -49,14 +57,31 @@ function isKioskApiError(e: unknown): e is KioskApiError {
   return e instanceof KioskApiError;
 }
 
-type KioskListMode = "assigned" | "filtered";
-
 function lastPageIndex(totalElements: number, size: number): number {
   if (totalElements <= 0) return 0;
   return Math.max(0, Math.ceil(totalElements / size) - 1);
 }
 
 export function KioskStepsHomePanel() {
+  const hasKioskCreds = useHasKioskCredentials();
+  const {
+    workers,
+    workersLoading,
+    workersError,
+    selectedWorkerUserId,
+    setSelectedWorkerUserId,
+    reloadWorkers,
+  } = useKioskWorker();
+  const {
+    queueHydrated,
+    searchQuery,
+    setSearchQuery,
+    selectedJobIds,
+    setSelectedJobIds,
+    listMode,
+    setListMode,
+    clearQueue,
+  } = useKioskQueue();
   const [page, setPage] = useState(0);
   /** Bumps when the tab becomes visible again so page 0 also refetches. */
   const [resumeTick, setResumeTick] = useState(0);
@@ -64,30 +89,26 @@ export function KioskStepsHomePanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [workstationName, setWorkstationName] = useState<string | null>(null);
-  const [listMode, setListMode] = useState<KioskListMode>("assigned");
-  const [searchQuery, setSearchQuery] = useState("");
   const [searchMatches, setSearchMatches] = useState<KioskQueueSearchMatch[]>(
     []
   );
-  const [selectedJobIds, setSelectedJobIds] = useState<number[]>([]);
   const [filteredSteps, setFilteredSteps] = useState<KioskStepListItem[] | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const [isFiltering, setIsFiltering] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [filterError, setFilterError] = useState<string | null>(null);
+  const [searchDetailsOpen, setSearchDetailsOpen] = useState(false);
   const workstationId = getKioskWorkstationId();
 
   const clearSearchAndFilterState = useCallback(() => {
-    setSearchQuery("");
+    clearQueue();
     setSearchMatches([]);
-    setSelectedJobIds([]);
     setFilteredSteps(null);
     setSearchError(null);
     setFilterError(null);
-    setListMode("assigned");
     setIsSearching(false);
     setIsFiltering(false);
-  }, []);
+  }, [clearQueue]);
 
   const load = useCallback(async () => {
     if (!hasKioskCredentials()) {
@@ -128,17 +149,23 @@ export function KioskStepsHomePanel() {
     if (!hasKioskCredentials()) return;
     setPage(0);
     setResumeTick((t) => t + 1);
-    clearSearchAndFilterState();
-    setListMode("assigned");
-  }, [clearSearchAndFilterState]);
+  }, []);
 
   useKioskResumeRefetch(onListResume, true);
+
+  useKioskWsReload(
+    useCallback(() => {
+      onListResume();
+    }, [onListResume]),
+    hasKioskCreds
+  );
 
   useEffect(() => {
     void load();
   }, [load]);
 
   useEffect(() => {
+    if (!queueHydrated) return;
     if (!hasKioskCredentials()) return;
     if (workstationId == null) {
       setSearchError("Workstation ID is not configured. Open Setup and save it.");
@@ -204,9 +231,10 @@ export function KioskStepsHomePanel() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [searchQuery, workstationId]);
+  }, [searchQuery, workstationId, queueHydrated, setSelectedJobIds, setListMode]);
 
   useEffect(() => {
+    if (!queueHydrated) return;
     if (!hasKioskCredentials()) return;
     if (workstationId == null) return;
     if (!searchQuery.trim()) return;
@@ -255,22 +283,22 @@ export function KioskStepsHomePanel() {
     return () => {
       cancelled = true;
     };
-  }, [searchQuery, selectedJobIds, workstationId]);
+  }, [searchQuery, selectedJobIds, workstationId, queueHydrated, resumeTick, setListMode]);
 
-  const noCredentials = !hasKioskCredentials() && !loading && !error;
+  const noCredentials = !hasKioskCreds && !loading && !error;
 
   const emptyAssigned =
     data &&
     data.content.length === 0 &&
     !error &&
-    hasKioskCredentials() &&
+    hasKioskCreds &&
     !loading;
 
   const displayedRows =
     listMode === "filtered" ? (filteredSteps ?? []) : (data?.content ?? []);
 
   const showList =
-    !loading && displayedRows.length > 0 && !error && hasKioskCredentials();
+    !loading && displayedRows.length > 0 && !error && hasKioskCreds;
 
   const size = data?.size ?? PAGE_SIZE;
   const totalElements = data?.totalElements ?? 0;
@@ -280,8 +308,8 @@ export function KioskStepsHomePanel() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 md:text-3xl">
             Tasks
           </h1>
@@ -292,101 +320,194 @@ export function KioskStepsHomePanel() {
             </p>
           ) : null}
         </div>
-        <div className="flex flex-wrap gap-3">
-          <button
-            type="button"
-            disabled={loading || !hasKioskCredentials()}
-            onClick={() => void load()}
-            className="inline-flex min-h-12 min-w-[7.5rem] items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-base font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 md:min-h-14 md:text-lg"
-          >
-            <RefreshCw
-              className={`size-5 md:size-6 ${loading ? "animate-spin" : ""}`}
-              aria-hidden
-            />
-            Refresh
-          </button>
-          <Link
-            href="/kiosk/setup"
-            className="inline-flex min-h-12 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 text-base font-semibold text-slate-800 hover:bg-slate-50 md:min-h-14 md:text-lg"
-          >
-            Setup
-          </Link>
+        <div className="flex w-full min-w-0 flex-col items-stretch gap-1.5 sm:w-auto sm:shrink-0 sm:items-end">
+          <div className="flex flex-nowrap items-center justify-end gap-2 sm:gap-3">
+            {hasKioskCreds ? (
+              <>
+                <span className="hidden shrink-0 text-sm font-semibold text-slate-700 sm:inline md:text-base">
+                  Active worker
+                </span>
+                <select
+                  id="kiosk-home-active-worker"
+                  aria-label="Active worker"
+                  title="Active worker"
+                  value={
+                    selectedWorkerUserId != null ? String(selectedWorkerUserId) : ""
+                  }
+                  onChange={(e) => {
+                    const n = Number.parseInt(e.target.value, 10);
+                    setSelectedWorkerUserId(Number.isFinite(n) ? n : null);
+                  }}
+                  disabled={workersLoading || workers.length === 0}
+                  className="min-h-12 min-w-0 shrink rounded-lg border border-slate-300 bg-white px-3 text-base font-medium text-slate-900 shadow-sm outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 sm:w-44 md:min-h-14 md:w-52 md:text-lg"
+                >
+                  {workers.length === 0 ? (
+                    <option value="">
+                      {workersLoading ? "Loading workers..." : "No workers available"}
+                    </option>
+                  ) : null}
+                  {workers.map((w) => (
+                    <option key={w.userId} value={w.userId}>
+                      {w.fullName}
+                    </option>
+                  ))}
+                </select>
+              </>
+            ) : null}
+            <button
+              type="button"
+              disabled={loading || !hasKioskCreds}
+              onClick={() => {
+                void load();
+                void reloadWorkers();
+              }}
+              className="inline-flex h-12 min-h-12 min-w-[7.5rem] shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-base font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 md:h-14 md:min-h-14 md:text-lg"
+            >
+              <RefreshCw
+                className={`size-5 md:size-6 ${loading ? "animate-spin" : ""}`}
+                aria-hidden
+              />
+              Refresh
+            </button>
+          </div>
+          {hasKioskCreds && workersError ? (
+            <p className="text-right text-xs text-red-700 md:text-sm">{workersError}</p>
+          ) : null}
         </div>
       </div>
 
-      {hasKioskCredentials() ? (
+      {hasKioskCreds ? <KioskPinnedNoticesBanner /> : null}
+
+      {hasKioskCreds ? (
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:p-5">
-          <div className="flex flex-col gap-3 md:flex-row md:items-end">
-            <label className="flex min-w-0 flex-1 flex-col gap-2">
-              <span className="text-sm font-semibold text-slate-700 md:text-base">
-                Search jobs
-              </span>
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  if (searchError) setSearchError(null);
-                }}
-                placeholder="Search by job no. or item data (fabric, material, color, code)"
-                className="min-h-12 rounded-lg border border-slate-300 px-3 text-base text-slate-900 outline-none ring-slate-900/10 placeholder:text-slate-400 focus:ring-4 md:min-h-14 md:text-lg"
-              />
-            </label>
+          <div className="flex flex-nowrap items-center gap-2 md:gap-3">
+            <input
+              type="search"
+              aria-label="Search jobs"
+              value={searchQuery}
+              onChange={(e) => {
+                const next = e.target.value;
+                const prevTrim = searchQuery.trim();
+                const nextTrim = next.trim();
+                setSearchQuery(next);
+                if (searchError) setSearchError(null);
+                if (!prevTrim && nextTrim) {
+                  setSearchDetailsOpen(true);
+                }
+              }}
+              placeholder="Search by job no. or item data (fabric, material, color, code)"
+              className="min-h-12 min-w-0 flex-1 rounded-lg border border-slate-300 px-3 text-base text-slate-900 outline-none ring-slate-900/10 placeholder:text-slate-400 focus:ring-4 md:min-h-14 md:text-lg"
+            />
+            {searchQuery.trim() !== "" ? (
+              <button
+                type="button"
+                onClick={clearSearchAndFilterState}
+                className="inline-flex h-12 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 md:h-14 md:px-4 md:text-base"
+              >
+                Clear
+              </button>
+            ) : null}
             <button
               type="button"
-              onClick={clearSearchAndFilterState}
-              className="inline-flex min-h-12 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 text-base font-semibold text-slate-800 hover:bg-slate-50 md:min-h-14 md:text-lg"
+              className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 md:h-14 md:w-14"
+              aria-expanded={searchDetailsOpen}
+              aria-controls="kiosk-search-details"
+              id="kiosk-search-details-toggle"
+              title={
+                searchDetailsOpen
+                  ? "Hide search details"
+                  : "Show search details (matches, filters)"
+              }
+              onClick={() => setSearchDetailsOpen((v) => !v)}
             >
-              Clear
+              {searchDetailsOpen ? (
+                <ChevronUp className="size-6 md:size-7" aria-hidden />
+              ) : (
+                <ChevronDown className="size-6 md:size-7" aria-hidden />
+              )}
+              <span className="sr-only">
+                {searchDetailsOpen
+                  ? "Hide search details"
+                  : "Show search details"}
+              </span>
             </button>
           </div>
-          <p className="mt-3 text-sm text-slate-600 md:text-base">
-            Search limit: {SEARCH_LIMIT}. Selected jobs: {selectedJobIds.length}.
-            View: {listMode === "assigned" ? "Assigned tasks" : "Filtered steps"}.
-          </p>
-          {searchError ? (
+
+          {!searchDetailsOpen && searchError ? (
             <p className="mt-2 text-sm text-red-700 md:text-base">{searchError}</p>
           ) : null}
-          {filterError ? (
+          {!searchDetailsOpen && filterError ? (
             <p className="mt-1 text-sm text-red-700 md:text-base">{filterError}</p>
           ) : null}
-          {(isSearching || isFiltering) && !searchError && !filterError ? (
+          {!searchDetailsOpen &&
+          (isSearching || isFiltering) &&
+          !searchError &&
+          !filterError ? (
             <p className="mt-2 text-sm text-slate-600 md:text-base">
               {isSearching ? "Searching jobs..." : "Filtering selected jobs..."}
             </p>
           ) : null}
-          {searchMatches.length > 0 ? (
-            <div className="mt-3 space-y-2">
-              <p className="text-sm text-slate-600 md:text-base">Job matches</p>
-              <ul className="max-h-56 space-y-2 overflow-auto rounded-lg border border-slate-200 p-3">
-                {searchMatches.map((match) => (
-                  <li key={match.jobId}>
-                    <label className="flex cursor-pointer items-start gap-3 rounded-md px-2 py-1.5 hover:bg-slate-50">
-                      <input
-                        type="checkbox"
-                        checked={selectedJobIds.includes(match.jobId)}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setSelectedJobIds((prev) => {
-                            if (checked) return [...prev, match.jobId];
-                            return prev.filter((id) => id !== match.jobId);
-                          });
-                        }}
-                        className="mt-1 size-4 rounded border-slate-300"
-                      />
-                      <span className="min-w-0">
-                        <span className="block truncate text-sm font-semibold text-slate-900 md:text-base">
-                          {match.jobNo}
-                        </span>
-                        <span className="block text-xs text-slate-600 md:text-sm">
-                          Priority: {getKioskPriorityDisplay(match.priority).label}
-                          {match.hit ? ` / Match: ${match.hit}` : ""}
-                        </span>
-                      </span>
-                    </label>
-                  </li>
-                ))}
-              </ul>
+
+          {searchDetailsOpen ? (
+            <div
+              id="kiosk-search-details"
+              role="region"
+              aria-labelledby="kiosk-search-details-toggle"
+              className="mt-4 space-y-3 border-t border-slate-200 pt-4"
+            >
+              <h2 className="text-sm font-semibold text-slate-800 md:text-base">
+                Search jobs
+              </h2>
+              <p className="text-sm text-slate-600 md:text-base">
+                Search limit: {SEARCH_LIMIT}. Selected jobs: {selectedJobIds.length}.
+                View: {listMode === "assigned" ? "Assigned tasks" : "Filtered steps"}.
+              </p>
+              {searchError ? (
+                <p className="text-sm text-red-700 md:text-base">{searchError}</p>
+              ) : null}
+              {filterError ? (
+                <p className="text-sm text-red-700 md:text-base">{filterError}</p>
+              ) : null}
+              {(isSearching || isFiltering) && !searchError && !filterError ? (
+                <p className="text-sm text-slate-600 md:text-base">
+                  {isSearching ? "Searching jobs..." : "Filtering selected jobs..."}
+                </p>
+              ) : null}
+              {searchMatches.length > 0 ? (
+                <div className="space-y-2">
+                  <p className="text-sm text-slate-600 md:text-base">Job matches</p>
+                  <ul className="max-h-56 space-y-2 overflow-auto rounded-lg border border-slate-200 p-3">
+                    {searchMatches.map((match) => (
+                      <li key={match.jobId}>
+                        <label className="flex cursor-pointer items-start gap-3 rounded-md px-2 py-1.5 hover:bg-slate-50">
+                          <input
+                            type="checkbox"
+                            checked={selectedJobIds.includes(match.jobId)}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setSelectedJobIds((prev) => {
+                                if (checked) return [...prev, match.jobId];
+                                return prev.filter((id) => id !== match.jobId);
+                              });
+                            }}
+                            className="mt-1 size-4 rounded border-slate-300"
+                          />
+                          <span className="min-w-0">
+                            <span className="block truncate text-sm font-semibold text-slate-900 md:text-base">
+                              {match.jobNo}
+                            </span>
+                            <span className="block text-xs text-slate-600 md:text-sm">
+                              Priority:{" "}
+                              {getKioskPriorityDisplay(match.priority).label}
+                              {match.hit ? ` / Match: ${match.hit}` : ""}
+                            </span>
+                          </span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </section>
@@ -441,7 +562,10 @@ export function KioskStepsHomePanel() {
           <p className="max-w-lg text-lg text-red-900 md:text-xl">{error}</p>
           <button
             type="button"
-            onClick={() => void load()}
+            onClick={() => {
+              void load();
+              void reloadWorkers();
+            }}
             className="inline-flex min-h-14 items-center justify-center rounded-lg bg-slate-900 px-8 text-lg font-semibold text-white hover:bg-slate-800"
           >
             Try again
@@ -480,8 +604,8 @@ export function KioskStepsHomePanel() {
                 <span>Job no.</span>
                 <span className="min-w-0">Step</span>
               </div>
-              <span className="w-12 shrink-0 text-right">
-                <span className="sr-only">Open</span>
+              <span className="w-14 shrink-0 text-right">
+                <span className="sr-only">Issues</span>
               </span>
             </div>
             <ul className="divide-y divide-slate-100">
@@ -533,7 +657,7 @@ export function KioskStepsHomePanel() {
         </>
       ) : null}
 
-      {loading && hasKioskCredentials() ? (
+      {loading && hasKioskCreds ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-4 py-16">
           <RefreshCw
             className="size-14 animate-spin text-slate-500 md:size-16"
@@ -597,8 +721,8 @@ function KioskStepRow({
             {row.stepName}
           </span>
         </div>
-        <span className="w-12 shrink-0 text-right font-medium text-slate-500">
-          Open
+        <span className="flex w-14 shrink-0 justify-end">
+          <KioskOpenIssueBadge count={row.openIssueCount} size="sm" />
         </span>
       </Link>
     </li>

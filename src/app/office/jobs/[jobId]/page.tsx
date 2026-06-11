@@ -5,35 +5,38 @@ import {
   useEffect,
   useState,
   useCallback,
-  useRef,
   useMemo,
   type ReactNode,
 } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   AlertCircle,
+  Maximize2,
   Pencil,
   RefreshCw,
   Loader2,
-  ChevronDown,
+  Scissors,
 } from "lucide-react";
 import {
   getJob,
   getJobSteps,
   getJobFiles,
+  getJobInvoiceDocuments,
   presignJobFileDownload,
+  presignJobInvoiceDocumentDownload,
 } from "@/lib/api/jobs";
 import { getClient } from "@/lib/api/clients";
 import { getCategoryList } from "@/lib/api/categories";
+import { getOfficeCuttingPlan } from "@/lib/api/cuttingPlan";
+import { isCuttingPlanNotFound } from "@/lib/office/cuttingPlanErrors";
 import type {
-  FieldSchemaItem,
   JobDetailResponse,
-  ItemDetailDto,
   StepDetailDto,
   JobStepsSectionDto,
   JobFileAttachment,
+  JobInvoiceDocumentItem,
 } from "@/types/job";
 import type { CategoryResponse } from "@/types/category";
 import JobHistoryTablePanel from "../history/_components/JobHistoryTablePanel";
@@ -44,11 +47,36 @@ import {
 import {
   StepsTimeline,
   JobStepsSectionTabBar,
-  normalizeFieldSchemaName,
 } from "./_components/jobDetailShared";
+import { JobFilesPanel } from "./_components/JobFilesPanel";
+import { OfficeJobItemsFullscreenModal } from "./_components/OfficeJobItemsFullscreenModal";
+import { OfficeJobSectionItemsTable } from "./_components/OfficeJobSectionItemsTable";
 import { formatOfficeJobPriorityLabel } from "@/constants/job";
 import { ORDER_INFO_READONLY_BOX_CLASS } from "@/app/office/_components/orderInfoAppearance";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
+import { useFabricCuttingSections } from "@/hooks/useFabricCuttingSections";
+import { CuttingPlanTabPanel } from "./_components/CuttingPlanTabPanel";
+import { CuttingPlanSectionSummaryModal } from "@/components/cutting-plan/CuttingPlanSectionSummaryModal";
+import { JobIssuesPanel } from "@/app/office/issues/_components/JobIssuesPanel";
+import { OfficeJobPickupsPanel } from "./_components/OfficeJobPickupsPanel";
+import { isOfficeTerminalJobStatus } from "@/lib/office/officeTerminalJob";
+import { isOfficeJobHidden } from "@/lib/office/officeJobDelete";
+import { OfficeJobHiddenBanner } from "@/app/office/jobs/_components/OfficeJobHiddenBanner";
+import {
+  officeJobDetailHref,
+  officeJobEditHref,
+  parseOfficeJobNavContext,
+  resolveOfficeJobBackHref,
+  resolveOfficeJobBackLabel,
+} from "@/lib/office/officeJobBackHref";
+
+type JobDetailView =
+  | "section"
+  | "steps"
+  | "history"
+  | "cutting-plan"
+  | "issues"
+  | "pickups";
 
 function formatDisplayDateTime(iso: string | null): string {
   if (!iso?.trim()) return "—";
@@ -61,15 +89,10 @@ function formatDisplayDateTime(iso: string | null): string {
   });
 }
 
-function itemCellText(item: ItemDetailDto, key: string): string {
-  const data = item.itemData ?? {};
-  const value = data[key];
-  if (value == null) return "—";
-  return typeof value === "object" ? JSON.stringify(value) : String(value);
-}
-
 export default function JobDetailPage() {
   const params = useParams();
+  const searchParams = useSearchParams();
+  const navContext = parseOfficeJobNavContext(searchParams);
   const jobId =
     typeof params.jobId === "string" ? parseInt(params.jobId, 10) : NaN;
 
@@ -78,7 +101,7 @@ export default function JobDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [clientLabel, setClientLabel] = useState<string | null>(null);
   const [categoryList, setCategoryList] = useState<CategoryResponse[]>([]);
-  const [detailView, setDetailView] = useState<"section" | "steps" | "history">("section");
+  const [detailView, setDetailView] = useState<JobDetailView>("section");
   const [jobStepsSections, setJobStepsSections] = useState<JobStepsSectionDto[] | null>(null);
   const [stepsLoading, setStepsLoading] = useState(false);
   const [stepsError, setStepsError] = useState<string | null>(null);
@@ -88,13 +111,33 @@ export default function JobDetailPage() {
   const [downloadingAttachmentId, setDownloadingAttachmentId] = useState<number | null>(
     null
   );
-  const [filesDropdownOpen, setFilesDropdownOpen] = useState(false);
-  const filesDropdownRef = useRef<HTMLDivElement>(null);
+  const [invoiceDocuments, setInvoiceDocuments] = useState<JobInvoiceDocumentItem[]>([]);
+  const [loadingInvoiceDocuments, setLoadingInvoiceDocuments] = useState(false);
+  const [downloadingInvoiceDocumentId, setDownloadingInvoiceDocumentId] = useState<
+    number | null
+  >(null);
+
+  const [cuttingPlanSummaryOpen, setCuttingPlanSummaryOpen] = useState(false);
+  const [itemsFullscreenOpen, setItemsFullscreenOpen] = useState(false);
+  const [cuttingPlanSummarySection, setCuttingPlanSummarySection] = useState<{
+    sectionId: number;
+    sectionName?: string;
+    sectionItems: { itemId: number }[];
+  } | null>(null);
+  const [cuttingPlanExistenceBySectionId, setCuttingPlanExistenceBySectionId] =
+    useState<Record<number, boolean>>({});
+  const [cuttingPlanExistenceChecked, setCuttingPlanExistenceChecked] =
+    useState(false);
   /** Referenced jobs: 표시용 jobNo (href는 jobId 유지) */
   const [referencedJobLinks, setReferencedJobLinks] = useState<
     { jobId: number; jobNo: string }[]
   >([]);
   const { workstations } = useWorkstationOptions({ includeInactive: true });
+  const {
+    cuttingSections,
+    hasCuttingSections,
+    templatesLoading: cuttingTemplatesLoading,
+  } = useFabricCuttingSections(job?.sections);
   const workstationNameById = useMemo(() => {
     const m = new Map<number, string>();
     workstations.forEach((w) => {
@@ -143,6 +186,57 @@ export default function JobDetailPage() {
     loadJobSteps();
   }, [detailView, job, jobId, loadJobSteps]);
 
+  useEffect(() => {
+    setCuttingPlanExistenceBySectionId({});
+    setCuttingPlanExistenceChecked(false);
+    setCuttingPlanSummaryOpen(false);
+    setCuttingPlanSummarySection(null);
+    setItemsFullscreenOpen(false);
+  }, [jobId]);
+
+  useEffect(() => {
+    if (detailView !== "section") return;
+    if (!job || Number.isNaN(jobId)) return;
+    if (!hasCuttingSections) return;
+    if (cuttingPlanExistenceChecked) return;
+    if (!cuttingSections?.length) return;
+
+    let cancelled = false;
+
+    (async () => {
+      const next: Record<number, boolean> = {};
+      for (const s of cuttingSections) {
+        if (cancelled) return;
+        try {
+          const plan = await getOfficeCuttingPlan(s.sectionId);
+          next[s.sectionId] =
+            plan.status === "COMPLETED" && plan.planData != null;
+        } catch (err) {
+          next[s.sectionId] = isCuttingPlanNotFound(err) ? false : false;
+        }
+      }
+
+      if (cancelled) return;
+      setCuttingPlanExistenceBySectionId(next);
+      setCuttingPlanExistenceChecked(true);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    detailView,
+    job,
+    jobId,
+    hasCuttingSections,
+    cuttingSections,
+    cuttingPlanExistenceChecked,
+  ]);
+
+  const cuttingSectionIdSet = useMemo(() => {
+    return new Set((cuttingSections ?? []).map((s) => s.sectionId));
+  }, [cuttingSections]);
+
   const loadJob = useCallback(() => {
     if (Number.isNaN(jobId)) {
       setLoading(false);
@@ -176,6 +270,15 @@ export default function JobDetailPage() {
       .finally(() => setLoadingAttachments(false));
   }, [jobId]);
 
+  const loadInvoiceDocuments = useCallback(() => {
+    if (Number.isNaN(jobId)) return;
+    setLoadingInvoiceDocuments(true);
+    getJobInvoiceDocuments(jobId)
+      .then((res) => setInvoiceDocuments(res.documents ?? []))
+      .catch(() => setInvoiceDocuments([]))
+      .finally(() => setLoadingInvoiceDocuments(false));
+  }, [jobId]);
+
   const handleDownloadAttachment = useCallback(
     async (attachment: JobFileAttachment) => {
       if (Number.isNaN(jobId)) return;
@@ -190,6 +293,20 @@ export default function JobDetailPage() {
     [jobId]
   );
 
+  const handleDownloadInvoiceDocument = useCallback(
+    async (doc: JobInvoiceDocumentItem) => {
+      if (Number.isNaN(jobId)) return;
+      setDownloadingInvoiceDocumentId(doc.invoiceDocumentId);
+      try {
+        const res = await presignJobInvoiceDocumentDownload(jobId, doc.invoiceDocumentId);
+        window.open(res.downloadUrl, "_blank", "noopener,noreferrer");
+      } finally {
+        setDownloadingInvoiceDocumentId(null);
+      }
+    },
+    [jobId]
+  );
+
   useEffect(() => {
     loadJob();
   }, [loadJob]);
@@ -197,6 +314,10 @@ export default function JobDetailPage() {
   useEffect(() => {
     loadAttachments();
   }, [loadAttachments]);
+
+  useEffect(() => {
+    loadInvoiceDocuments();
+  }, [loadInvoiceDocuments]);
 
   useEffect(() => {
     getCategoryList()
@@ -233,19 +354,6 @@ export default function JobDetailPage() {
     };
   }, [job]);
 
-  useEffect(() => {
-    const handle = (e: MouseEvent) => {
-      if (
-        filesDropdownRef.current &&
-        !filesDropdownRef.current.contains(e.target as Node)
-      ) {
-        setFilesDropdownOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handle);
-    return () => document.removeEventListener("mousedown", handle);
-  }, []);
-
   const categoryLabel =
     job && categoryList.length > 0
       ? categoryList.find((c) => c.categoryId === job.categoryId)
@@ -262,15 +370,26 @@ export default function JobDetailPage() {
     );
   }
 
+  const backHref = resolveOfficeJobBackHref({
+    from: navContext.from,
+    tab: navContext.tab,
+    jobStatus: job?.status,
+  });
+  const backLabel = resolveOfficeJobBackLabel({
+    from: navContext.from,
+    tab: navContext.tab,
+    jobStatus: job?.status,
+  });
+
   if (error && !job) {
     return (
       <div className="space-y-4">
         <Link
-          href="/office/jobs"
+          href={backHref}
           className="inline-flex items-center gap-1 text-slate-600 hover:text-[#0070ba]"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to list
+          {backLabel}
         </Link>
         <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
           <AlertCircle className="h-4 w-4" />
@@ -299,18 +418,20 @@ export default function JobDetailPage() {
   );
 
   return (
-    <div className="animate-fade-in w-full space-y-8">
+    <>
+    <div className="office-job-detail-screen animate-fade-in w-full space-y-8">
       <div className="flex items-center gap-4">
         <Link
-          href="/office/jobs"
+          href={backHref}
           className="inline-flex items-center gap-1 text-slate-600 hover:text-[#0070ba]"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to list
+          {backLabel}
         </Link>
       </div>
 
       <div className="space-y-6">
+        <div className="sticky top-0 z-30 -mx-4 border-b border-slate-200 bg-white/95 px-4 py-4 backdrop-blur supports-[backdrop-filter]:bg-white/80 md:-mx-6 md:px-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
@@ -324,18 +445,28 @@ export default function JobDetailPage() {
               <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-800">
                 {job.status}
               </span>
+              {isOfficeTerminalJobStatus(job.status) ? (
+                <span className="ml-2 text-xs text-slate-500">(archived)</span>
+              ) : null}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href={`/office/jobs/${jobId}/edit`}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <Pencil className="h-4 w-4" />
-              Edit
-            </Link>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {!isOfficeJobHidden(job) ? (
+              <Link
+                href={officeJobEditHref(jobId, navContext)}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Pencil className="h-4 w-4" />
+                {isOfficeTerminalJobStatus(job.status)
+                  ? "Edit remarks"
+                  : "Edit"}
+              </Link>
+            ) : null}
           </div>
         </div>
+        </div>
+
+        {isOfficeJobHidden(job) ? <OfficeJobHiddenBanner /> : null}
 
         <div className="space-y-6">
           <section className="w-full rounded-xl border-2 border-slate-300 bg-white p-3 shadow-sm">
@@ -354,7 +485,7 @@ export default function JobDetailPage() {
                             {referencedRowsForUi.map((r) => (
                               <Link
                                 key={r.jobId}
-                                href={`/office/jobs/${r.jobId}`}
+                                href={officeJobDetailHref(r.jobId, navContext)}
                                 title={`Job id ${r.jobId}`}
                                 className="font-medium text-[#0070ba] hover:underline"
                               >
@@ -370,6 +501,10 @@ export default function JobDetailPage() {
                     <div className="flex flex-col gap-0.5 sm:col-span-2">
                       <p className="text-xs text-slate-600">Client</p>
                       {readOnlyBox(clientLabel ?? `#${job.clientId}`)}
+                    </div>
+                    <div className="flex flex-col gap-0.5 sm:col-span-2">
+                      <p className="text-xs text-slate-600">By</p>
+                      {readOnlyBox(job.createdByName?.trim() || "—")}
                     </div>
                     <div className="flex flex-col gap-0.5">
                       <p className="text-xs text-slate-600">Job number</p>
@@ -397,87 +532,34 @@ export default function JobDetailPage() {
                       {readOnlyBox(job.pickupType?.trim() ? job.pickupType : "—")}
                     </div>
                     <div className="flex min-w-0 flex-col gap-0.5 sm:col-span-2">
-                      <p className="text-xs text-slate-600">Original document (PDF)</p>
+                      <p className="text-xs text-slate-600">Files</p>
                       <div className={ORDER_INFO_READONLY_BOX_CLASS}>
-                        <div className="relative inline-block" ref={filesDropdownRef}>
-                          <button
-                            type="button"
-                            onClick={() => setFilesDropdownOpen((prev) => !prev)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border-2 border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
-                          >
-                            Files ({attachments.length})
-                            <ChevronDown
-                              className={`h-4 w-4 transition-transform ${
-                                filesDropdownOpen ? "rotate-180" : ""
-                              }`}
-                            />
-                          </button>
-                          {filesDropdownOpen && (
-                            <div className="absolute left-0 top-full z-20 mt-1 w-72 overflow-hidden rounded-lg border-2 border-slate-200 bg-white shadow-lg">
-                              <div className="max-h-56 overflow-y-auto p-1.5">
-                                {loadingAttachments ? (
-                                  <p className="px-2 py-2 text-xs text-slate-500">
-                                    Loading files...
-                                  </p>
-                                ) : attachments.length === 0 ? (
-                                  <p className="px-2 py-2 text-xs text-slate-500">No files</p>
-                                ) : (
-                                  attachments.map((attachment) => (
-                                    <div
-                                      key={attachment.attachmentId}
-                                      className="mb-1 flex min-w-0 items-center gap-2 rounded border border-slate-200 bg-white px-2 py-1.5 last:mb-0"
-                                    >
-                                      <p
-                                        className="min-w-0 flex-1 truncate text-xs text-slate-700"
-                                        title={attachment.fileName}
-                                      >
-                                        {attachment.fileName}
-                                      </p>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleDownloadAttachment(attachment)}
-                                        disabled={
-                                          downloadingAttachmentId === attachment.attachmentId
-                                        }
-                                        className="inline-flex shrink-0 items-center rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                                      >
-                                        {downloadingAttachmentId === attachment.attachmentId
-                                          ? "Opening..."
-                                          : "View"}
-                                      </button>
-                                    </div>
-                                  ))
-                                )}
-                              </div>
-                            </div>
-                          )}
-                        </div>
+                        <JobFilesPanel
+                          variant="detail"
+                          align="left"
+                          attachments={attachments}
+                          invoiceDocuments={invoiceDocuments}
+                          loadingAttachments={loadingAttachments}
+                          loadingInvoiceDocuments={loadingInvoiceDocuments}
+                          downloadingAttachmentId={downloadingAttachmentId}
+                          downloadingInvoiceDocumentId={downloadingInvoiceDocumentId}
+                          onDownloadAttachment={handleDownloadAttachment}
+                          onDownloadInvoiceDocument={handleDownloadInvoiceDocument}
+                        />
                       </div>
                     </div>
                   </div>
                 </OrderInfoSubsection>
 
-                <OrderInfoSubsection title="Schedule & bay">
-                  <div className="flex min-h-0 flex-1 flex-col gap-1.5">
-                    <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-x-3 gap-y-1.5 sm:grid-cols-2">
-                      <div className="flex flex-col gap-0.5 sm:col-span-2">
-                        <p className="text-xs text-slate-600">Order date & time</p>
-                        {readOnlyBox(formatDisplayDateTime(job.orderAt ?? null))}
-                      </div>
-                      <div className="flex flex-col gap-0.5">
-                        <p className="text-xs text-slate-600">Est. delivery</p>
-                        {readOnlyBox(job.estimateDelivery?.trim() ? job.estimateDelivery : "—")}
-                      </div>
-                      <div className="flex flex-col gap-0.5">
-                        <p className="text-xs text-slate-600">Bay</p>
-                        {readOnlyBox(
-                          job.bayNumber != null ? String(job.bayNumber) : "—"
-                        )}
-                      </div>
+                <OrderInfoSubsection title="Schedule">
+                  <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
+                    <div className="flex flex-col gap-0.5 sm:col-span-2">
+                      <p className="text-xs text-slate-600">Order date & time</p>
+                      {readOnlyBox(formatDisplayDateTime(job.orderAt ?? null))}
                     </div>
-                    <div className="mt-auto flex w-full shrink-0 flex-col gap-0.5">
-                      <p className="text-xs text-slate-600">Confirmed at</p>
-                      {readOnlyBox(formatDisplayDateTime(job.confirmAt))}
+                    <div className="flex flex-col gap-0.5 sm:col-span-2">
+                      <p className="text-xs text-slate-600">Created</p>
+                      {readOnlyBox(formatDisplayDateTime(job.createdAt))}
                     </div>
                   </div>
                 </OrderInfoSubsection>
@@ -529,110 +611,98 @@ export default function JobDetailPage() {
               >
                 History
               </button>
+              {hasCuttingSections && (
+                <button
+                  type="button"
+                  onClick={() => setDetailView("cutting-plan")}
+                  className={`rounded-lg border-2 px-4 py-2 text-sm font-medium transition-colors ${
+                    detailView === "cutting-plan"
+                      ? "border-[#0070ba] bg-[#0070ba] text-white"
+                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  Cutting Plan
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setDetailView("issues")}
+                className={`rounded-lg border-2 px-4 py-2 text-sm font-medium transition-colors ${
+                  detailView === "issues"
+                    ? "border-[#0070ba] bg-[#0070ba] text-white"
+                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                Issues
+              </button>
+              <button
+                type="button"
+                onClick={() => setDetailView("pickups")}
+                className={`rounded-lg border-2 px-4 py-2 text-sm font-medium transition-colors ${
+                  detailView === "pickups"
+                    ? "border-[#0070ba] bg-[#0070ba] text-white"
+                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                Pickups
+              </button>
             </div>
 
             {detailView === "section" && (
               <section className="rounded-xl border-2 border-slate-300 bg-white p-4 shadow-sm">
-                <h2 className="mb-3 text-xs font-medium uppercase tracking-wide text-slate-500">
-                  Items
-                </h2>
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                    Items
+                  </h2>
+                  {job.sections.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setItemsFullscreenOpen(true)}
+                      className="inline-flex items-center justify-center rounded-lg border-2 border-slate-300 bg-white p-1.5 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                      aria-label="Open items fullscreen view"
+                      title="Open items fullscreen"
+                    >
+                      <Maximize2 className="h-4 w-4" aria-hidden />
+                    </button>
+                  ) : null}
+                </div>
                 {job.sections.length === 0 ? (
                   <p className="text-sm text-slate-500">No sections/items.</p>
                 ) : (
                   <div className="space-y-4">
-                    {job.sections.map((section) => {
-                      const discoveredFieldKeys = Array.from(
-                        new Set(
-                          section.items.flatMap((item) =>
-                            Object.keys(item.itemData ?? {})
-                          )
-                        )
-                      ).filter((key) => key !== "workstationId");
-                      const fieldsSchema = section.fieldsSchema ?? [];
-                      const fieldsSchemaByKey = new Map(
-                        fieldsSchema
-                          .map((schema) => {
-                            const key = normalizeFieldSchemaName(schema);
-                            return key ? [key, schema] : null;
-                          })
-                          .filter(
-                            (entry): entry is [string, FieldSchemaItem] =>
-                              entry !== null
-                          )
-                      );
-                      const schemaOrderedKeys = fieldsSchema
-                        .map((schema) => ({
-                          key: normalizeFieldSchemaName(schema),
-                          order: schema.options?.order ?? Number.MAX_SAFE_INTEGER,
-                        }))
-                        .filter(
-                          (entry): entry is { key: string; order: number } =>
-                            entry.key !== null
-                        )
-                        .sort((a, b) => a.order - b.order)
-                        .map((entry) => entry.key);
-                      const extraKeys = discoveredFieldKeys.filter(
-                        (key) => !schemaOrderedKeys.includes(key)
-                      );
-                      const fieldKeys = [...schemaOrderedKeys, ...extraKeys];
-
-                      return (
-                        <div
-                          key={section.sectionId}
-                          className="rounded-lg border-2 border-slate-300 bg-slate-50/60 p-3"
-                        >
-                          <p className="mb-2 text-xs font-medium text-slate-700">
-                            Section: {section.sectionName} (#{section.sectionId})
+                    {job.sections.map((section) => (
+                      <div
+                        key={section.sectionId}
+                        className="rounded-lg border-2 border-slate-300 bg-slate-50/60 p-3"
+                      >
+                        <div className="mb-2 flex items-start justify-between gap-3">
+                          <p className="text-xs font-medium text-slate-700">
+                            Section: {section.sectionName} (#
+                            {section.sectionId})
                           </p>
-                          <div className="overflow-x-auto">
-                            <table className="w-full min-w-[480px] border-2 border-slate-300 text-left text-xs border-collapse">
-                              <thead className="bg-slate-200">
-                                <tr>
-                                  <th className="border-b-2 border-r-2 border-slate-300 px-2 py-1.5 font-medium text-slate-700">
-                                    #
-                                  </th>
-                                  {fieldKeys.map((key) => (
-                                    <th
-                                      key={key}
-                                      className="border-b-2 border-r-2 border-slate-300 px-2 py-1.5 font-medium text-slate-700"
-                                    >
-                                      {fieldsSchemaByKey.get(key)?.label ?? key}
-                                    </th>
-                                  ))}
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {section.items.map((item, index) => (
-                                  <tr key={item.itemId}>
-                                    <td className="border-b border-r-2 border-slate-300 px-2 py-1 text-[11px] text-slate-700">
-                                      {index + 1}
-                                    </td>
-                                    {fieldKeys.map((key) => (
-                                      <td
-                                        key={key}
-                                        className="border-b border-r-2 border-slate-300 px-2 py-1 text-[11px] text-slate-900"
-                                      >
-                                        {itemCellText(item, key)}
-                                      </td>
-                                    ))}
-                                  </tr>
-                                ))}
-                                {section.items.length === 0 && (
-                                  <tr>
-                                    <td
-                                      colSpan={Math.max(1, 1 + fieldKeys.length)}
-                                      className="border-b border-slate-200 px-2 py-2 text-[11px] text-slate-400"
-                                    >
-                                      No items.
-                                    </td>
-                                  </tr>
-                                )}
-                              </tbody>
-                            </table>
-                          </div>
+                          {cuttingSectionIdSet.has(section.sectionId) &&
+                          cuttingPlanExistenceBySectionId[section.sectionId] ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCuttingPlanSummarySection({
+                                  sectionId: section.sectionId,
+                                  sectionName: section.sectionName,
+                                  sectionItems: section.items,
+                                });
+                                setCuttingPlanSummaryOpen(true);
+                              }}
+                              className="inline-flex items-center justify-center rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                              aria-label="Open cutting plan summary"
+                              title="Cutting plan summary"
+                            >
+                              <Scissors className="h-4 w-4" aria-hidden />
+                            </button>
+                          ) : null}
                         </div>
-                      );
-                    })}
+                        <OfficeJobSectionItemsTable section={section} />
+                      </div>
+                    ))}
                   </div>
                 )}
               </section>
@@ -726,9 +796,58 @@ export default function JobDetailPage() {
                 />
               </section>
             )}
+
+            {detailView === "cutting-plan" && job && hasCuttingSections && (
+              cuttingTemplatesLoading ? (
+                <p className="text-sm text-slate-500">Loading cutting sections…</p>
+              ) : (
+                <CuttingPlanTabPanel
+                  mode="read"
+                  jobId={job.jobId}
+                  cuttingSections={cuttingSections}
+                />
+              )
+            )}
+
+            {detailView === "issues" && job && (
+              <JobIssuesPanel
+                jobId={job.jobId}
+                jobNo={job.jobNo?.trim() || undefined}
+              />
+            )}
+
+            {detailView === "pickups" && job && (
+              <OfficeJobPickupsPanel job={job} clientLabel={clientLabel} />
+            )}
+
+            {cuttingPlanSummarySection ? (
+              <CuttingPlanSectionSummaryModal
+                open={cuttingPlanSummaryOpen}
+                onClose={() => setCuttingPlanSummaryOpen(false)}
+                onOpenFullCuttingPlan={() => {
+                  setCuttingPlanSummaryOpen(false);
+                  setDetailView("cutting-plan");
+                }}
+                section={cuttingPlanSummarySection}
+              />
+            ) : null}
+
+            <OfficeJobItemsFullscreenModal
+              open={itemsFullscreenOpen}
+              onClose={() => setItemsFullscreenOpen(false)}
+              jobNo={job.jobNo}
+              sections={job.sections}
+            />
           </div>
         </div>
       </div>
+
     </div>
+    </>
   );
 }
+
+
+
+
+

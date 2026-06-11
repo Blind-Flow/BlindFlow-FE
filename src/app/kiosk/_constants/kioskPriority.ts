@@ -15,6 +15,11 @@ export function getKioskPriorityDisplay(
     return { label: "—", className: "text-slate-500" };
   }
   switch (priority) {
+    case 0:
+      return {
+        label: "Super Urgent",
+        className: "font-bold text-red-700",
+      };
     case 1:
       return {
         label: "Urgent",

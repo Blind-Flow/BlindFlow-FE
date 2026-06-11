@@ -1,9 +1,16 @@
 /** Job edit: form fields, save, status change */
 "use client";
 
-import { useEffect, useState, useCallback, useRef, useMemo } from "react";
+import {
+  useEffect,
+  useState,
+  useCallback,
+  useRef,
+  useMemo,
+  type ClipboardEvent,
+} from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   AlertCircle,
@@ -12,6 +19,8 @@ import {
   ChevronDown,
   X,
   RefreshCw,
+  CalendarClock,
+  Trash2,
 } from "lucide-react";
 import {
   getJob,
@@ -29,13 +38,22 @@ import {
   presignJobFileUpload,
   completeJobFileUpload,
   presignJobFileDownload,
+  presignJobInvoiceDocumentDownload,
   deleteJobFile,
+  getJobInvoiceDocuments,
   holdOfficeSectionStep,
   resumeOfficeSectionStep,
   resetStartOfficeSectionStep,
   rollbackCompleteOfficeSectionStep,
+  uploadJobInvoiceDocuments,
+  deleteJobInvoiceDocument,
+  softDeleteJob,
 } from "@/lib/api/jobs";
 import { OfficeApiError } from "@/lib/api/office";
+import {
+  JOB409_INVOICE_DOCUMENTS_SYNC_MESSAGE,
+  tryApplyInvoiceVersionConflict,
+} from "@/lib/office/jobInvoiceDocumentsVersionConflict";
 import { getClient, searchClients } from "@/lib/api/clients";
 import { getCategoryList } from "@/lib/api/categories";
 import type {
@@ -46,8 +64,10 @@ import type {
   JobUpdateItem,
   JobUpdateRequest,
   StepDetailDto,
+  SectionDetailDto,
   JobStepsSectionDto,
   JobFileAttachment,
+  JobInvoiceDocumentItem,
 } from "@/types/job";
 import type { ClientResponse } from "@/types/client";
 import type { CategoryResponse } from "@/types/category";
@@ -63,11 +83,24 @@ import {
   ORDER_INFO_READONLY_BOX_CLASS,
 } from "@/app/office/_components/orderInfoAppearance";
 import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryModalContext";
+import { JobFabricSaveErrorNotice } from "@/app/office/jobs/_components/JobFabricSaveErrorNotice";
+import { JobUnregisteredFabricDialog } from "@/app/office/jobs/_components/JobUnregisteredFabricDialog";
+import {
+  itemDataKeyMatchesJobFabricField,
+  jobItemDomId,
+  resolveJobSaveError,
+  type JobFabricFieldHighlight,
+  type JobFabricSaveError,
+  type UnknownFabricColour,
+} from "@/lib/office/jobFabricErrors";
 import {
   JobStepsSectionTabBar,
+  formatStepUserLabel,
   normalizeFieldSchemaName,
   officeSectionStepStatusStyle,
 } from "../_components/jobDetailShared";
+import { JobFilesPanel } from "../_components/JobFilesPanel";
+import { OfficePickupAdHocModal } from "../_components/OfficePickupAdHocModal";
 import {
   JOB_PRIORITY_NUMBER,
   OFFICE_JOB_STATUS_LABEL,
@@ -84,8 +117,36 @@ import {
   OFFICE_JOB_SECTION_STEP_JOB_ERROR_CODE,
 } from "@/constants/jobSectionStepOffice";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
+import { useFabricCuttingSections } from "@/hooks/useFabricCuttingSections";
+import { prepareSectionItemsForSubmit } from "@/lib/cuttingPlan/normalizeItemDataForCutting";
+import { CuttingPlanTabPanel } from "../_components/CuttingPlanTabPanel";
+import { OfficeJobSectionItemsTable } from "../_components/OfficeJobSectionItemsTable";
+import { JobIssuesPanel } from "@/app/office/issues/_components/JobIssuesPanel";
+import { isOfficeTerminalJobStatus } from "@/lib/office/officeTerminalJob";
+import {
+  appendJobDeletedListQuery,
+  canShowOfficeJobDeleteButton,
+  isOfficeJobHidden,
+  resolveJobDeleteErrorMessage,
+} from "@/lib/office/officeJobDelete";
+import { OfficeJobHiddenBanner } from "@/app/office/jobs/_components/OfficeJobHiddenBanner";
+import {
+  officeJobDetailHref,
+  parseOfficeJobNavContext,
+  resolveOfficeJobBackHref,
+  resolveOfficeJobBackLabel,
+} from "@/lib/office/officeJobBackHref";
+import {
+  JOB409_TERMINAL,
+  JOB409_TERMINAL_MESSAGE,
+} from "@/constants/officeJobList";
+
+type JobEditDetailView = "section" | "steps" | "history" | "cutting-plan" | "issues";
 
 type JobActionModalType = "ship-from-hold" | "remake";
+const INVOICE_ALLOWED_EXTENSIONS = [".pdf", ".xlsx"];
+const INVOICE_MAX_FILE_SIZE = 10 * 1024 * 1024;
+const INVOICE_MAX_TOTAL_FILE_SIZE = 40 * 1024 * 1024;
 
 type SectionStepOfficeModalState =
   | null
@@ -128,6 +189,7 @@ function resolveSectionStepOfficeError(err: unknown, fallback: string): string {
 }
 
 const STATUS_ERROR_MESSAGE_BY_CODE: Record<string, string> = {
+  [JOB409_TERMINAL]: JOB409_TERMINAL_MESSAGE,
   JOB409_RESUME:
     "현재 상태에서는 재개할 수 없습니다. 다른 사용자가 변경했을 수 있으니 새로고침 후 다시 시도해 주세요.",
   JOB409_SHIP_FROM_HOLD_STATE:
@@ -140,16 +202,21 @@ const STATUS_ERROR_MESSAGE_BY_CODE: Record<string, string> = {
     "이미 Remake가 진행 중입니다. 새로고침 후 최신 상태를 확인해 주세요.",
 };
 
-function prioritySlugToNumber(value: string): 1 | 2 | 3 | undefined {
+function prioritySlugToNumber(value: string): 0 | 1 | 2 | 3 | undefined {
+  if (value === "super_urgent") return JOB_PRIORITY_NUMBER.SUPER_URGENT;
   if (value === "urgent") return JOB_PRIORITY_NUMBER.URGENT;
   if (value === "normal") return JOB_PRIORITY_NUMBER.NORMAL;
   if (value === "low") return JOB_PRIORITY_NUMBER.LOW;
   return undefined;
 }
 
+const TERMINAL_READONLY_FIELD_CLASS = `${ORDER_INFO_EDIT_CONTROL_CLASS} cursor-not-allowed bg-slate-100 text-slate-700`;
+
 export default function JobEditPage() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const navContext = parseOfficeJobNavContext(searchParams);
   const { openManageCategories } = useOfficeCategoryModal();
   const jobId =
     typeof params.jobId === "string" ? parseInt(params.jobId, 10) : NaN;
@@ -157,6 +224,15 @@ export default function JobEditPage() {
   const [job, setJob] = useState<JobDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [jobFabricSaveError, setJobFabricSaveError] =
+    useState<JobFabricSaveError | null>(null);
+  const [unregisteredFabricDialogOpen, setUnregisteredFabricDialogOpen] =
+    useState(false);
+  const [unregisteredFabricColours, setUnregisteredFabricColours] = useState<
+    UnknownFabricColour[]
+  >([]);
+  const [fabricFieldHighlight, setFabricFieldHighlight] =
+    useState<JobFabricFieldHighlight | null>(null);
 
   const [jobNoValue, setJobNoValue] = useState("");
   const [orderNoValue, setOrderNoValue] = useState("");
@@ -175,17 +251,23 @@ export default function JobEditPage() {
   const clientSearchInputRef = useRef<HTMLInputElement>(null);
   const [categoryList, setCategoryList] = useState<CategoryResponse[]>([]);
   const [categoryIdValue, setCategoryIdValue] = useState("");
-  const [bayNumberValue, setBayNumberValue] = useState("");
   const [orderAtValue, setOrderAtValue] = useState("");
-  const [estimateDeliveryValue, setEstimateDeliveryValue] = useState("");
   const [originalFile, setOriginalFile] = useState<File | null>(null);
   const [attachments, setAttachments] = useState<JobFileAttachment[]>([]);
   const [loadingAttachments, setLoadingAttachments] = useState(false);
   const [uploadingOriginalFile, setUploadingOriginalFile] = useState(false);
   const [downloadingAttachmentId, setDownloadingAttachmentId] = useState<number | null>(null);
   const [deletingAttachmentId, setDeletingAttachmentId] = useState<number | null>(null);
-  const [filesDropdownOpen, setFilesDropdownOpen] = useState(false);
-  const filesDropdownRef = useRef<HTMLDivElement>(null);
+  const [invoiceDocuments, setInvoiceDocuments] = useState<JobInvoiceDocumentItem[]>([]);
+  const [loadingInvoiceDocuments, setLoadingInvoiceDocuments] = useState(false);
+  const [uploadingInvoiceDocuments, setUploadingInvoiceDocuments] = useState(false);
+  const [deletingInvoiceDocumentId, setDeletingInvoiceDocumentId] = useState<number | null>(
+    null
+  );
+  const [downloadingInvoiceDocumentId, setDownloadingInvoiceDocumentId] = useState<
+    number | null
+  >(null);
+  const invoiceFilesInputRef = useRef<HTMLInputElement | null>(null);
 
   const [remarks, setRemarks] = useState("");
   const [priorityValue, setPriorityValue] = useState("");
@@ -196,18 +278,34 @@ export default function JobEditPage() {
   );
   const [nextTempId, setNextTempId] = useState(-1);
   const [removedItemIds, setRemovedItemIds] = useState<number[]>([]);
+  const [activeCell, setActiveCell] = useState<{
+    sectionId: number;
+    itemId: number;
+    colIndex: number;
+  } | null>(null);
+  const [sectionRowSelections, setSectionRowSelections] = useState<
+    Record<number, number[]>
+  >({});
+  const [rowDragState, setRowDragState] = useState<{
+    sectionId: number;
+    startIndex: number;
+    currentIndex: number;
+    dragging: boolean;
+  } | null>(null);
   const [itemsJsonError, setItemsJsonError] = useState<string | null>(null);
   const [savingContent, setSavingContent] = useState(false);
 
   const [statusModalOpen, setStatusModalOpen] = useState(false);
+  const [adhocPickupModalOpen, setAdhocPickupModalOpen] = useState(false);
   const [statusValue, setStatusValue] = useState<string>("");
-  const [reasonType, setReasonType] = useState("");
   const [reasonDetail, setReasonDetail] = useState("");
   const [savingStatus, setSavingStatus] = useState(false);
   const [actionModalType, setActionModalType] = useState<JobActionModalType | null>(null);
-  const [actionReasonType, setActionReasonType] = useState("");
   const [actionReasonDetail, setActionReasonDetail] = useState("");
   const [savingAction, setSavingAction] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteReasonDetail, setDeleteReasonDetail] = useState("");
+  const [deletingJob, setDeletingJob] = useState(false);
 
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -221,7 +319,7 @@ export default function JobEditPage() {
   const loadJobSeqRef = useRef(0);
 
   /** Job detail content view: Section (items only) vs Section Steps (공정 단계 타임라인) */
-  const [detailView, setDetailView] = useState<"section" | "steps" | "history">("section");
+  const [detailView, setDetailView] = useState<JobEditDetailView>("section");
   const [jobStepsSections, setJobStepsSections] = useState<JobStepsSectionDto[] | null>(null);
   const [stepsLoading, setStepsLoading] = useState(false);
   const [stepsError, setStepsError] = useState<string | null>(null);
@@ -247,6 +345,11 @@ export default function JobEditPage() {
     isLoading: workstationLoading,
     error: workstationError,
   } = useWorkstationOptions();
+  const {
+    cuttingSections,
+    hasCuttingSections,
+    templatesLoading: cuttingTemplatesLoading,
+  } = useFabricCuttingSections(job?.sections);
 
   const loadJobSteps = useCallback(() => {
     if (Number.isNaN(jobId)) return;
@@ -349,6 +452,86 @@ export default function JobEditPage() {
       .finally(() => setLoadingAttachments(false));
   }, [jobId]);
 
+  const loadInvoiceDocuments = useCallback(() => {
+    if (Number.isNaN(jobId)) return;
+    setLoadingInvoiceDocuments(true);
+    getJobInvoiceDocuments(jobId)
+      .then((res) => setInvoiceDocuments(res.documents ?? []))
+      .catch(() => setInvoiceDocuments([]))
+      .finally(() => setLoadingInvoiceDocuments(false));
+  }, [jobId]);
+
+  /** mutation 응답에 documents가 없을 때만 GET 보완(직후 GET은 캐시·레플리카로 예전 목록일 수 있음) */
+  const refreshInvoiceDocumentsFromServer = useCallback(async () => {
+    if (Number.isNaN(jobId)) return [];
+    const listed = await getJobInvoiceDocuments(jobId);
+    return listed.documents ?? [];
+  }, [jobId]);
+
+  const validateInvoiceFiles = (files: File[]): string | null => {
+    if (files.length === 0) return "Select at least one invoice file.";
+    for (const file of files) {
+      if (!file || file.size <= 0) return "Empty files are not allowed.";
+      if (file.size > INVOICE_MAX_FILE_SIZE) {
+        return `Each invoice file must be at most ${INVOICE_MAX_FILE_SIZE / (1024 * 1024)}MB.`;
+      }
+      const lowerName = file.name.toLowerCase();
+      const isAllowed = INVOICE_ALLOWED_EXTENSIONS.some((ext) =>
+        lowerName.endsWith(ext)
+      );
+      if (!isAllowed) return "Only .pdf and .xlsx files are allowed.";
+    }
+    const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+    if (totalBytes > INVOICE_MAX_TOTAL_FILE_SIZE) {
+      return `Total invoice upload size must be at most ${INVOICE_MAX_TOTAL_FILE_SIZE / (1024 * 1024)}MB.`;
+    }
+    return null;
+  };
+
+  const handleUploadInvoiceDocuments = useCallback(
+    async (files: FileList | null) => {
+      if (Number.isNaN(jobId) || !job || !files || uploadingInvoiceDocuments) return;
+      const rows = Array.from(files);
+      const validationError = validateInvoiceFiles(rows);
+      if (validationError) {
+        setError(validationError);
+        return;
+      }
+      setError(null);
+      setUploadingInvoiceDocuments(true);
+      try {
+        const res = await uploadJobInvoiceDocuments(jobId, rows, job.updatedAt);
+        setJob((prev) => (prev ? { ...prev, updatedAt: res.updatedAt } : prev));
+        const fromMutation = res.documents ?? [];
+        if (fromMutation.length > 0) {
+          setInvoiceDocuments(fromMutation);
+        } else {
+          try {
+            setInvoiceDocuments(await refreshInvoiceDocumentsFromServer());
+          } catch {
+            setInvoiceDocuments([]);
+          }
+        }
+      } catch (err) {
+        const synced = tryApplyInvoiceVersionConflict(err, jobId, (payload) => {
+          if (payload.documents != null) setInvoiceDocuments(payload.documents);
+          setJob((prev) => (prev ? { ...prev, updatedAt: payload.updatedAt } : prev));
+        });
+        if (synced) {
+          setError(JOB409_INVOICE_DOCUMENTS_SYNC_MESSAGE);
+        } else {
+          setError(
+            err instanceof Error ? err.message : "Failed to upload invoice documents."
+          );
+        }
+      } finally {
+        setUploadingInvoiceDocuments(false);
+        if (invoiceFilesInputRef.current) invoiceFilesInputRef.current.value = "";
+      }
+    },
+    [job, jobId, uploadingInvoiceDocuments, refreshInvoiceDocumentsFromServer]
+  );
+
   const uploadOriginalFile = useCallback(
     async (file: File) => {
       if (Number.isNaN(jobId)) return;
@@ -423,6 +606,64 @@ export default function JobEditPage() {
       }
     },
     [jobId, loadAttachments]
+  );
+
+  const handleDownloadInvoiceDocument = useCallback(
+    async (doc: JobInvoiceDocumentItem) => {
+      if (Number.isNaN(jobId)) return;
+      setError(null);
+      setDownloadingInvoiceDocumentId(doc.invoiceDocumentId);
+      try {
+        const res = await presignJobInvoiceDocumentDownload(jobId, doc.invoiceDocumentId);
+        window.open(res.downloadUrl, "_blank", "noopener,noreferrer");
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Failed to prepare invoice file download."
+        );
+      } finally {
+        setDownloadingInvoiceDocumentId(null);
+      }
+    },
+    [jobId]
+  );
+
+  const handleDeleteInvoiceDocument = useCallback(
+    async (invoiceDocumentId: number) => {
+      if (Number.isNaN(jobId) || !job) return;
+      setError(null);
+      setDeletingInvoiceDocumentId(invoiceDocumentId);
+      try {
+        const res = await deleteJobInvoiceDocument(jobId, invoiceDocumentId, {
+          expectedUpdatedAt: job.updatedAt,
+        });
+        setJob((prev) => (prev ? { ...prev, updatedAt: res.updatedAt } : prev));
+        const fromMutation = res.documents ?? [];
+        if (fromMutation.length > 0) {
+          setInvoiceDocuments(fromMutation);
+        } else {
+          try {
+            setInvoiceDocuments(await refreshInvoiceDocumentsFromServer());
+          } catch {
+            setInvoiceDocuments([]);
+          }
+        }
+      } catch (err) {
+        const synced = tryApplyInvoiceVersionConflict(err, jobId, (payload) => {
+          if (payload.documents != null) setInvoiceDocuments(payload.documents);
+          setJob((prev) => (prev ? { ...prev, updatedAt: payload.updatedAt } : prev));
+        });
+        if (synced) {
+          setError(JOB409_INVOICE_DOCUMENTS_SYNC_MESSAGE);
+        } else {
+          setError(
+            err instanceof Error ? err.message : "Failed to delete invoice document."
+          );
+        }
+      } finally {
+        setDeletingInvoiceDocumentId(null);
+      }
+    },
+    [job, jobId, refreshInvoiceDocumentsFromServer]
   );
 
   useEffect(() => {
@@ -522,6 +763,254 @@ export default function JobEditPage() {
     }));
   };
 
+  const buildSectionAllItems = useCallback(
+    (section: SectionDetailDto): ItemDetailDto[] => {
+      const sectionNewItems = newItems.filter(
+        (n) => n.sectionId === section.sectionId
+      );
+      const existingItems = section.items.filter(
+        (item) => !removedItemIds.includes(item.itemId)
+      );
+      return [
+        ...existingItems,
+        ...sectionNewItems.map((n) => ({
+          itemId: n.tempId,
+          sectionId: section.sectionId,
+          itemData: {},
+          status: "",
+          createdAt: "",
+          updatedAt: "",
+          steps: [],
+        })),
+      ];
+    },
+    [newItems, removedItemIds]
+  );
+
+  /** Excel-style paste: anchor at active cell; add temp rows when needed (matches jobs/new). */
+  const handleSectionGridPaste = useCallback(
+    (section: SectionDetailDto, fieldKeys: string[]) =>
+      (e: ClipboardEvent<HTMLDivElement>) => {
+        e.preventDefault();
+        const text = e.clipboardData.getData("text/plain");
+        if (!text.trim()) return;
+
+        const pastedRows = text
+          .split(/\r?\n/)
+          .filter((line) => line.trim() !== "")
+          .map((line) => line.split("\t"));
+        if (pastedRows.length === 0) return;
+
+        const fieldKeysCount = fieldKeys.length;
+        const sectionAllItems = buildSectionAllItems(section);
+
+        const start =
+          activeCell && activeCell.sectionId === section.sectionId
+            ? activeCell
+            : {
+                sectionId: section.sectionId,
+                itemId: sectionAllItems[0]?.itemId ?? 0,
+                colIndex: 0,
+              };
+
+        const startIndex = sectionAllItems.findIndex(
+          (it) => it.itemId === start.itemId
+        );
+        const safeStartIndex = startIndex >= 0 ? startIndex : 0;
+        const requiredRows = safeStartIndex + pastedRows.length;
+        const toAdd = Math.max(0, requiredRows - sectionAllItems.length);
+
+        const additions: { tempId: number; sectionId: number }[] = [];
+        let nextId = nextTempId;
+        for (let i = 0; i < toAdd; i++) {
+          additions.push({ tempId: nextId, sectionId: section.sectionId });
+          nextId -= 1;
+        }
+
+        const extendedItems: ItemDetailDto[] = [
+          ...sectionAllItems,
+          ...additions.map((n) => ({
+            itemId: n.tempId,
+            sectionId: section.sectionId,
+            itemData: {},
+            status: "",
+            createdAt: "",
+            updatedAt: "",
+            steps: [],
+          })),
+        ];
+
+        if (additions.length > 0) {
+          setNewItems((prev) => [...prev, ...additions]);
+          setNextTempId(nextId);
+        }
+
+        setItemsJson((prev) => {
+          const next = { ...prev };
+
+          pastedRows.forEach((cols, r) => {
+            const rowIndex = safeStartIndex + r;
+            const item = extendedItems[rowIndex];
+            if (!item) return;
+
+            let base: Record<string, unknown>;
+            const currentJson = prev[item.itemId];
+            if (currentJson) {
+              try {
+                base = JSON.parse(currentJson) as Record<string, unknown>;
+              } catch {
+                base = { ...(item.itemData ?? {}) };
+              }
+            } else {
+              base = { ...(item.itemData ?? {}) };
+            }
+
+            cols.forEach((value, c) => {
+              const colIndex = start.colIndex + c;
+              if (colIndex < 0 || colIndex >= fieldKeysCount) return;
+              const key = fieldKeys[colIndex];
+              const nextValue = value.toString().trim();
+              if (nextValue === "") {
+                // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+                delete base[key];
+              } else {
+                base[key] = nextValue;
+              }
+            });
+
+            next[item.itemId] = JSON.stringify(base, null, 2);
+          });
+
+          return next;
+        });
+      },
+    [activeCell, buildSectionAllItems, nextTempId]
+  );
+
+  const clearSectionSelection = useCallback((sectionId: number) => {
+    setSectionRowSelections((prev) => {
+      const next = { ...prev };
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+      delete next[sectionId];
+      return next;
+    });
+  }, []);
+
+  const handleRowHeaderMouseDown = useCallback(
+    (sectionId: number, rowIndex: number) => {
+      const current = sectionRowSelections[sectionId] ?? [];
+      // 이미 선택된 행을 다시 클릭하면 해당 섹션 선택 해제
+      if (current.length > 0 && current.includes(rowIndex)) {
+        clearSectionSelection(sectionId);
+        setRowDragState(null);
+        return;
+      }
+      setRowDragState({
+        sectionId,
+        startIndex: rowIndex,
+        currentIndex: rowIndex,
+        dragging: true,
+      });
+      setSectionRowSelections((prev) => ({
+        ...prev,
+        [sectionId]: [rowIndex],
+      }));
+    },
+    [sectionRowSelections, clearSectionSelection]
+  );
+
+  const handleRowHeaderMouseEnter = useCallback(
+    (sectionId: number, rowIndex: number) => {
+      setRowDragState((prev) => {
+        if (!prev || !prev.dragging) return prev;
+        if (prev.sectionId !== sectionId) return prev;
+        const start = prev.startIndex;
+        const end = rowIndex;
+        const from = Math.min(start, end);
+        const to = Math.max(start, end);
+        const range: number[] = [];
+        for (let i = from; i <= to; i++) range.push(i);
+        setSectionRowSelections((selPrev) => ({
+          ...selPrev,
+          [sectionId]: range,
+        }));
+        return { ...prev, currentIndex: rowIndex };
+      });
+    },
+    []
+  );
+
+  const handleRowDragEnd = useCallback(() => {
+    setRowDragState((prev) =>
+      prev && prev.dragging ? { ...prev, dragging: false } : prev
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!rowDragState?.dragging) return;
+    const handleUp = () => {
+      handleRowDragEnd();
+    };
+    window.addEventListener("mouseup", handleUp);
+    return () => window.removeEventListener("mouseup", handleUp);
+  }, [rowDragState, handleRowDragEnd]);
+
+  const getSectionSelectedRowItemIds = useCallback(
+    (sectionId: number, items: ItemDetailDto[]): number[] => {
+      const selectedIndexes = sectionRowSelections[sectionId] ?? [];
+      if (selectedIndexes.length === 0) return [];
+      const ids: number[] = [];
+      selectedIndexes.forEach((idx) => {
+        const item = items[idx];
+        if (!item) return;
+        ids.push(item.itemId);
+      });
+      return ids;
+    },
+    [sectionRowSelections]
+  );
+
+  const handleDeleteSelectedRows = useCallback(
+    (sectionId: number, allItems: ItemDetailDto[]) => {
+      const selectedIds = new Set(
+        getSectionSelectedRowItemIds(sectionId, allItems)
+      );
+      if (selectedIds.size === 0) return;
+
+      setRemovedItemIds((prev) => {
+        const next = [...prev];
+        allItems.forEach((item) => {
+          if (item.itemId > 0 && selectedIds.has(item.itemId)) {
+            if (!next.includes(item.itemId)) {
+              next.push(item.itemId);
+            }
+          }
+        });
+        return next;
+      });
+
+      setNewItems((prev) =>
+        prev.filter(
+          (n) => !(n.sectionId === sectionId && selectedIds.has(n.tempId))
+        )
+      );
+
+      setItemsJson((prev) => {
+        const next = { ...prev };
+        allItems.forEach((item) => {
+          if (selectedIds.has(item.itemId)) {
+            // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+            delete next[item.itemId];
+          }
+        });
+        return next;
+      });
+
+      clearSectionSelection(sectionId);
+    },
+    [getSectionSelectedRowItemIds, clearSectionSelection]
+  );
+
   const loadJob = useCallback(() => {
     if (Number.isNaN(jobId)) {
       setLoading(false);
@@ -555,11 +1044,7 @@ export default function JobEditPage() {
             if (loadJobSeqRef.current !== loadSeq) return;
             setSelectedClient(null);
           });
-        setBayNumberValue(
-          res.bayNumber != null ? String(res.bayNumber) : ""
-        );
         setOrderAtValue(isoToDatetimeLocal(res.orderAt ?? ""));
-        setEstimateDeliveryValue(res.estimateDelivery ?? "");
         const refIds = (res.referencedJobIds ?? []).filter((id) => id !== res.jobId);
         setReferencedJobs(refIds.map((id) => ({ jobId: id, jobNo: `#${id}` })));
         setRefJobKeyword("");
@@ -609,6 +1094,10 @@ export default function JobEditPage() {
   }, [loadAttachments]);
 
   useEffect(() => {
+    loadInvoiceDocuments();
+  }, [loadInvoiceDocuments]);
+
+  useEffect(() => {
     getCategoryList()
       .then((list) => setCategoryList(list.sort((a, b) => a.sortOrder - b.sortOrder)))
       .catch(() => setCategoryList([]));
@@ -634,12 +1123,6 @@ export default function JobEditPage() {
       if (clientSelectRef.current && !clientSelectRef.current.contains(e.target as Node)) {
         setClientSearchOpen(false);
         setClientSearchQuery("");
-      }
-      if (
-        filesDropdownRef.current &&
-        !filesDropdownRef.current.contains(e.target as Node)
-      ) {
-        setFilesDropdownOpen(false);
       }
     };
     document.addEventListener("mousedown", handle);
@@ -680,11 +1163,29 @@ export default function JobEditPage() {
     };
   }, [refJobKeyword]);
 
+  useEffect(() => {
+    if (!fabricFieldHighlight) return;
+    const el = document.getElementById(
+      jobItemDomId(
+        fabricFieldHighlight.sectionId,
+        fabricFieldHighlight.itemId
+      )
+    );
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [fabricFieldHighlight, detailView]);
+
   const handleSubmitContent = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
       if (!job || Number.isNaN(jobId)) return;
+      if (isOfficeJobHidden(job)) {
+        setError("This job has been removed from the list.");
+        return;
+      }
       setError(null);
+      setJobFabricSaveError(null);
+      setUnregisteredFabricDialogOpen(false);
+      setFabricFieldHighlight(null);
       setItemsJsonError(null);
 
       const trimmedRemarks = remarks.trim();
@@ -699,22 +1200,42 @@ export default function JobEditPage() {
         return;
       }
 
+      if (isOfficeTerminalJobStatus(job.status)) {
+        const body: JobUpdateRequest = {};
+        if (trimmedRemarks !== (job.remarks ?? "")) {
+          body.remarks = trimmedRemarks || undefined;
+        }
+        if (trimmedOrderNo !== (job.orderNo ?? "")) {
+          body.orderNo = trimmedOrderNo;
+        }
+        if (Object.keys(body).length === 0) {
+          setError("No changes to save.");
+          return;
+        }
+        setSavingContent(true);
+        updateJob(jobId, body)
+          .then(() => {
+            setSuccessMessage("Job updated.");
+            loadJob();
+            setTimeout(() => setSuccessMessage(null), 2500);
+          })
+          .catch((err) => {
+            if (err instanceof OfficeApiError && err.code === JOB409_TERMINAL) {
+              setError(JOB409_TERMINAL_MESSAGE);
+              return;
+            }
+            setError(
+              err instanceof Error ? err.message : "Failed to update job."
+            );
+          })
+          .finally(() => setSavingContent(false));
+        return;
+      }
+
       const trimmedPickupType = pickupType.trim();
       if (trimmedPickupType.length > 30) {
         setError("Pickup type must be 30 characters or fewer.");
         return;
-      }
-
-      if (bayNumberValue.trim() !== "") {
-        const bayNumberParsed = Number(bayNumberValue);
-        if (!Number.isInteger(bayNumberParsed)) {
-          setError("Bay number must be an integer.");
-          return;
-        }
-        if (bayNumberParsed < 1 || bayNumberParsed > 100) {
-          setError("Bay number must be between 1 and 100.");
-          return;
-        }
       }
 
       const body: JobUpdateRequest = {};
@@ -735,14 +1256,12 @@ export default function JobEditPage() {
         body.pickupType = trimmedPickupType || undefined;
       }
 
-      const bayNum =
-        bayNumberValue.trim() === ""
-          ? undefined
-          : Number.isNaN(Number(bayNumberValue))
-          ? undefined
-          : Number(bayNumberValue);
-      if (bayNum != null && bayNum !== job.bayNumber) {
-        body.bayNumber = bayNum;
+      const nextOrderAtLocal = orderAtValue.trim();
+      const currentOrderAtLocal = isoToDatetimeLocal(job.orderAt);
+      if (nextOrderAtLocal !== currentOrderAtLocal) {
+        body.orderAt = nextOrderAtLocal
+          ? datetimeLocalToIso(nextOrderAtLocal)
+          : null;
       }
 
       const nextRefIds = referencedJobs.map((r) => r.jobId);
@@ -758,8 +1277,11 @@ export default function JobEditPage() {
       }
 
       const itemsPayload: JobUpdateItem[] = [];
+      let cuttingItemsError: string | null = null;
       try {
         job.sections.forEach((section) => {
+          if (cuttingItemsError) return;
+
           const sectionNewItems = newItems.filter(
             (n) => n.sectionId === section.sectionId
           );
@@ -780,6 +1302,9 @@ export default function JobEditPage() {
             })),
           ];
 
+          const parsedRows: Record<string, unknown>[] = [];
+          const rowMeta: { item: ItemDetailDto }[] = [];
+
           allItems.forEach((item) => {
             const currentJson = itemsJson[item.itemId];
             const baseData =
@@ -790,10 +1315,31 @@ export default function JobEditPage() {
               ? (JSON.parse(sourceJson) as Record<string, unknown>)
               : {};
 
+            parsedRows.push(parsed);
+            rowMeta.push({ item });
+          });
+
+          const isFabricCuttingSection = cuttingSections.some(
+            (cs) => cs.sectionId === section.sectionId
+          );
+          const sectionLabel =
+            section.sectionName?.trim() || `Section #${section.sectionId}`;
+          const prepared = prepareSectionItemsForSubmit(
+            parsedRows,
+            isFabricCuttingSection,
+            sectionLabel
+          );
+          if (prepared.error) {
+            cuttingItemsError = prepared.error;
+            return;
+          }
+
+          prepared.items.forEach((itemData, index) => {
+            const item = rowMeta[index]!.item;
             itemsPayload.push({
               itemId: item.itemId > 0 ? item.itemId : undefined,
               sectionId: section.sectionId,
-              itemData: parsed,
+              itemData,
             });
           });
         });
@@ -804,19 +1350,52 @@ export default function JobEditPage() {
         return;
       }
 
+      if (cuttingItemsError) {
+        setError(cuttingItemsError);
+        return;
+      }
+
       body.items = itemsPayload;
 
       setSavingContent(true);
       updateJob(jobId, body)
         .then(() => {
           setSuccessMessage("Job updated.");
+          setFabricFieldHighlight(null);
+          setJobFabricSaveError(null);
+          setUnregisteredFabricDialogOpen(false);
           loadJob();
           setTimeout(() => setSuccessMessage(null), 2500);
         })
         .catch((err) => {
-          setError(
-            err instanceof Error ? err.message : "Failed to update job."
-          );
+          if (err instanceof OfficeApiError && err.code === JOB409_TERMINAL) {
+            setError(JOB409_TERMINAL_MESSAGE);
+            return;
+          }
+          const resolved = resolveJobSaveError(err, "Failed to update job.");
+          if (resolved.fabricError?.kind === "unknown") {
+            setUnregisteredFabricColours(
+              resolved.fabricError.unknownFabricColours
+            );
+            setUnregisteredFabricDialogOpen(true);
+            setError(null);
+            setJobFabricSaveError(null);
+            setFabricFieldHighlight(null);
+          } else {
+            setError(resolved.message);
+            setJobFabricSaveError(resolved.fabricError);
+            if (resolved.fabricError?.kind === "field") {
+              const { itemId, sectionId, field } = resolved.fabricError;
+              if (itemId != null && sectionId != null) {
+                setFabricFieldHighlight({ itemId, sectionId, field });
+                setDetailView("section");
+              } else {
+                setFabricFieldHighlight(null);
+              }
+            } else {
+              setFabricFieldHighlight(null);
+            }
+          }
         })
         .finally(() => setSavingContent(false));
     },
@@ -825,14 +1404,17 @@ export default function JobEditPage() {
       jobId,
       remarks,
       orderNoValue,
+      orderAtValue,
       priorityValue,
       pickupType,
-      bayNumberValue,
       itemsJson,
       newItems,
       removedItemIds,
       referencedJobs,
+      cuttingSections,
       loadJob,
+      isoToDatetimeLocal,
+      datetimeLocalToIso,
     ]
   );
 
@@ -847,6 +1429,12 @@ export default function JobEditPage() {
   const canOpenStatusModal = statusOptions.length > 0;
   const isHoldStatus = currentStatus === "hold";
   const isShippedStatus = currentStatus === "shipped";
+  const isTerminalJob = isOfficeTerminalJobStatus(job?.status);
+  const isJobHidden = isOfficeJobHidden(job ?? {});
+  const canShowDeleteButton =
+    Boolean(job) &&
+    !isJobHidden &&
+    canShowOfficeJobDeleteButton(job?.status ?? "", navContext.from);
 
   const resolveStatusActionErrorMessage = (err: unknown, fallback: string): string => {
     if (err instanceof OfficeApiError) {
@@ -859,19 +1447,48 @@ export default function JobEditPage() {
   const openStatusModal = () => {
     if (!job || !canOpenStatusModal) return;
     setStatusValue(statusOptions[0]?.value ?? "");
-    setReasonType("");
     setReasonDetail("");
     setStatusModalOpen(true);
   };
 
+  const handleSubmitDelete = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!job || Number.isNaN(jobId) || isJobHidden) return;
+    const trimmedDetail = deleteReasonDetail.trim();
+    if (trimmedDetail.length > 2000) {
+      setError("Reason detail must be at most 2000 characters.");
+      return;
+    }
+    setDeletingJob(true);
+    setError(null);
+    try {
+      await softDeleteJob(jobId, {
+        reasonDetail: trimmedDetail || undefined,
+        expectedUpdatedAt: job.updatedAt,
+      });
+      router.push(
+        appendJobDeletedListQuery(
+          resolveOfficeJobBackHref({
+            from: navContext.from,
+            tab: navContext.tab,
+            jobStatus: job.status,
+          })
+        )
+      );
+    } catch (err) {
+      setError(resolveJobDeleteErrorMessage(err, "Failed to delete job."));
+    } finally {
+      setDeletingJob(false);
+    }
+  };
+
   const handleSubmitStatus = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!job || Number.isNaN(jobId) || !currentStatus) return;
+    if (!job || Number.isNaN(jobId) || !currentStatus || isJobHidden) return;
     if (!statusValue) return;
-    const trimmedReasonType = reasonType.trim();
     const trimmedReasonDetail = reasonDetail.trim();
-    if (!trimmedReasonType || !trimmedReasonDetail) {
-      setError("Reason type and reason detail are required.");
+    if (!trimmedReasonDetail) {
+      setError("Reason detail is required.");
       return;
     }
     if (!patchTargets.includes(statusValue as OfficeJobStatusValue)) {
@@ -882,7 +1499,6 @@ export default function JobEditPage() {
     setError(null);
     updateJobStatus(jobId, {
       status: statusValue,
-      reasonType: trimmedReasonType,
       reasonDetail: trimmedReasonDetail,
       expectedUpdatedAt: job.updatedAt,
     })
@@ -900,7 +1516,6 @@ export default function JobEditPage() {
 
   const openActionModal = (type: JobActionModalType) => {
     setActionModalType(type);
-    setActionReasonType("");
     setActionReasonDetail("");
   };
 
@@ -928,12 +1543,7 @@ export default function JobEditPage() {
   const handleSubmitAction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!job || Number.isNaN(jobId) || !actionModalType) return;
-    const trimmedType = actionReasonType.trim();
     const trimmedDetail = actionReasonDetail.trim();
-    if (actionModalType === "ship-from-hold" && !trimmedType) {
-      setError("Reason type is required.");
-      return;
-    }
     if (!trimmedDetail) {
       setError("Reason detail is required.");
       return;
@@ -943,7 +1553,6 @@ export default function JobEditPage() {
     try {
       if (actionModalType === "ship-from-hold") {
         await shipFromHoldJob(jobId, {
-          reasonType: trimmedType,
           reasonDetail: trimmedDetail,
           expectedUpdatedAt: job.updatedAt,
         });
@@ -1102,6 +1711,20 @@ export default function JobEditPage() {
     }
   };
 
+  const jobDetailHref = Number.isNaN(jobId)
+    ? "/office/jobs"
+    : officeJobDetailHref(jobId, navContext);
+  const listBackHref = resolveOfficeJobBackHref({
+    from: navContext.from,
+    tab: navContext.tab,
+    jobStatus: job?.status,
+  });
+  const listBackLabel = resolveOfficeJobBackLabel({
+    from: navContext.from,
+    tab: navContext.tab,
+    jobStatus: job?.status,
+  });
+
   if (loading) {
     return (
       <div className="flex min-h-[240px] items-center justify-center">
@@ -1114,7 +1737,7 @@ export default function JobEditPage() {
     return (
       <div className="space-y-4">
         <Link
-          href={Number.isNaN(jobId) ? "/office/jobs" : `/office/jobs/${jobId}`}
+          href={jobDetailHref}
           className="inline-flex items-center gap-1 text-slate-600 hover:text-[#0070ba]"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -1136,21 +1759,22 @@ export default function JobEditPage() {
     <div className="animate-fade-in w-full space-y-8">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Link
-          href={`/office/jobs/${jobId}`}
+          href={jobDetailHref}
           className="inline-flex items-center gap-1 text-slate-600 hover:text-[#0070ba]"
         >
           <ArrowLeft className="h-4 w-4" />
           Back to detail
         </Link>
         <Link
-          href="/office/jobs"
+          href={listBackHref}
           className="text-sm text-slate-500 hover:text-[#0070ba]"
         >
-          All jobs
+          {listBackLabel}
         </Link>
       </div>
 
       <div className="space-y-6">
+        <div className="sticky top-0 z-30 -mx-4 border-b border-slate-200 bg-white/95 px-4 py-4 backdrop-blur supports-[backdrop-filter]:bg-white/80 md:-mx-6 md:px-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
@@ -1164,10 +1788,13 @@ export default function JobEditPage() {
               <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-800">
                 {job.status}
               </span>
+              {isTerminalJob ? (
+                <span className="ml-2 text-xs text-slate-500">(archived)</span>
+              ) : null}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {isHoldStatus && (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {isHoldStatus && !isJobHidden && (
               <>
                 <button
                   type="button"
@@ -1188,7 +1815,7 @@ export default function JobEditPage() {
                 </button>
               </>
             )}
-            {isShippedStatus && (
+            {isShippedStatus && !isJobHidden && (
               <button
                 type="button"
                 onClick={() => openActionModal("remake")}
@@ -1198,7 +1825,18 @@ export default function JobEditPage() {
                 Remake 시작
               </button>
             )}
-            {canOpenStatusModal && (
+            {job && !Number.isNaN(jobId) && !isTerminalJob && !isJobHidden ? (
+              <button
+                type="button"
+                onClick={() => setAdhocPickupModalOpen(true)}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                title="Create ad-hoc pickup round"
+              >
+                <CalendarClock className="h-4 w-4 shrink-0" aria-hidden />
+                <span className="hidden sm:inline">Ad-hoc pickup</span>
+              </button>
+            ) : null}
+            {canOpenStatusModal && !isTerminalJob && !isJobHidden && (
               <button
                 type="button"
                 onClick={openStatusModal}
@@ -1208,8 +1846,41 @@ export default function JobEditPage() {
                 Change status
               </button>
             )}
+            {canShowDeleteButton ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteReasonDetail("");
+                  setDeleteModalOpen(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50"
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete
+              </button>
+            ) : null}
+            {!isJobHidden ? (
+              <button
+                type="submit"
+                form="job-edit-content-form"
+                disabled={savingContent}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#0070ba] px-4 py-2 text-sm font-medium text-white hover:bg-[#005ea6] disabled:opacity-50"
+              >
+                {savingContent && (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                )}
+                {savingContent
+                  ? "Saving…"
+                  : isTerminalJob
+                    ? "Save remarks"
+                    : "Save changes"}
+              </button>
+            ) : null}
           </div>
         </div>
+        </div>
+
+        {isJobHidden ? <OfficeJobHiddenBanner /> : null}
 
         {successMessage && (
           <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
@@ -1218,12 +1889,33 @@ export default function JobEditPage() {
         )}
 
         {error && (
-          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-            {error}
-          </div>
+          <JobFabricSaveErrorNotice
+            message={error}
+            fabricError={jobFabricSaveError}
+          />
         )}
 
-        <form onSubmit={handleSubmitContent} className="space-y-6">
+        <JobUnregisteredFabricDialog
+          open={unregisteredFabricDialogOpen}
+          onClose={() => setUnregisteredFabricDialogOpen(false)}
+          unknownFabricColours={unregisteredFabricColours}
+        />
+
+        <form
+          id="job-edit-content-form"
+          onSubmit={handleSubmitContent}
+          className="space-y-6"
+        >
+          {isTerminalJob ? (
+            <div
+              className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700"
+              role="status"
+            >
+              출고·취소된 주문입니다. <strong>Remarks</strong>와{" "}
+              <strong>Order number</strong>만 수정할 수 있습니다. 픽업 기록·영수증은
+              job detail의 Pickups 탭에서 확인하세요.
+            </div>
+          ) : null}
           {/* Order info: four subsections in one row under Job detail */}
           <section className="w-full rounded-xl border-2 border-slate-300 bg-white p-3 shadow-sm">
             <h2 className="text-xs font-medium uppercase tracking-wide text-slate-500">
@@ -1246,7 +1938,7 @@ export default function JobEditPage() {
                         {referencedJobs.map((r) => (
                           <span
                             key={r.jobId}
-                            className="inline-flex max-w-full items-center gap-0.5 rounded-md border border-slate-200 bg-slate-50 py-0.5 pl-1.5 pr-0.5 text-xs text-slate-800"
+                            className="inline-flex max-w-full items-center gap-0.5 rounded-md border border-slate-200 bg-slate-50 py-0.5 pl-1.5 pr-1.5 text-xs text-slate-800"
                           >
                             <span
                               className="max-w-[min(12rem,100%)] truncate"
@@ -1254,22 +1946,25 @@ export default function JobEditPage() {
                             >
                               {r.jobNo?.trim() ? r.jobNo : `#${r.jobId}`}
                             </span>
-                            <button
-                              type="button"
-                              aria-label="Remove referenced job"
-                              className="shrink-0 rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
-                              onClick={() =>
-                                setReferencedJobs((prev) =>
-                                  prev.filter((x) => x.jobId !== r.jobId)
-                                )
-                              }
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
+                            {!isTerminalJob ? (
+                              <button
+                                type="button"
+                                aria-label="Remove referenced job"
+                                className="shrink-0 rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
+                                onClick={() =>
+                                  setReferencedJobs((prev) =>
+                                    prev.filter((x) => x.jobId !== r.jobId)
+                                  )
+                                }
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            ) : null}
                           </span>
                         ))}
                       </div>
                     )}
+                    {!isTerminalJob ? (
                     <div className="relative">
                       <input
                         id="job-edit-ref-jobs-search"
@@ -1353,6 +2048,9 @@ export default function JobEditPage() {
                         </ul>
                       )}
                     </div>
+                    ) : referencedJobs.length === 0 ? (
+                      <div className={ORDER_INFO_READONLY_BOX_CLASS}>—</div>
+                    ) : null}
                   </div>
                   <div className="relative flex flex-col gap-0.5" ref={clientSelectRef}>
                     <p
@@ -1368,8 +2066,13 @@ export default function JobEditPage() {
                         aria-labelledby="orderinfo-edit-client-caption"
                         aria-expanded={clientSearchOpen}
                         aria-haspopup="listbox"
+                        disabled={isTerminalJob}
                         onClick={() => setClientSearchOpen((o) => !o)}
-                        className={ORDER_INFO_CLIENT_TRIGGER_CLASS}
+                        className={
+                          isTerminalJob
+                            ? TERMINAL_READONLY_FIELD_CLASS
+                            : ORDER_INFO_CLIENT_TRIGGER_CLASS
+                        }
                       >
                         <span
                           className={
@@ -1389,7 +2092,7 @@ export default function JobEditPage() {
                           aria-hidden
                         />
                       </button>
-                      {selectedClient ? (
+                      {selectedClient && !isTerminalJob ? (
                         <button
                           type="button"
                           onClick={() => {
@@ -1405,7 +2108,7 @@ export default function JobEditPage() {
                         </button>
                       ) : null}
                     </div>
-                    {clientSearchOpen && (
+                    {clientSearchOpen && !isTerminalJob && (
                       <div className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden rounded-lg border-2 border-slate-200 bg-white shadow-lg">
                         <div className="border-b border-slate-100 p-1.5">
                           <input
@@ -1465,6 +2168,12 @@ export default function JobEditPage() {
                       </div>
                     )}
                   </div>
+                  <div className="flex flex-col gap-0.5">
+                    <p className="text-xs text-slate-600">By</p>
+                    <div className={ORDER_INFO_READONLY_BOX_CLASS}>
+                      {job.createdByName?.trim() || "—"}
+                    </div>
+                  </div>
                   </div>
                   <div className="mt-auto grid shrink-0 grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
                   <div className="flex flex-col gap-0.5">
@@ -1517,6 +2226,7 @@ export default function JobEditPage() {
                     <select
                       aria-labelledby="orderinfo-edit-category-caption"
                       value={categoryIdValue}
+                      disabled={isTerminalJob}
                       onChange={(e) => {
                         const v = e.target.value;
                         if (v === "__manage__") {
@@ -1529,7 +2239,11 @@ export default function JobEditPage() {
                         }
                         setCategoryIdValue(v);
                       }}
-                      className={ORDER_INFO_EDIT_CONTROL_CLASS}
+                      className={
+                        isTerminalJob
+                          ? TERMINAL_READONLY_FIELD_CLASS
+                          : ORDER_INFO_EDIT_CONTROL_CLASS
+                      }
                     >
                       <option value="">Select category</option>
                       {categoryList.map((cat) => (
@@ -1537,7 +2251,9 @@ export default function JobEditPage() {
                           {cat.code} — {cat.name}
                         </option>
                       ))}
-                      <option value="__manage__">Manage categories…</option>
+                      {!isTerminalJob ? (
+                        <option value="__manage__">Manage categories…</option>
+                      ) : null}
                     </select>
                   </div>
                   <div className="flex flex-col gap-0.5">
@@ -1550,10 +2266,16 @@ export default function JobEditPage() {
                     <select
                       aria-labelledby="orderinfo-edit-priority-caption"
                       value={priorityValue}
+                      disabled={isTerminalJob}
                       onChange={(e) => setPriorityValue(e.target.value)}
-                      className={ORDER_INFO_EDIT_CONTROL_CLASS}
+                      className={
+                        isTerminalJob
+                          ? TERMINAL_READONLY_FIELD_CLASS
+                          : ORDER_INFO_EDIT_CONTROL_CLASS
+                      }
                     >
                       <option value="">Select</option>
+                      <option value="super_urgent">Super Urgent</option>
                       <option value="urgent">Urgent</option>
                       <option value="normal">Normal</option>
                       <option value="low">Low</option>
@@ -1570,8 +2292,13 @@ export default function JobEditPage() {
                       id="job-pickupType"
                       aria-labelledby="orderinfo-edit-pickup-caption"
                       value={pickupType}
+                      disabled={isTerminalJob}
                       onChange={(e) => setPickupType(e.target.value)}
-                      className={ORDER_INFO_EDIT_CONTROL_CLASS}
+                      className={
+                        isTerminalJob
+                          ? TERMINAL_READONLY_FIELD_CLASS
+                          : ORDER_INFO_EDIT_CONTROL_CLASS
+                      }
                     >
                       <option value="">Select</option>
                       <option value="Delivery">Delivery</option>
@@ -1580,171 +2307,90 @@ export default function JobEditPage() {
                   </div>
                 </div>
                 <div className="mt-auto flex min-w-0 shrink-0 flex-col gap-0.5">
-                    <p className="text-xs text-slate-600">Original document (PDF)</p>
+                    <p className="text-xs text-slate-600">Files</p>
                     <div className={ORDER_INFO_READONLY_BOX_CLASS}>
-                      <div className="relative flex min-w-0 flex-wrap items-center gap-2">
-                        <input
-                          ref={originalFileInputRef}
-                          type="file"
-                          accept="application/pdf"
-                          className="hidden"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0] ?? null;
-                            setOriginalFile(file);
-                          }}
+                      {isTerminalJob ? (
+                        <JobFilesPanel
+                          variant="detail"
+                          align="right"
+                          attachments={attachments}
+                          invoiceDocuments={invoiceDocuments}
+                          loadingAttachments={loadingAttachments}
+                          loadingInvoiceDocuments={loadingInvoiceDocuments}
+                          downloadingAttachmentId={downloadingAttachmentId}
+                          downloadingInvoiceDocumentId={downloadingInvoiceDocumentId}
+                          onDownloadAttachment={handleDownloadAttachment}
+                          onDownloadInvoiceDocument={handleDownloadInvoiceDocument}
                         />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (originalFile) {
-                              uploadOriginalFile(originalFile);
-                            } else {
-                              originalFileInputRef.current?.click();
-                            }
-                          }}
-                          disabled={uploadingOriginalFile}
-                          className="inline-flex shrink-0 items-center gap-2 rounded-lg border-2 border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          {uploadingOriginalFile
-                            ? "Uploading..."
-                            : originalFile
-                              ? "Apply upload"
-                              : "Upload file"}
-                        </button>
-                        <p
-                          className="min-w-0 flex-1 truncate text-xs text-slate-500 sm:text-sm"
-                          title={originalFile?.name}
-                        >
-                          {originalFile?.name ?? "No file selected"}
-                        </p>
-                        <div className="relative shrink-0" ref={filesDropdownRef}>
-                          <button
-                            type="button"
-                            onClick={() => setFilesDropdownOpen((prev) => !prev)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border-2 border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
-                          >
-                            Files ({attachments.length})
-                            <ChevronDown
-                              className={`h-4 w-4 transition-transform ${
-                                filesDropdownOpen ? "rotate-180" : ""
-                              }`}
-                            />
-                          </button>
-                          {filesDropdownOpen && (
-                            <div className="absolute right-0 top-full z-20 mt-1 w-72 overflow-hidden rounded-lg border-2 border-slate-200 bg-white shadow-lg">
-                              <div className="max-h-56 overflow-y-auto p-1.5">
-                                {loadingAttachments ? (
-                                  <p className="px-2 py-2 text-xs text-slate-500">
-                                    Loading files...
-                                  </p>
-                                ) : attachments.length === 0 ? (
-                                  <p className="px-2 py-2 text-xs text-slate-500">
-                                    No files
-                                  </p>
-                                ) : (
-                                  attachments.map((attachment) => (
-                                    <div
-                                      key={attachment.attachmentId}
-                                      className="mb-1 flex min-w-0 items-center gap-2 rounded border border-slate-200 bg-white px-2 py-1.5 last:mb-0"
-                                    >
-                                      <p
-                                        className="min-w-0 flex-1 truncate text-xs text-slate-700"
-                                        title={attachment.fileName}
-                                      >
-                                        {attachment.fileName}
-                                      </p>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleDownloadAttachment(attachment)}
-                                        disabled={
-                                          downloadingAttachmentId === attachment.attachmentId
-                                        }
-                                        className="inline-flex shrink-0 items-center rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                                      >
-                                        {downloadingAttachmentId === attachment.attachmentId
-                                          ? "Opening..."
-                                          : "View"}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleDeleteAttachment(attachment)}
-                                        disabled={
-                                          deletingAttachmentId === attachment.attachmentId
-                                        }
-                                        className="inline-flex shrink-0 items-center rounded border border-red-200 px-2 py-1 text-xs text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
-                                      >
-                                        {deletingAttachmentId === attachment.attachmentId
-                                          ? "Deleting..."
-                                          : "Delete"}
-                                      </button>
-                                    </div>
-                                  ))
-                                )}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </div>
+                      ) : (
+                      <JobFilesPanel
+                        variant="edit"
+                        align="right"
+                        attachments={attachments}
+                        invoiceDocuments={invoiceDocuments}
+                        loadingAttachments={loadingAttachments}
+                        loadingInvoiceDocuments={loadingInvoiceDocuments}
+                        downloadingAttachmentId={downloadingAttachmentId}
+                        downloadingInvoiceDocumentId={downloadingInvoiceDocumentId}
+                        onDownloadAttachment={handleDownloadAttachment}
+                        onDownloadInvoiceDocument={handleDownloadInvoiceDocument}
+                        originalFileInputRef={originalFileInputRef}
+                        onOriginalFileSelected={(file) => setOriginalFile(file)}
+                        onOriginalPrimaryButtonClick={() => {
+                          if (originalFile) {
+                            void uploadOriginalFile(originalFile);
+                          } else {
+                            originalFileInputRef.current?.click();
+                          }
+                        }}
+                        originalFile={originalFile}
+                        uploadingOriginalFile={uploadingOriginalFile}
+                        onDeleteAttachment={handleDeleteAttachment}
+                        deletingAttachmentId={deletingAttachmentId}
+                        invoiceFilesInputRef={invoiceFilesInputRef}
+                        onInvoiceFilesSelected={(files) =>
+                          void handleUploadInvoiceDocuments(files)
+                        }
+                        onInvoiceUploadButtonClick={() =>
+                          invoiceFilesInputRef.current?.click()
+                        }
+                        uploadingInvoiceDocuments={uploadingInvoiceDocuments}
+                        onDeleteInvoiceDocument={handleDeleteInvoiceDocument}
+                        deletingInvoiceDocumentId={deletingInvoiceDocumentId}
+                      />
+                      )}
                     </div>
                 </div>
                 </div>
               </OrderInfoSubsection>
 
-              <OrderInfoSubsection title="Schedule & bay">
-                <div className="flex min-h-0 flex-1 flex-col gap-1.5">
-                  <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-x-3 gap-y-1.5 sm:grid-cols-2">
-                    <div className="flex flex-col gap-0.5 sm:col-span-2">
-                      <p
-                        id="orderinfo-edit-orderat-caption"
-                        className="text-xs text-slate-600"
-                      >
-                        Order date & time
-                      </p>
-                      <input
-                        type="datetime-local"
-                        step="60"
-                        aria-labelledby="orderinfo-edit-orderat-caption"
-                        value={orderAtValue}
-                        onChange={(e) => setOrderAtValue(e.target.value)}
-                        className={ORDER_INFO_EDIT_CONTROL_CLASS}
-                      />
-                    </div>
-                    <div className="flex flex-col gap-0.5">
-                      <p
-                        id="orderinfo-edit-estdelivery-caption"
-                        className="text-xs text-slate-600"
-                      >
-                        Est. delivery
-                      </p>
-                      <input
-                        type="text"
-                        aria-labelledby="orderinfo-edit-estdelivery-caption"
-                        value={estimateDeliveryValue}
-                        onChange={(e) => setEstimateDeliveryValue(e.target.value)}
-                        placeholder="e.g. 2026-03-20"
-                        className={ORDER_INFO_EDIT_CONTROL_CLASS}
-                      />
-                    </div>
-                    <div className="flex flex-col gap-0.5">
-                      <p
-                        id="orderinfo-edit-bay-caption"
-                        className="text-xs text-slate-600"
-                      >
-                        Bay
-                      </p>
-                      <input
-                        type="number"
-                        aria-labelledby="orderinfo-edit-bay-caption"
-                        value={bayNumberValue}
-                        onChange={(e) => setBayNumberValue(e.target.value)}
-                        className={ORDER_INFO_EDIT_CONTROL_CLASS}
-                      />
-                    </div>
+              <OrderInfoSubsection title="Schedule">
+                <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
+                  <div className="flex flex-col gap-0.5 sm:col-span-2">
+                    <p
+                      id="orderinfo-edit-orderat-caption"
+                      className="text-xs text-slate-600"
+                    >
+                      Order date & time
+                    </p>
+                    <input
+                      type="datetime-local"
+                      step="60"
+                      aria-labelledby="orderinfo-edit-orderat-caption"
+                      value={orderAtValue}
+                      disabled={isTerminalJob}
+                      onChange={(e) => setOrderAtValue(e.target.value)}
+                      className={
+                        isTerminalJob
+                          ? TERMINAL_READONLY_FIELD_CLASS
+                          : ORDER_INFO_EDIT_CONTROL_CLASS
+                      }
+                    />
                   </div>
-                  <div className="mt-auto flex w-full shrink-0 flex-col gap-0.5">
-                    <p className="text-xs text-slate-600">Confirmed at</p>
+                  <div className="flex flex-col gap-0.5 sm:col-span-2">
+                    <p className="text-xs text-slate-600">Created</p>
                     <div className={ORDER_INFO_READONLY_BOX_CLASS}>
-                      {formatDisplayDateTime(job.confirmAt)}
+                      {formatDisplayDateTime(job.createdAt)}
                     </div>
                   </div>
                 </div>
@@ -1809,6 +2455,30 @@ export default function JobEditPage() {
           >
             History
           </button>
+          {hasCuttingSections && (
+            <button
+              type="button"
+              onClick={() => setDetailView("cutting-plan")}
+              className={`rounded-lg border-2 px-4 py-2 text-sm font-medium transition-colors ${
+                detailView === "cutting-plan"
+                  ? "border-[#0070ba] bg-[#0070ba] text-white"
+                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              Cutting Plan
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setDetailView("issues")}
+            className={`rounded-lg border-2 px-4 py-2 text-sm font-medium transition-colors ${
+              detailView === "issues"
+                ? "border-[#0070ba] bg-[#0070ba] text-white"
+                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            Issues
+          </button>
           </div>
 
           {/* Section view: Items grid only */}
@@ -1824,6 +2494,20 @@ export default function JobEditPage() {
             )}
             {job.sections.length === 0 ? (
               <p className="text-sm text-slate-500">No sections/items.</p>
+            ) : isTerminalJob ? (
+              <div className="space-y-4">
+                {job.sections.map((section) => (
+                  <div
+                    key={section.sectionId}
+                    className="rounded-lg border-2 border-slate-300 bg-slate-50/60 p-3"
+                  >
+                    <p className="mb-2 text-xs font-medium text-slate-700">
+                      Section: {section.sectionName} (#{section.sectionId})
+                    </p>
+                    <OfficeJobSectionItemsTable section={section} />
+                  </div>
+                ))}
+              </div>
             ) : (
               <div className="space-y-4">
                 {job.sections.map((section) => {
@@ -1855,6 +2539,28 @@ export default function JobEditPage() {
                     (key) => !schemaOrderedKeys.includes(key)
                   );
                   const fieldKeys = [...schemaOrderedKeys, ...extraKeys];
+                  const sectionNewItems = newItems.filter(
+                    (n) => n.sectionId === section.sectionId
+                  );
+                  const existingItems = section.items.filter(
+                    (item) => !removedItemIds.includes(item.itemId)
+                  );
+                  const sectionAllItems: ItemDetailDto[] = [
+                    ...existingItems,
+                    ...sectionNewItems.map((n) => ({
+                      itemId: n.tempId,
+                      sectionId: section.sectionId,
+                      itemData: {},
+                      status: "",
+                      createdAt: "",
+                      updatedAt: "",
+                      steps: [],
+                    })),
+                  ];
+                  const selectedItemIds = getSectionSelectedRowItemIds(
+                    section.sectionId,
+                    sectionAllItems
+                  );
 
                   return (
                     <div
@@ -1866,7 +2572,10 @@ export default function JobEditPage() {
                       </p>
 
                       {/* 섹션 단위 아이템 테이블 (엑셀 형태) */}
-                      <div className="overflow-x-auto">
+                      <div
+                        className="overflow-x-auto"
+                        onPaste={handleSectionGridPaste(section, fieldKeys)}
+                      >
                         <table className="w-full min-w-[480px] border-2 border-slate-300 text-left text-xs border-collapse">
                           <thead className="bg-slate-200">
                             <tr>
@@ -1888,25 +2597,6 @@ export default function JobEditPage() {
                           </thead>
                           <tbody>
                             {(() => {
-                              const sectionNewItems = newItems.filter(
-                                (n) => n.sectionId === section.sectionId
-                              );
-                              const existingItems = section.items.filter(
-                                (item) => !removedItemIds.includes(item.itemId)
-                              );
-                              const allItems: ItemDetailDto[] = [
-                                ...existingItems,
-                                ...sectionNewItems.map((n) => ({
-                                  itemId: n.tempId,
-                                  sectionId: section.sectionId,
-                                  itemData: {},
-                                  status: "",
-                                  createdAt: "",
-                                  updatedAt: "",
-                                  steps: [],
-                                })),
-                              ];
-
                               const handleRemoveItem = (item: ItemDetailDto) => {
                                 if (item.itemId > 0) {
                                   setRemovedItemIds((prev) =>
@@ -1927,29 +2617,84 @@ export default function JobEditPage() {
                                 }
                               };
 
-                              return allItems.map((item, index) => (
-                                <tr key={item.itemId}>
-                                  <td className="border-b border-r-2 border-slate-300 px-2 py-1 text-[11px] text-slate-700">
+                              return sectionAllItems.map((item, index) => {
+                                const highlightRow =
+                                  fabricFieldHighlight != null &&
+                                  fabricFieldHighlight.itemId === item.itemId &&
+                                  fabricFieldHighlight.sectionId ===
+                                    section.sectionId;
+                                const isSelected = selectedItemIds.includes(item.itemId);
+
+                                return (
+                                <tr
+                                  key={item.itemId}
+                                  id={
+                                    item.itemId > 0
+                                      ? jobItemDomId(
+                                          section.sectionId,
+                                          item.itemId
+                                        )
+                                      : undefined
+                                  }
+                                  className={
+                                    highlightRow ? "bg-red-50/60" : undefined
+                                  }
+                                >
+                                  <td
+                                    className="border-b border-r-2 border-slate-300 px-2 py-1 text-[11px] text-slate-700 cursor-default select-none"
+                                    onMouseDown={() =>
+                                      handleRowHeaderMouseDown(section.sectionId, index)
+                                    }
+                                    onMouseEnter={() =>
+                                      handleRowHeaderMouseEnter(section.sectionId, index)
+                                    }
+                                    title="Click and drag to select rows"
+                                    aria-label={`Row ${index + 1} selector`}
+                                  >
                                     {index + 1}
                                   </td>
-                                  {fieldKeys.map((key) => (
+                                  {fieldKeys.map((key) => {
+                                    const highlightField =
+                                      highlightRow &&
+                                      itemDataKeyMatchesJobFabricField(
+                                        key,
+                                        fabricFieldHighlight!.field
+                                      );
+                                    return (
                                     <td
                                       key={key}
                                       className="border-b border-r-2 border-slate-300 px-2 py-1 text-[11px] text-slate-900"
                                     >
                                       <input
-                                        className="w-full rounded border border-slate-300 bg-white px-1 py-0.5 text-[11px] text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+                                        className={`w-full rounded border px-1 py-0.5 text-[11px] text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba] ${
+                                          highlightField
+                                            ? "border-red-500 ring-2 ring-red-400 bg-white"
+                                            : isSelected
+                                              ? "border-slate-300 bg-slate-200"
+                                              : "border-slate-300 bg-white"
+                                        }`}
                                         value={getItemFieldValue(item.itemId, key)}
-                                        onChange={(e) =>
+                                        onChange={(e) => {
+                                          if (highlightField) {
+                                            setFabricFieldHighlight(null);
+                                          }
                                           updateItemFieldValue(
                                             item,
                                             key,
                                             e.target.value
-                                          )
+                                          );
+                                        }}
+                                        onFocus={() =>
+                                          setActiveCell({
+                                            sectionId: section.sectionId,
+                                            itemId: item.itemId,
+                                            colIndex: fieldKeys.indexOf(key),
+                                          })
                                         }
                                       />
                                     </td>
-                                  ))}
+                                    );
+                                  })}
                                   <td className="border-b border-r-2 border-slate-300 px-2 py-1 text-[11px] text-slate-700">
                                       <button
                                       type="button"
@@ -1960,7 +2705,8 @@ export default function JobEditPage() {
                                     </button>
                                   </td>
                                 </tr>
-                              ));
+                              );
+                              });
                             })()}
                             {section.items.length === 0 && (
                               <tr>
@@ -1976,7 +2722,7 @@ export default function JobEditPage() {
                         </table>
                       </div>
 
-                      <div className="mt-2">
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           className="rounded border-2 border-slate-400 border-dashed px-3 py-1 text-[11px] text-slate-700 hover:bg-slate-100"
@@ -1989,6 +2735,23 @@ export default function JobEditPage() {
                           }}
                         >
                           + Add item
+                        </button>
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 rounded border border-red-300 px-3 py-1 text-[11px] text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
+                          onClick={() =>
+                            handleDeleteSelectedRows(section.sectionId, sectionAllItems)
+                          }
+                          disabled={
+                            selectedItemIds.length === 0
+                          }
+                          title="Delete selected rows"
+                          aria-label="Delete selected rows"
+                        >
+                          Delete selected
+                          {selectedItemIds.length > 0
+                            ? ` (${selectedItemIds.length})`
+                            : null}
                         </button>
                       </div>
 
@@ -2064,7 +2827,7 @@ export default function JobEditPage() {
                           {jobStepsSections[0].sectionName} (#{jobStepsSections[0].sectionId})
                         </p>
                       )}
-                      {activeSection && (
+                      {activeSection && !isTerminalJob && (
                         <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                           <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">
                             Add step to {activeSection.sectionName} (#{activeSection.sectionId})
@@ -2164,7 +2927,7 @@ export default function JobEditPage() {
                                         </span>
                                       </div>
                                       <p className="text-xs text-slate-600">
-                                        User: {step.userId ?? "—"}
+                                        User: {formatStepUserLabel(step)}
                                       </p>
                                     </div>
                                   </div>
@@ -2307,27 +3070,27 @@ export default function JobEditPage() {
               />
             </section>
           )}
+
+          {detailView === "cutting-plan" && job && hasCuttingSections && (
+            cuttingTemplatesLoading ? (
+              <p className="text-sm text-slate-500">Loading cutting sections…</p>
+            ) : (
+              <CuttingPlanTabPanel
+                mode={isTerminalJob ? "read" : "edit"}
+                jobId={job.jobId}
+                cuttingSections={cuttingSections}
+              />
+            )
+          )}
+
+          {detailView === "issues" && job && (
+            <JobIssuesPanel
+              jobId={job.jobId}
+              jobNo={job.jobNo?.trim() || undefined}
+            />
+          )}
           </div>
 
-        <div className="flex gap-3 border-t-2 border-slate-300 pt-4">
-          <button
-            type="submit"
-            disabled={savingContent}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#0070ba] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#005ea6] disabled:opacity-50"
-          >
-            {savingContent && (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-            )}
-            {savingContent ? "Saving…" : "Save changes"}
-          </button>
-          <button
-            type="button"
-            onClick={() => router.push(`/office/jobs/${jobId}`)}
-            className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-          >
-            Cancel
-          </button>
-        </div>
         </form>
       </div>
 
@@ -2359,23 +3122,6 @@ export default function JobEditPage() {
                     </option>
                   ))}
                 </select>
-              </div>
-              <div className="space-y-1">
-                <label
-                  htmlFor="job-reason-type"
-                  className="text-sm text-slate-700"
-                >
-                  Reason type
-                </label>
-                <input
-                  id="job-reason-type"
-                  type="text"
-                  value={reasonType}
-                  onChange={(e) => setReasonType(e.target.value)}
-                  placeholder="e.g. Delay, Cancel, Update"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-                  required
-                />
               </div>
               <div className="space-y-1">
                 <label
@@ -2425,21 +3171,6 @@ export default function JobEditPage() {
               {actionModalType === "ship-from-hold" ? "Ship from hold" : "Start remake"}
             </h2>
             <form onSubmit={handleSubmitAction} className="space-y-4">
-              {actionModalType === "ship-from-hold" && (
-                <div className="space-y-1">
-                  <label htmlFor="action-reason-type" className="text-sm text-slate-700">
-                    Reason type
-                  </label>
-                  <input
-                    id="action-reason-type"
-                    type="text"
-                    value={actionReasonType}
-                    onChange={(e) => setActionReasonType(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-                    required
-                  />
-                </div>
-              )}
               <div className="space-y-1">
                 <label htmlFor="action-reason-detail" className="text-sm text-slate-700">
                   Reason detail
@@ -2468,6 +3199,53 @@ export default function JobEditPage() {
                   className="inline-flex items-center gap-2 rounded-lg bg-[#0070ba] px-4 py-2 text-sm font-medium text-white hover:bg-[#005ea6] disabled:opacity-50"
                 >
                   {savingAction ? "Saving…" : "Save"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {deleteModalOpen && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 px-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
+            <h2 className="mb-3 text-base font-semibold text-slate-900">Delete</h2>
+            <p className="mb-4 text-sm text-slate-600">
+              This job will be removed from the list. This action cannot be undone.
+            </p>
+            <form onSubmit={(e) => void handleSubmitDelete(e)} className="space-y-4">
+              <div className="space-y-1">
+                <label htmlFor="job-delete-reason" className="text-sm text-slate-700">
+                  Reason detail (optional)
+                </label>
+                <textarea
+                  id="job-delete-reason"
+                  rows={3}
+                  value={deleteReasonDetail}
+                  onChange={(e) => setDeleteReasonDetail(e.target.value)}
+                  maxLength={2000}
+                  placeholder="e.g. Duplicate registration"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+                />
+              </div>
+              <div className="mt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeleteModalOpen(false)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  disabled={deletingJob}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={deletingJob}
+                  className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  {deletingJob ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                  ) : null}
+                  {deletingJob ? "Deleting…" : "Delete"}
                 </button>
               </div>
             </form>
@@ -2611,6 +3389,16 @@ export default function JobEditPage() {
           </div>
         </div>
       )}
+
+      <OfficePickupAdHocModal
+        open={adhocPickupModalOpen}
+        onClose={() => setAdhocPickupModalOpen(false)}
+        jobId={jobId}
+        onCreated={() => {
+          setSuccessMessage("Ad-hoc pickup round created.");
+          setTimeout(() => setSuccessMessage(null), 4000);
+        }}
+      />
     </div>
   );
 }

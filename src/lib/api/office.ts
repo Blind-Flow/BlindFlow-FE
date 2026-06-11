@@ -5,7 +5,13 @@
 import { fetchWithHttpStatus } from '../api';
 import type { BaseResponse } from '@/types/api';
 
-const SUCCESS_CODES = new Set(['COMMON200', 'COMMON201']);
+/** Office job 도메인은 `COMMON200` 대신 `JOB200`/`JOB201` 등을 쓰는 엔드포인트가 있음 */
+const SUCCESS_CODES = new Set([
+  'COMMON200',
+  'COMMON201',
+  'JOB200',
+  'JOB201',
+]);
 
 /** @Valid(MethodArgumentNotValidException) 시 result가 필드명→메시지 맵으로 올 때 파싱 */
 function fieldErrorsFromBaseResult(result: unknown): Record<string, string> | null {
@@ -72,4 +78,24 @@ export async function officeFetcher<T>(
     });
   }
   return data.result as T;
+}
+
+/** 성공 시 `result`와 최상위 `message`(예: 배치 인계 안내 문구)를 함께 반환 */
+export async function officeFetcherWithMessage<T>(
+  endpoint: string,
+  options?: RequestInit
+): Promise<{ result: T; message: string }> {
+  const { status, body } = await fetchWithHttpStatus(endpoint, options);
+  const data = body as BaseResponse<T>;
+  if (!SUCCESS_CODES.has(data.code)) {
+    throw new OfficeApiError(data.code, data.message ?? 'Request failed.', {
+      httpStatus: status,
+      fieldErrors: status === 400 ? fieldErrorsFromBaseResult(data.result) : null,
+      result: data.result,
+    });
+  }
+  return {
+    result: data.result as T,
+    message: data.message?.trim() ?? '',
+  };
 }

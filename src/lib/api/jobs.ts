@@ -5,6 +5,8 @@
 import { officeFetcher } from './office';
 import type {
   OfficeJobListRequest,
+  OfficeJobsSummaryParams,
+  OfficeJobsSummaryResponse,
   JobSummaryResponse,
   JobCreateRequest,
   JobCreateResponse,
@@ -34,6 +36,16 @@ import type {
   JobSectionStepOfficeResumeRequest,
   JobSectionStepOfficeResetStartRequest,
   JobSectionStepOfficeRollbackCompleteRequest,
+  JobInvoiceMarkBatchRequest,
+  JobInvoiceMarkBatchResponse,
+  JobInvoiceSkipRequest,
+  JobInvoiceStatusUpdate,
+  JobInvoiceSendMailRequest,
+  JobInvoiceSendMailResponse,
+  JobInvoiceDocumentsResponse,
+  JobInvoiceDocumentsMutationResponse,
+  JobInvoiceDocumentDeleteRequest,
+  JobSoftDeleteRequest,
 } from '@/types/job';
 import type { PageResponse } from '@/types/api';
 
@@ -51,11 +63,13 @@ function officeSectionStepJsonBody(obj: object): string {
 
 /**
  * 쿼리 파라미터 빌드. status[]는 반복 파라미터.
- * 기본 정렬: sortBy=createdAt, sortDir=desc
+ * sortBy/sortDir 생략 시 BE scope별 기본 정렬 (active: priority→createdAt ASC).
+ * sortBy/sortDir가 sort= 보다 우선 (sort=는 레거시 호환).
  */
 function buildListQuery(params?: OfficeJobListRequest): string {
   const searchParams = new URLSearchParams();
 
+  if (params?.scope != null) searchParams.set('scope', params.scope);
   if (params?.status?.length) {
     params.status.forEach((s) => searchParams.append('status', s));
   }
@@ -63,19 +77,26 @@ function buildListQuery(params?: OfficeJobListRequest): string {
   if (params?.category != null) searchParams.set('category', params.category);
   if (params?.priority != null) searchParams.set('priority', params.priority);
   if (params?.keyword != null) searchParams.set('keyword', params.keyword);
-  if (params?.bayNumber != null) searchParams.set('bayNumber', String(params.bayNumber));
-  if (params?.dueStartDate != null) searchParams.set('dueStartDate', params.dueStartDate);
-  if (params?.dueEndDate != null) searchParams.set('dueEndDate', params.dueEndDate);
   if (params?.page != null) searchParams.set('page', String(params.page));
   if (params?.size != null) searchParams.set('size', String(params.size));
-  if (params?.sort != null) searchParams.set('sort', params.sort);
   if (params?.sortBy != null) searchParams.set('sortBy', params.sortBy);
   if (params?.sortDir != null) searchParams.set('sortDir', params.sortDir);
-
-  if (!params?.sortBy) searchParams.set('sortBy', 'createdAt');
-  if (!params?.sortDir) searchParams.set('sortDir', 'desc');
+  if (params?.sort != null) searchParams.set('sort', params.sort);
 
   return searchParams.toString();
+}
+
+/** GET /office/jobs/summary — active 탭 badge count (optional clientId) */
+export function getOfficeJobsSummary(
+  params?: OfficeJobsSummaryParams
+): Promise<OfficeJobsSummaryResponse> {
+  const searchParams = new URLSearchParams();
+  if (params?.clientId != null) {
+    searchParams.set('clientId', String(params.clientId));
+  }
+  const query = searchParams.toString();
+  const url = query ? `${BASE}/summary?${query}` : `${BASE}/summary`;
+  return officeFetcher<OfficeJobsSummaryResponse>(url);
 }
 
 export function getJobs(
@@ -108,6 +129,18 @@ export function updateJob(
 ): Promise<JobContentUpdateResponse> {
   return officeFetcher<JobContentUpdateResponse>(`${BASE}/${jobId}`, {
     method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+/** DELETE /office/jobs/{jobId} — soft delete (목록에서 숨김) */
+export function softDeleteJob(
+  jobId: number,
+  body: JobSoftDeleteRequest
+): Promise<null> {
+  return officeFetcher<null>(`${BASE}/${jobId}`, {
+    method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
@@ -218,6 +251,86 @@ export function deleteJobFile(jobId: number, attachmentId: number): Promise<null
   return officeFetcher<null>(`${BASE}/${jobId}/files/${attachmentId}`, {
     method: 'DELETE',
   });
+}
+
+export function markJobsInvoiceBatch(
+  body: JobInvoiceMarkBatchRequest
+): Promise<JobInvoiceMarkBatchResponse> {
+  return officeFetcher<JobInvoiceMarkBatchResponse>(`${BASE}/invoice/mark-batch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export function skipJobInvoice(
+  jobId: number,
+  body: JobInvoiceSkipRequest
+): Promise<JobInvoiceStatusUpdate> {
+  return officeFetcher<JobInvoiceStatusUpdate>(`${BASE}/${jobId}/invoice/skip`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export function sendJobInvoicesMail(
+  body: JobInvoiceSendMailRequest
+): Promise<JobInvoiceSendMailResponse> {
+  return officeFetcher<JobInvoiceSendMailResponse>(`${BASE}/invoice/send-mail`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+export function uploadJobInvoiceDocuments(
+  jobId: number,
+  files: File[],
+  expectedUpdatedAt: string
+): Promise<JobInvoiceDocumentsMutationResponse> {
+  const formData = new FormData();
+  files.forEach((file) => formData.append('files', file));
+  formData.append('expectedUpdatedAt', expectedUpdatedAt);
+  return officeFetcher<JobInvoiceDocumentsMutationResponse>(
+    `${BASE}/${jobId}/invoice/documents`,
+    {
+      method: 'POST',
+      body: formData,
+    }
+  );
+}
+
+export function getJobInvoiceDocuments(
+  jobId: number
+): Promise<JobInvoiceDocumentsResponse> {
+  return officeFetcher<JobInvoiceDocumentsResponse>(`${BASE}/${jobId}/invoice/documents`);
+}
+
+export function deleteJobInvoiceDocument(
+  jobId: number,
+  invoiceDocumentId: number,
+  body: JobInvoiceDocumentDeleteRequest
+): Promise<JobInvoiceDocumentsMutationResponse> {
+  return officeFetcher<JobInvoiceDocumentsMutationResponse>(
+    `${BASE}/${jobId}/invoice/documents/${invoiceDocumentId}`,
+    {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }
+  );
+}
+
+/** POST /office/jobs/{jobId}/invoice/documents/{invoiceDocumentId}/presign-download */
+export function presignJobInvoiceDocumentDownload(
+  jobId: number,
+  invoiceDocumentId: number
+): Promise<JobFileDownloadPresignResponse> {
+  return officeFetcher<JobFileDownloadPresignResponse>(
+    `${BASE}/${jobId}/invoice/documents/${invoiceDocumentId}/presign-download`,
+    { method: 'POST' }
+  );
 }
 
 export function createSectionStep(

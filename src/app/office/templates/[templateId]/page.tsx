@@ -36,6 +36,9 @@ function FieldRow({
           {index + 1}
         </span>
         <span className="font-medium text-slate-800">{field.label}</span>
+        {field.name !== field.label && (
+          <span className="text-slate-500">(key: {field.name})</span>
+        )}
         {field.options.placeholder && (
           <span className="text-slate-400">
             ({field.options.placeholder})
@@ -181,6 +184,17 @@ export default function TemplateDetailPage() {
               }
             >
               {detail.isActive ? "Active" : "Inactive"}
+            </span>
+            <span
+              className={
+                detail.isFabricCuttingTarget
+                  ? "rounded-full bg-sky-100 px-2 py-0.5 font-medium text-sky-800"
+                  : "rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-600"
+              }
+            >
+              {detail.isFabricCuttingTarget
+                ? "Fabric cutting target"
+                : "Not a cutting target"}
             </span>
             <span className="text-slate-500">
               Created: {formatDate(detail.createdAt)}

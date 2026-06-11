@@ -11,6 +11,10 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { getTemplateDetail, updateTemplate } from "@/lib/api/templates";
+import {
+  mapTemplateFieldsForSave,
+  validateTemplateFieldsBeforeSave,
+} from "@/lib/cuttingPlan/templateFieldsForSave";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 import type {
   TemplateDetailDto,
@@ -49,12 +53,14 @@ function defaultStep(order: number): UpdateTemplateStepRequest {
 function detailToFormState(detail: TemplateDetailDto): {
   name: string;
   description: string;
+  isFabricCuttingTarget: boolean;
   fields: UpdateTemplateFieldRequest[];
   steps: UpdateTemplateStepRequest[];
 } {
   return {
     name: detail.name,
     description: detail.description ?? "",
+    isFabricCuttingTarget: detail.isFabricCuttingTarget,
     fields: (detail.fields ?? []).map((f, j) => ({
       fieldId: f.fieldId,
       name: f.name,
@@ -76,17 +82,19 @@ function detailToFormState(detail: TemplateDetailDto): {
 function buildUpdatePayload(
   name: string,
   description: string,
-  fields: UpdateTemplateFieldRequest[],
+  isFabricCuttingTarget: boolean,
+  fields: Array<UpdateTemplateFieldRequest & { name: string; label: string }>,
   steps: UpdateTemplateStepRequest[]
 ): UpdateTemplateRequest {
   return {
     name: name.trim() || "Untitled",
     description: description.trim() || undefined,
+    isFabricCuttingTarget,
     fields: fields.map((f, j) => ({
       ...f,
       fieldId: f.fieldId,
-      name: f.name.trim() || `field_${j + 1}`,
-      label: f.label.trim() || `Field ${j + 1}`,
+      name: f.name,
+      label: f.label,
       options: { ...f.options, order: j },
       selectOptions:
         (f.type === "SELECT" || f.type === "RADIO") && f.selectOptions?.length
@@ -113,6 +121,7 @@ export default function EditTemplatePage() {
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [isFabricCuttingTarget, setIsFabricCuttingTarget] = useState(false);
   const [fields, setFields] = useState<UpdateTemplateFieldRequest[]>([]);
   const [steps, setSteps] = useState<UpdateTemplateStepRequest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -135,9 +144,16 @@ export default function EditTemplatePage() {
     getTemplateDetail(templateId)
       .then((detail) => {
         if (!cancelled) {
-          const { name: n, description: d, fields: f, steps: s } = detailToFormState(detail);
+          const {
+            name: n,
+            description: d,
+            isFabricCuttingTarget: cutting,
+            fields: f,
+            steps: s,
+          } = detailToFormState(detail);
           setName(n);
           setDescription(d);
+          setIsFabricCuttingTarget(cutting);
           setFields(f);
           setSteps(s);
         }
@@ -238,8 +254,23 @@ export default function EditTemplatePage() {
       e.preventDefault();
       if (Number.isNaN(templateId)) return;
       setError(null);
+      const resolvedFields = mapTemplateFieldsForSave(fields);
+      const cuttingFieldError = validateTemplateFieldsBeforeSave(
+        resolvedFields,
+        isFabricCuttingTarget
+      );
+      if (cuttingFieldError) {
+        setError(cuttingFieldError);
+        return;
+      }
       setSubmitting(true);
-      const payload = buildUpdatePayload(name, description, fields, steps);
+      const payload = buildUpdatePayload(
+        name,
+        description,
+        isFabricCuttingTarget,
+        resolvedFields,
+        steps
+      );
       updateTemplate(templateId, payload)
         .then(() => {
           router.push(`/office/templates/${templateId}`);
@@ -253,7 +284,7 @@ export default function EditTemplatePage() {
           setSubmitting(false);
         });
     },
-    [templateId, name, description, fields, steps, router]
+    [templateId, name, description, isFabricCuttingTarget, fields, steps, router]
   );
 
   if (loading) {
@@ -342,6 +373,34 @@ export default function EditTemplatePage() {
                 rows={2}
                 className="w-full flex-1 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
               />
+            </div>
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:gap-3">
+              <span className="text-sm text-slate-600 sm:w-40 sm:pt-2">
+                Fabric cutting
+              </span>
+              <label className="flex flex-1 cursor-pointer items-start gap-2 text-sm text-slate-700">
+                <input
+                  id="template-fabric-cutting"
+                  type="checkbox"
+                  checked={isFabricCuttingTarget}
+                  onChange={(e) => setIsFabricCuttingTarget(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300"
+                />
+                <span>
+                  <span className="font-medium">Fabric cutting target</span>
+                  <span className="mt-0.5 block text-xs text-slate-500">
+                    Sections using this template are included in smart fabric
+                    cutting plans.
+                  </span>
+                  {isFabricCuttingTarget && (
+                    <span className="mt-1 block text-xs text-amber-800">
+                      Include fields named WIDTH, HEIGHT, FABRIC NAME, FABRIC
+                      COLOUR (any order). The label is saved as the item data
+                      key.
+                    </span>
+                  )}
+                </span>
+              </label>
             </div>
           </div>
         </section>

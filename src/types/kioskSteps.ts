@@ -3,6 +3,7 @@
 // =============================================================================
 
 import type { JobSectionStepStatusValue } from "@/constants/jobSectionStepOffice";
+import type { ItemDetailDto } from "@/types/job";
 
 /** Same strings as server `StepDetailDto.status` / `JOB_SECTION_STEP_STATUS`. */
 export type KioskStepStatusCode = JobSectionStepStatusValue;
@@ -19,8 +20,9 @@ export interface KioskStepListItem {
   priority: number | null;
   /** Job client display name; optional until kiosk list API includes it. */
   clientName?: string | null;
-  estimateDelivery: string | null;
   updatedAt: string | null;
+  /** OPEN + IN_PROGRESS issues for this step + job-wide (device WS). */
+  openIssueCount: number;
 }
 
 /**
@@ -65,54 +67,47 @@ export interface KioskFieldSchemaItem {
   } | null;
 }
 
-export interface KioskSectionItem {
-  itemId: number;
-  itemData: Record<string, unknown> | null;
-}
-
 export interface KioskStepSection {
   sectionId: number;
   sectionName: string | null;
   fieldsSchema?: KioskFieldSchemaItem[] | null;
-  items: KioskSectionItem[];
+  items: ItemDetailDto[];
 }
 
 /** GET /kiosk/steps/{stepId} result */
 export interface KioskStepDetail {
   stepId: number;
-  itemId: number | null;
   sectionId: number;
   jobId: number;
   jobNo: string;
-  jobStatus: string;
   orderNo: string | null;
   remarks: string | null;
   stepName: string;
   workstationId: number;
   stepStatus: string;
+  jobStatus: string;
   priority: number | null;
-  estimateDelivery: string | null;
   startedAt: string | null;
   completedAt: string | null;
-  itemData: Record<string, unknown>;
-  sections?: KioskStepSection[] | null;
-  originalFiles?: KioskStepOriginalFile[];
+  fieldsSchema: KioskFieldSchemaItem[] | null;
+  /** Section items (itemId ascending); same shape as office job detail items */
+  items: ItemDetailDto[];
+  /** OPEN + IN_PROGRESS issues for this step + job-wide (device WS). */
+  openIssueCount: number;
 }
 
 // =============================================================================
-// Kiosk step signature/start/complete — POST /kiosk/steps/{stepId}/*
+// Kiosk step start/complete — POST /kiosk/steps/{stepId}/start|complete
 // =============================================================================
 
 /** POST /kiosk/steps/{stepId}/start request body */
 export interface KioskStepStartRequest {
   workerUserId: number;
-  signatureObjectKey: string;
 }
 
 /** POST /kiosk/steps/{stepId}/complete request body */
 export interface KioskStepCompleteRequest {
   workerUserId: number;
-  signatureObjectKey: string;
 }
 
 /** Common result shape returned by start/complete APIs. */
@@ -125,29 +120,11 @@ export interface KioskStepActionResult {
   status: string;
   startedAt: string | null;
   completedAt: string | null;
-  workerStartSig: string | null;
-  workerCompleteSig: string | null;
+  /** Legacy DTO fields; not rendered in kiosk UI */
+  workerStartSig?: string | null;
+  workerCompleteSig?: string | null;
   createdAt: string;
   updatedAt: string;
-}
-
-/** POST /kiosk/steps/{stepId}/signatures/{phase}/presign request body */
-export interface KioskSignaturePresignRequest {
-  originalFilename: string;
-  contentType: string;
-}
-
-/** POST /kiosk/steps/{stepId}/signatures/{phase}/presign result */
-export interface KioskSignaturePresignResult {
-  uploadUrl: string;
-  objectKey: string;
-  expiresAt: string;
-}
-
-/** POST /kiosk/steps/{stepId}/signatures/{phase}/presign-download result */
-export interface KioskSignatureDownloadPresignResult {
-  downloadUrl: string;
-  expiresAt: string;
 }
 
 // =============================================================================

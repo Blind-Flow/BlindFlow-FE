@@ -12,3 +12,13 @@
 .animate-fade-in {
   animation: fade-in 0.5s ease-out forwards;
 }
+
+@media print {
+  .office-job-detail-screen {
+    display: none !important;
+  }
+
+  .office-job-pickup-receipt-print {
+    display: block !important;
+  }
+}

@@ -32,6 +32,16 @@ const KIOSK_JOB_STATUS_MAP: Record<string, KioskJobStatusDisplay> = {
     badgeClassName:
       "bg-orange-100 text-orange-950 ring-1 ring-inset ring-orange-200/90",
   },
+  SHIPPED: {
+    label: "Shipped",
+    badgeClassName:
+      "bg-emerald-100 text-emerald-950 ring-1 ring-inset ring-emerald-200/90",
+  },
+  CANCELLED: {
+    label: "Cancelled",
+    badgeClassName:
+      "bg-zinc-200 text-zinc-900 ring-1 ring-inset ring-zinc-400/70",
+  },
 };
 
 export function getKioskJobStatusDisplay(jobStatus: string): KioskJobStatusDisplay {

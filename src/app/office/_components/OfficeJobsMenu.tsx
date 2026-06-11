@@ -4,11 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronDown } from "lucide-react";
 import { useOfficeCategoryModal } from "./OfficeCategoryModalContext";
+import { useOfficeFabricModal } from "./OfficeFabricModalContext";
 
 export function OfficeJobsMenu() {
   const [menuOpen, setMenuOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const { openManageCategories } = useOfficeCategoryModal();
+  const { openManageFabrics } = useOfficeFabricModal();
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -55,7 +57,15 @@ export function OfficeJobsMenu() {
             className="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 hover:text-[#0070ba]"
             onClick={() => setMenuOpen(false)}
           >
-            Job list
+            Active jobs
+          </Link>
+          <Link
+            href="/office/jobs/archive"
+            role="menuitem"
+            className="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 hover:text-[#0070ba]"
+            onClick={() => setMenuOpen(false)}
+          >
+            Archive
           </Link>
           <Link
             href="/office/jobs/new"
@@ -75,6 +85,17 @@ export function OfficeJobsMenu() {
             }}
           >
             Manage categories
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="block w-full px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 hover:text-[#0070ba]"
+            onClick={() => {
+              setMenuOpen(false);
+              openManageFabrics();
+            }}
+          >
+            Manage fabrics
           </button>
         </div>
       )}

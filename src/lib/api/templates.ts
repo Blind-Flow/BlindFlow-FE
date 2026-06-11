@@ -176,6 +176,16 @@ function parseTemplateStep(raw: unknown, index: number): TemplateStepDto {
   return { stepId, name, order, description, defaultWorkstationId };
 }
 
+function readIsFabricCuttingTarget(api: TemplateDocumentApi): boolean {
+  if (typeof api.isFabricCuttingTarget === "boolean") {
+    return api.isFabricCuttingTarget;
+  }
+  const raw = api as TemplateDocumentApi & {
+    is_fabric_cutting_target?: unknown;
+  };
+  return raw.is_fabric_cutting_target === true;
+}
+
 function mapApiDocumentToDetail(api: TemplateDocumentApi): TemplateDetailDto {
   const fields = (api.fieldsSchema ?? []).map(parseTemplateField);
   const steps = (api.stepsSchema ?? [])
@@ -185,6 +195,7 @@ function mapApiDocumentToDetail(api: TemplateDocumentApi): TemplateDetailDto {
     templateId: api.templateId,
     name: api.name,
     isActive: api.isActive,
+    isFabricCuttingTarget: readIsFabricCuttingTarget(api),
     createdAt: api.createdAt,
     fields,
     steps,
@@ -193,7 +204,7 @@ function mapApiDocumentToDetail(api: TemplateDocumentApi): TemplateDetailDto {
 
 function toCreateApiBody(
   body: CreateTemplateRequest
-): Pick<TemplateDocumentApi, 'name'> & {
+): Pick<TemplateDocumentApi, 'name' | 'isFabricCuttingTarget'> & {
   fieldsSchema: unknown[];
   stepsSchema: unknown[];
 } {
@@ -201,6 +212,7 @@ function toCreateApiBody(
     name: body.name.trim() || 'Untitled',
     fieldsSchema: body.fields as unknown[],
     stepsSchema: body.steps as unknown[],
+    isFabricCuttingTarget: body.isFabricCuttingTarget === true,
   };
 }
 
@@ -208,11 +220,13 @@ function toUpdateApiBody(body: UpdateTemplateRequest): {
   name: string;
   fieldsSchema: unknown[];
   stepsSchema: unknown[];
+  isFabricCuttingTarget: boolean;
 } {
   return {
     name: (body.name ?? '').trim() || 'Untitled',
     fieldsSchema: (body.fields ?? []) as unknown[],
     stepsSchema: (body.steps ?? []) as unknown[],
+    isFabricCuttingTarget: body.isFabricCuttingTarget === true,
   };
 }
 

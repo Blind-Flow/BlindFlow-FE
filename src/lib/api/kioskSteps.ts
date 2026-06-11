@@ -2,11 +2,8 @@
 // Kiosk assigned steps — GET /kiosk/steps, GET /kiosk/steps/{stepId}
 // =============================================================================
 
-import { KioskApiError, kioskFetcher } from "./kioskFetcher";
+import { kioskFetcher } from "./kioskFetcher";
 import type {
-  KioskSignatureDownloadPresignResult,
-  KioskSignaturePresignRequest,
-  KioskSignaturePresignResult,
   KioskStepActionResult,
   KioskStepCompleteRequest,
   KioskQueueFilteredStepsResult,
@@ -20,34 +17,6 @@ import type {
 const BASE = "/kiosk/steps";
 const KIOSK_WORKSTATIONS_BASE = "/kiosk/workstations";
 const KIOSK_WORKERS_BASE = "/kiosk/workers";
-const DEFAULT_SIGNATURE_CONTENT_TYPE = "image/png";
-
-export type KioskStepActionPhase = "start" | "complete";
-
-export interface RunKioskStepActionWithSignatureParams {
-  stepId: number;
-  phase: KioskStepActionPhase;
-  workerUserId: number;
-  signatureBlob: Blob;
-  originalFilename?: string;
-  contentType?: string;
-  /** Same presigned URL retries for transient upload errors; default 2. */
-  maxSameUrlRetries?: number;
-  /** Presign re-issue cycles after unrecoverable or exhausted upload attempts; default 2. */
-  maxPresignCycles?: number;
-}
-
-class KioskSignatureUploadError extends Error {
-  readonly status: number;
-  readonly retryableOnSameUrl: boolean;
-
-  constructor(message: string, meta: { status: number; retryableOnSameUrl: boolean }) {
-    super(message);
-    this.name = "KioskSignatureUploadError";
-    this.status = meta.status;
-    this.retryableOnSameUrl = meta.retryableOnSameUrl;
-  }
-}
 
 export interface GetKioskStepsParams {
   /** 0-based; default 0 */
@@ -132,7 +101,7 @@ export function getKioskWorkers(): Promise<KioskWorker[]> {
   });
 }
 
-/** POST /kiosk/steps/{stepId}/start */
+/** POST /kiosk/steps/{stepId}/start — body: `{ workerUserId }` only */
 export function postKioskStepStart(
   stepId: number,
   body: KioskStepStartRequest
@@ -143,7 +112,7 @@ export function postKioskStepStart(
   });
 }
 
-/** POST /kiosk/steps/{stepId}/complete */
+/** POST /kiosk/steps/{stepId}/complete — body: `{ workerUserId }` only */
 export function postKioskStepComplete(
   stepId: number,
   body: KioskStepCompleteRequest
@@ -152,182 +121,4 @@ export function postKioskStepComplete(
     method: "POST",
     body: JSON.stringify(body),
   });
-}
-
-/** POST /kiosk/steps/{stepId}/signatures/start/presign */
-export function postKioskStepStartSignaturePresign(
-  stepId: number,
-  body: KioskSignaturePresignRequest
-): Promise<KioskSignaturePresignResult> {
-  return kioskFetcher<KioskSignaturePresignResult>(
-    `${BASE}/${stepId}/signatures/start/presign`,
-    {
-      method: "POST",
-      body: JSON.stringify(body),
-    }
-  );
-}
-
-/** POST /kiosk/steps/{stepId}/signatures/complete/presign */
-export function postKioskStepCompleteSignaturePresign(
-  stepId: number,
-  body: KioskSignaturePresignRequest
-): Promise<KioskSignaturePresignResult> {
-  return kioskFetcher<KioskSignaturePresignResult>(
-    `${BASE}/${stepId}/signatures/complete/presign`,
-    {
-      method: "POST",
-      body: JSON.stringify(body),
-    }
-  );
-}
-
-/** POST /kiosk/steps/{stepId}/signatures/start/presign-download */
-export function postKioskStepStartSignaturePresignDownload(
-  stepId: number
-): Promise<KioskSignatureDownloadPresignResult> {
-  return kioskFetcher<KioskSignatureDownloadPresignResult>(
-    `${BASE}/${stepId}/signatures/start/presign-download`,
-    {
-      method: "POST",
-    }
-  );
-}
-
-/** POST /kiosk/steps/{stepId}/signatures/complete/presign-download */
-export function postKioskStepCompleteSignaturePresignDownload(
-  stepId: number
-): Promise<KioskSignatureDownloadPresignResult> {
-  return kioskFetcher<KioskSignatureDownloadPresignResult>(
-    `${BASE}/${stepId}/signatures/complete/presign-download`,
-    {
-      method: "POST",
-    }
-  );
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    globalThis.setTimeout(resolve, ms);
-  });
-}
-
-async function uploadSignatureToS3(
-  uploadUrl: string,
-  signatureBlob: Blob,
-  contentType: string
-): Promise<void> {
-  const response = await fetch(uploadUrl, {
-    method: "PUT",
-    headers: {
-      "Content-Type": contentType,
-    },
-    body: signatureBlob,
-  });
-
-  if (response.ok) return;
-
-  const status = response.status;
-  const retryableOnSameUrl = !(status === 400 || status === 403);
-  throw new KioskSignatureUploadError(
-    `Failed to upload signature (HTTP ${response.status}).`,
-    { status, retryableOnSameUrl }
-  );
-}
-
-async function uploadSignatureWithRetry(
-  uploadUrl: string,
-  signatureBlob: Blob,
-  contentType: string,
-  maxSameUrlRetries: number
-): Promise<void> {
-  let attempt = 0;
-  let backoffMs = 300;
-
-  while (true) {
-    try {
-      await uploadSignatureToS3(uploadUrl, signatureBlob, contentType);
-      return;
-    } catch (error) {
-      const shouldRetryOnSameUrl =
-        error instanceof TypeError ||
-        (error instanceof KioskSignatureUploadError && error.retryableOnSameUrl);
-
-      if (!shouldRetryOnSameUrl || attempt >= maxSameUrlRetries) {
-        throw error;
-      }
-      await sleep(backoffMs);
-      backoffMs *= 3;
-      attempt += 1;
-    }
-  }
-}
-
-/**
- * Orchestrates: presign -> S3 PUT -> step start/complete submit.
- * - Uses `objectKey` exactly as returned by presign response.
- * - Keeps `Content-Type` identical between presign request and S3 PUT.
- * - Retries `/start` or `/complete` once for JOB400_ATTACHMENT_NOT_UPLOADED.
- */
-export async function runKioskStepActionWithSignature({
-  stepId,
-  phase,
-  workerUserId,
-  signatureBlob,
-  originalFilename = "signature.png",
-  contentType = DEFAULT_SIGNATURE_CONTENT_TYPE,
-  maxSameUrlRetries = 2,
-  maxPresignCycles = 2,
-}: RunKioskStepActionWithSignatureParams): Promise<KioskStepActionResult> {
-  const presignFn =
-    phase === "start"
-      ? postKioskStepStartSignaturePresign
-      : postKioskStepCompleteSignaturePresign;
-  const submitFn = phase === "start" ? postKioskStepStart : postKioskStepComplete;
-
-  let lastError: unknown = null;
-
-  for (let cycle = 0; cycle < maxPresignCycles; cycle += 1) {
-    try {
-      const presign = await presignFn(stepId, {
-        originalFilename,
-        contentType,
-      });
-
-      await uploadSignatureWithRetry(
-        presign.uploadUrl,
-        signatureBlob,
-        contentType,
-        maxSameUrlRetries
-      );
-
-      try {
-        return await submitFn(stepId, {
-          workerUserId,
-          signatureObjectKey: presign.objectKey,
-        });
-      } catch (error) {
-        if (
-          error instanceof KioskApiError &&
-          error.code === "JOB400_ATTACHMENT_NOT_UPLOADED"
-        ) {
-          await sleep(400);
-          return await submitFn(stepId, {
-            workerUserId,
-            signatureObjectKey: presign.objectKey,
-          });
-        }
-        throw error;
-      }
-    } catch (error) {
-      lastError = error;
-      const isFinalCycle = cycle >= maxPresignCycles - 1;
-      if (isFinalCycle) throw error;
-      await sleep(300);
-    }
-  }
-
-  throw lastError instanceof Error
-    ? lastError
-    : new Error("Failed to run kiosk step action with signature.");
 }

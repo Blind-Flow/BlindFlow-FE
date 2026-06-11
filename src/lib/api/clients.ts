@@ -9,6 +9,7 @@ import type {
   ClientUpdateRequest,
 } from '@/types/client';
 import type { PageResponse } from '@/types/api';
+import type { UserListResponse } from '@/types/user';
 
 const BASE = '/office/clients';
 
@@ -26,6 +27,13 @@ export interface GetClientsParams {
   code?: string;
   /** keyword가 없을 때: client name 필터 */
   name?: string;
+}
+
+export interface GetClientUsersParams {
+  /** 0-based */
+  page?: number;
+  size?: number;
+  sort?: string;
 }
 
 export function getClients(
@@ -51,6 +59,19 @@ export function getClients(
 
 export function getClient(clientId: number): Promise<ClientResponse> {
   return officeFetcher<ClientResponse>(`${BASE}/${clientId}`);
+}
+
+export function getClientUsers(
+  clientId: number,
+  params?: GetClientUsersParams
+): Promise<PageResponse<UserListResponse>> {
+  const searchParams = new URLSearchParams();
+  if (params?.page != null) searchParams.set('page', String(params.page));
+  if (params?.size != null) searchParams.set('size', String(params.size));
+  if (params?.sort != null) searchParams.set('sort', params.sort);
+  const query = searchParams.toString();
+  const url = query ? `${BASE}/${clientId}/users?${query}` : `${BASE}/${clientId}/users`;
+  return officeFetcher<PageResponse<UserListResponse>>(url);
 }
 
 /** 통합 검색: GET /office/clients?keyword=… (code/name 중복 미전송) */

@@ -22,6 +22,7 @@ import {
   presignJobFileUpload,
   completeJobFileUpload,
 } from "@/lib/api/jobs";
+import { prepareSectionItemsForSubmit } from "@/lib/cuttingPlan/normalizeItemDataForCutting";
 import type { TemplateSummaryDto, TemplateDetailDto } from "@/types/template";
 import { JOB_PICKUP_TYPE } from "@/constants/job";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
@@ -31,6 +32,13 @@ import {
 } from "@/app/office/_components/OrderInfoSubsection";
 import { SearchableSelect } from "@/app/office/_components/SearchableSelect";
 import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryModalContext";
+import { JobFabricSaveErrorNotice } from "@/app/office/jobs/_components/JobFabricSaveErrorNotice";
+import { JobUnregisteredFabricDialog } from "@/app/office/jobs/_components/JobUnregisteredFabricDialog";
+import {
+  resolveJobSaveError,
+  type JobFabricSaveError,
+  type UnknownFabricColour,
+} from "@/lib/office/jobFabricErrors";
 import {
   ORDER_INFO_EDIT_CONTROL_INNER_CLASS as ORDER_FIELD_CLASS,
   ORDER_INFO_EDIT_SELECT_INNER_CLASS as ORDER_SELECT_CLASS,
@@ -51,6 +59,7 @@ interface SectionFormItem {
   templateId: number;
   sectionName: string;
   template: TemplateDetailForGrid;
+  isFabricCuttingTarget: boolean;
   items: Record<string, unknown>[];
   stepWorkstations: StepWorkstationRow[];
 }
@@ -82,6 +91,13 @@ export default function JobNewPage() {
   const [clients, setClients] = useState<ClientResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [jobFabricSaveError, setJobFabricSaveError] =
+    useState<JobFabricSaveError | null>(null);
+  const [unregisteredFabricDialogOpen, setUnregisteredFabricDialogOpen] =
+    useState(false);
+  const [unregisteredFabricColours, setUnregisteredFabricColours] = useState<
+    UnknownFabricColour[]
+  >([]);
   const [originalFile, setOriginalFile] = useState<File | null>(null);
   const [originalFilePreviewUrl, setOriginalFilePreviewUrl] = useState<string | null>(null);
 
@@ -92,10 +108,9 @@ export default function JobNewPage() {
     jobNo: string;
     orderNo: string;
     remarks: string;
-    priority: 1 | 2 | 3 | "";
+    priority: 0 | 1 | 2 | 3 | "";
     pickupType: "" | "Pick Up" | "Delivery";
     orderAt: string;
-    estimateDelivery: string;
   }>({
     clientId: 0,
     categoryId: 0,
@@ -105,9 +120,22 @@ export default function JobNewPage() {
     priority: "",
     pickupType: "",
     orderAt: "",
-    estimateDelivery: "",
   });
   const [sections, setSections] = useState<SectionFormItem[]>([]);
+  const [activeCell, setActiveCell] = useState<{
+    sectionIndex: number;
+    rowIndex: number;
+    colIndex: number;
+  } | null>(null);
+  const [sectionRowSelections, setSectionRowSelections] = useState<
+    Record<number, number[]>
+  >({});
+  const [rowDragState, setRowDragState] = useState<{
+    sectionIndex: number;
+    startRow: number;
+    currentRow: number;
+    dragging: boolean;
+  } | null>(null);
   const [sectionTemplateId, setSectionTemplateId] = useState<string>("");
   const [templateList, setTemplateList] = useState<TemplateSummaryDto[]>([]);
   const [addingSection, setAddingSection] = useState(false);
@@ -295,6 +323,7 @@ export default function JobNewPage() {
             templateId,
             sectionName: "",
             template,
+            isFabricCuttingTarget: detail.isFabricCuttingTarget === true,
             items: [createEmptyRow(template)],
             stepWorkstations,
           },
@@ -393,7 +422,106 @@ export default function JobNewPage() {
     setSections((prev) => prev.filter((_, i) => i !== sectionIndex));
   }, []);
 
-  /** 엑셀/텍스트 붙여넣기: 탭·줄바꿈 파싱 후 행·열 수만 맞으면 위치대로 셀 채움 (타입 검증 없음) */
+  const clearSectionSelection = useCallback((sectionIndex: number) => {
+    setSectionRowSelections((prev) => {
+      const next = { ...prev };
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+      delete next[sectionIndex];
+      return next;
+    });
+  }, []);
+
+  const handleRowHeaderMouseDown = useCallback(
+    (sectionIndex: number, rowIndex: number) => {
+      const current = sectionRowSelections[sectionIndex] ?? [];
+      // 이미 선택된 행을 다시 클릭하면 해당 섹션 선택 해제
+      if (current.length > 0 && current.includes(rowIndex)) {
+        clearSectionSelection(sectionIndex);
+        setRowDragState(null);
+        return;
+      }
+      setRowDragState({
+        sectionIndex,
+        startRow: rowIndex,
+        currentRow: rowIndex,
+        dragging: true,
+      });
+      setSectionRowSelections((prev) => ({
+        ...prev,
+        [sectionIndex]: [rowIndex],
+      }));
+    },
+    [sectionRowSelections, clearSectionSelection]
+  );
+
+  const handleRowHeaderMouseEnter = useCallback(
+    (sectionIndex: number, rowIndex: number) => {
+      setRowDragState((prev) => {
+        if (!prev || !prev.dragging) return prev;
+        if (prev.sectionIndex !== sectionIndex) return prev;
+        const start = prev.startRow;
+        const end = rowIndex;
+        const from = Math.min(start, end);
+        const to = Math.max(start, end);
+        const range: number[] = [];
+        for (let i = from; i <= to; i++) range.push(i);
+        setSectionRowSelections((selPrev) => ({
+          ...selPrev,
+          [sectionIndex]: range,
+        }));
+        return { ...prev, currentRow: rowIndex };
+      });
+    },
+    []
+  );
+
+  const handleRowDragEnd = useCallback(() => {
+    setRowDragState((prev) =>
+      prev && prev.dragging ? { ...prev, dragging: false } : prev
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!rowDragState?.dragging) return;
+    const handleUp = () => {
+      handleRowDragEnd();
+    };
+    window.addEventListener("mouseup", handleUp);
+    return () => window.removeEventListener("mouseup", handleUp);
+  }, [rowDragState, handleRowDragEnd]);
+
+  const getSectionSelectedRows = useCallback(
+    (sectionIndex: number): number[] => sectionRowSelections[sectionIndex] ?? [],
+    [sectionRowSelections]
+  );
+
+  const handleDeleteSelectedRows = useCallback(
+    (sectionIndex: number) => {
+      setSections((prev) =>
+        prev.map((s, i) => {
+          if (i !== sectionIndex) return s;
+          const selected = new Set(
+            (sectionRowSelections[sectionIndex] ?? []).filter(
+              (idx) => idx >= 0 && idx < s.items.length
+            )
+          );
+          if (selected.size === 0) return s;
+          const remaining = s.items.filter((_, idx) => !selected.has(idx));
+          if (remaining.length === 0) {
+            return {
+              ...s,
+              items: [createEmptyRow(s.template)],
+            };
+          }
+          return { ...s, items: remaining };
+        })
+      );
+      clearSectionSelection(sectionIndex);
+    },
+    [sectionRowSelections, clearSectionSelection, createEmptyRow]
+  );
+
+  /** 엑셀/텍스트 붙여넣기: 포커스 셀(row,col) 기준 2D 앵커 붙여넣기 (타입 검증 없음) */
   const handleGridPaste = useCallback(
     (sectionIndex: number, e: React.ClipboardEvent) => {
       e.preventDefault();
@@ -410,65 +538,109 @@ export default function JobNewPage() {
         if (!sec) return prev;
         const fieldIds = sec.template.fieldsSchema.map((f) => f.field_id);
         const colCount = fieldIds.length;
-        const newItems: Record<string, unknown>[] = pastedRows.map((row) => {
-          const obj: Record<string, unknown> = {};
-          for (let j = 0; j < colCount; j++) {
-            obj[fieldIds[j]] = (row[j] ?? "").toString().trim();
-          }
-          return obj;
+        const start =
+          activeCell && activeCell.sectionIndex === sectionIndex
+            ? activeCell
+            : { sectionIndex, rowIndex: 0, colIndex: 0 };
+
+        const nextSections = [...prev];
+        const targetSection = { ...sec, items: [...sec.items] };
+
+        // ensure enough rows
+        const requiredRows = start.rowIndex + pastedRows.length;
+        while (targetSection.items.length < requiredRows) {
+          targetSection.items.push(createEmptyRow(targetSection.template));
+        }
+
+        // apply pasted values
+        pastedRows.forEach((cols, r) => {
+          const rowIndex = start.rowIndex + r;
+          const existingRow =
+            targetSection.items[rowIndex] ?? createEmptyRow(targetSection.template);
+          const updatedRow: Record<string, unknown> = { ...existingRow };
+          cols.forEach((value, c) => {
+            const colIndex = start.colIndex + c;
+            if (colIndex < 0 || colIndex >= colCount) return;
+            const fieldId = fieldIds[colIndex];
+            updatedRow[fieldId] = value.toString().trim();
+          });
+          targetSection.items[rowIndex] = updatedRow;
         });
-        return prev.map((s, i) =>
-          i === sectionIndex ? { ...s, items: newItems } : s
-        );
+
+        nextSections[sectionIndex] = targetSection;
+        return nextSections;
       });
     },
-    []
+    [activeCell, createEmptyRow]
   );
 
   /** 제출 시 JobCreateRequest 조립 — 섹션 steps + itemData */
-  const buildSubmitPayload = useCallback((): JobCreateRequest => {
-    const sectionsDto: SectionCreateDto[] = sections.map((s) => {
+  const buildSubmitPayload = useCallback((): {
+    payload: JobCreateRequest;
+    error: string | null;
+  } => {
+    const sectionsDto: SectionCreateDto[] = [];
+    for (const s of sections) {
+      const sectionLabel = s.sectionName.trim() || s.template.name;
+      const prepared = prepareSectionItemsForSubmit(
+        s.items,
+        s.isFabricCuttingTarget,
+        sectionLabel
+      );
+      if (prepared.error) {
+        return { payload: {} as JobCreateRequest, error: prepared.error };
+      }
       const sectionSteps = s.stepWorkstations
         .filter((sw) => sw.workstationId != null)
         .map((sw) => ({
           stepName: sw.name.trim() || `Step ${sw.stepId}`,
           workstationId: sw.workstationId!,
         }));
-      return {
+      sectionsDto.push({
         templateId: s.templateId,
         sectionName: s.sectionName.trim() || undefined,
         steps: sectionSteps,
-        items: s.items.map((row) => ({ itemData: { ...row } })),
-      };
-    });
+        items: prepared.items.map((itemData) => ({ itemData })),
+      });
+    }
     return {
-      clientId: jobForm.clientId,
-      categoryId: jobForm.categoryId,
-      jobNo: jobForm.jobNo.trim(),
-      orderNo: jobForm.orderNo.trim(),
-      remarks: jobForm.remarks.trim() || undefined,
-      priority:
-        jobForm.priority === "" ? undefined : (jobForm.priority as 1 | 2 | 3),
-      pickupType:
-        jobForm.pickupType === "Pick Up"
-          ? JOB_PICKUP_TYPE.PICK_UP
-          : jobForm.pickupType === "Delivery"
-            ? JOB_PICKUP_TYPE.DELIVER
+      payload: {
+        clientId: jobForm.clientId,
+        categoryId: jobForm.categoryId,
+        jobNo: jobForm.jobNo.trim(),
+        orderNo: jobForm.orderNo.trim(),
+        remarks: jobForm.remarks.trim() || undefined,
+        priority:
+          jobForm.priority === ""
+            ? undefined
+            : (jobForm.priority as 0 | 1 | 2 | 3),
+        pickupType:
+          jobForm.pickupType === "Pick Up"
+            ? JOB_PICKUP_TYPE.PICK_UP
+            : jobForm.pickupType === "Delivery"
+              ? JOB_PICKUP_TYPE.DELIVER
+              : undefined,
+        orderAt: jobForm.orderAt || undefined,
+        referencedJobIds:
+          referencedJobs.length > 0
+            ? referencedJobs.map((r) => r.jobId)
             : undefined,
-      orderAt: jobForm.orderAt || undefined,
-      estimateDelivery: jobForm.estimateDelivery || undefined,
-      referencedJobIds:
-        referencedJobs.length > 0
-          ? referencedJobs.map((r) => r.jobId)
-          : undefined,
-      sections: sectionsDto,
+        sections: sectionsDto,
+      },
+      error: null,
     };
   }, [jobForm, sections, referencedJobs]);
 
   const handleSubmit = useCallback(async () => {
     if (sections.length < 1) return;
     setError(null);
-    const payload = buildSubmitPayload();
+    setJobFabricSaveError(null);
+    setUnregisteredFabricDialogOpen(false);
+    const { payload, error: cuttingItemsError } = buildSubmitPayload();
+    if (cuttingItemsError) {
+      setError(cuttingItemsError);
+      return;
+    }
     const validationError = validateJobCreatePayload(payload);
     if (validationError) {
       setError(validationError);
@@ -510,9 +682,18 @@ export default function JobNewPage() {
       }
       router.push(`/office/jobs/${res.jobId}`);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to create job."
-      );
+      const resolved = resolveJobSaveError(err, "Failed to create job.");
+      if (resolved.fabricError?.kind === "unknown") {
+        setUnregisteredFabricColours(
+          resolved.fabricError.unknownFabricColours
+        );
+        setUnregisteredFabricDialogOpen(true);
+        setError(null);
+        setJobFabricSaveError(null);
+      } else {
+        setError(resolved.message);
+        setJobFabricSaveError(resolved.fabricError);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -544,10 +725,19 @@ export default function JobNewPage() {
       </div>
 
       {error && (
-        <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-          {error}
+        <div className="mb-4">
+          <JobFabricSaveErrorNotice
+            message={error}
+            fabricError={jobFabricSaveError}
+          />
         </div>
       )}
+
+      <JobUnregisteredFabricDialog
+        open={unregisteredFabricDialogOpen}
+        onClose={() => setUnregisteredFabricDialogOpen(false)}
+        unknownFabricColours={unregisteredFabricColours}
+      />
 
       <div className="mt-6 space-y-6">
           <section className="w-full rounded-xl border-2 border-slate-300 bg-white p-3 shadow-sm">
@@ -792,13 +982,14 @@ export default function JobNewPage() {
                         setJobForm((prev) => ({
                           ...prev,
                           priority: e.target.value
-                            ? (parseInt(e.target.value, 10) as 1 | 2 | 3)
+                            ? (parseInt(e.target.value, 10) as 0 | 1 | 2 | 3)
                             : "",
                         }))
                       }
                       className={`w-full ${ORDER_SELECT_CLASS}`}
                     >
                       <option value="">Select</option>
+                      <option value="0">Super Urgent</option>
                       <option value="1">Urgent</option>
                       <option value="2">Normal</option>
                       <option value="3">Low</option>
@@ -886,68 +1077,40 @@ export default function JobNewPage() {
                 </div>
               </OrderInfoSubsection>
 
-              <OrderInfoSubsection title="Schedule & bay">
-                <div className="flex min-h-0 flex-1 flex-col gap-1.5">
-                  <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-x-3 gap-y-1.5 sm:grid-cols-2">
-                    <div className="flex flex-col gap-0.5 sm:col-span-2">
-                      <p
-                        id="orderinfo-orderat-caption"
-                        className="text-xs text-slate-600"
-                      >
-                        Order date & time
-                      </p>
-                      <input
-                        id="job-orderAt"
-                        type="datetime-local"
-                        aria-labelledby="orderinfo-orderat-caption"
-                        value={
-                          jobForm.orderAt
-                            ? new Date(jobForm.orderAt).toISOString().slice(0, 16)
-                            : ""
-                        }
-                        onChange={(e) =>
-                          setJobForm((prev) => ({
-                            ...prev,
-                            orderAt: e.target.value
-                              ? new Date(e.target.value).toISOString()
-                              : "",
-                          }))
-                        }
-                        className={`w-full ${ORDER_FIELD_CLASS}`}
-                      />
-                    </div>
-                    <div className="flex flex-col gap-0.5">
-                      <p
-                        id="orderinfo-estdelivery-caption"
-                        className="text-xs text-slate-600"
-                      >
-                        Est. delivery
-                      </p>
-                      <input
-                        id="job-estimateDelivery"
-                        type="date"
-                        aria-labelledby="orderinfo-estdelivery-caption"
-                        value={
-                          jobForm.estimateDelivery
-                            ? jobForm.estimateDelivery.slice(0, 10)
-                            : ""
-                        }
-                        onChange={(e) =>
-                          setJobForm((prev) => ({
-                            ...prev,
-                            estimateDelivery: e.target.value || "",
-                          }))
-                        }
-                        className={`w-full ${ORDER_FIELD_CLASS}`}
-                      />
-                    </div>
-                    <div className="flex flex-col gap-0.5">
-                      <p className="text-xs text-slate-600">Bay</p>
-                      <div className={ORDER_INFO_READONLY_BOX_CLASS}>—</div>
-                    </div>
+              <OrderInfoSubsection title="Schedule">
+                <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
+                  <div className="flex flex-col gap-0.5 sm:col-span-2">
+                    <p
+                      id="orderinfo-orderat-caption"
+                      className="text-xs text-slate-600"
+                    >
+                      Order date & time
+                    </p>
+                    <input
+                      id="job-orderAt"
+                      type="datetime-local"
+                      aria-labelledby="orderinfo-orderat-caption"
+                      value={
+                        jobForm.orderAt
+                          ? new Date(jobForm.orderAt).toISOString().slice(0, 16)
+                          : ""
+                      }
+                      onChange={(e) =>
+                        setJobForm((prev) => ({
+                          ...prev,
+                          orderAt: e.target.value
+                            ? new Date(e.target.value).toISOString()
+                            : "",
+                        }))
+                      }
+                      className={`w-full ${ORDER_FIELD_CLASS}`}
+                    />
                   </div>
-                  <div className="mt-auto flex w-full shrink-0 flex-col gap-0.5">
-                    <p className="text-xs text-slate-600">Confirmed at</p>
+                  <p className="text-xs text-slate-500 sm:col-span-2">
+                    Bay assignments are registered from the factory kiosk.
+                  </p>
+                  <div className="flex flex-col gap-0.5 sm:col-span-2">
+                    <p className="text-xs text-slate-600">Created</p>
                     <div className={ORDER_INFO_READONLY_BOX_CLASS}>—</div>
                   </div>
                 </div>
@@ -1070,7 +1233,7 @@ export default function JobNewPage() {
                       aria-label="Grid (paste from Excel supported)"
                     >
                       <p className="mb-1 text-xs text-slate-500">
-                        Paste (Ctrl+V) from Excel and data will fill by row/column position.
+                        Paste (Ctrl+V) from Excel. Data will fill from the focused cell by row/column, and extra rows will be added automatically.
                       </p>
                       <table className="w-full min-w-[400px] border-collapse text-left text-sm">
                         <thead>
@@ -1104,51 +1267,76 @@ export default function JobNewPage() {
                           </tr>
                         </thead>
                         <tbody>
-                          {sec.items.map((row, rowIndex) => (
-                            <tr
-                              key={rowIndex}
-                              className="border-b border-slate-100 bg-white"
-                            >
-                              <td className="py-1 pr-2 text-slate-400">
-                                {rowIndex + 1}
-                              </td>
-                              {sec.template.fieldsSchema.map((f) => (
-                                <td key={f.field_id} className="py-1 pr-2">
-                                  <input
-                                    type="text"
-                                    value={String(row[f.field_id] ?? "")}
-                                    onChange={(e) =>
-                                      updateSectionItemCell(
-                                        sectionIndex,
-                                        rowIndex,
-                                        f.field_id,
-                                        e.target.value
-                                      )
-                                    }
-                                    className={`w-full min-w-[80px] py-1 ${ORDER_FIELD_CLASS}`}
+                          {sec.items.map((row, rowIndex) => {
+                            const selectedRows = getSectionSelectedRows(sectionIndex);
+                            const isSelected = selectedRows.includes(rowIndex);
+                            return (
+                              <tr
+                                key={rowIndex}
+                                className={`border-b border-slate-100 bg-white ${
+                                  isSelected ? "bg-slate-300" : ""
+                                }`}
+                              >
+                                <td
+                                  className="cursor-default py-1 pr-2 text-slate-400 select-none"
+                                  onMouseDown={() =>
+                                    handleRowHeaderMouseDown(sectionIndex, rowIndex)
+                                  }
+                                  onMouseEnter={() =>
+                                    handleRowHeaderMouseEnter(sectionIndex, rowIndex)
+                                  }
+                                  title="Click and drag to select rows"
+                                  aria-label={`Row ${rowIndex + 1} selector`}
+                                >
+                                  {rowIndex + 1}
+                                </td>
+                                {sec.template.fieldsSchema.map((f, colIndex) => (
+                                  <td key={f.field_id} className="py-1 pr-2">
+                                    <input
+                                      type="text"
+                                      value={String(row[f.field_id] ?? "")}
+                                      onChange={(e) =>
+                                        updateSectionItemCell(
+                                          sectionIndex,
+                                          rowIndex,
+                                          f.field_id,
+                                          e.target.value
+                                        )
+                                      }
+                                      onFocus={() =>
+                                        setActiveCell({
+                                          sectionIndex,
+                                          rowIndex,
+                                          colIndex,
+                                        })
+                                      }
+                                      className={`w-full min-w-[80px] py-1 ${ORDER_FIELD_CLASS} ${
+                                        isSelected ? "bg-slate-200" : ""
+                                      }`}
                                     />
                                   </td>
                                 ))}
-                              <td className="py-1 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    removeSectionRow(sectionIndex, rowIndex)
-                                  }
-                                  disabled={sec.items.length <= 1}
-                                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
-                                  title="Remove row"
-                                  aria-label="Remove row"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
+                                <td className="py-1 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      removeSectionRow(sectionIndex, rowIndex)
+                                    }
+                                    disabled={sec.items.length <= 1}
+                                    className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
+                                    title="Remove row"
+                                    aria-label="Remove row"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
-                    <div className="mt-2">
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => addSectionRow(sectionIndex)}
@@ -1156,6 +1344,20 @@ export default function JobNewPage() {
                       >
                         <Plus className="h-3 w-3" />
                         Add row
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSelectedRows(sectionIndex)}
+                        disabled={getSectionSelectedRows(sectionIndex).length === 0}
+                        className="inline-flex items-center gap-1 rounded-lg border-2 border-red-200 bg-white px-2 py-1 text-xs text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
+                        title="Delete selected rows"
+                        aria-label="Delete selected rows"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Delete selected
+                        {getSectionSelectedRows(sectionIndex).length > 0
+                          ? ` (${getSectionSelectedRows(sectionIndex).length})`
+                          : null}
                       </button>
                     </div>
 

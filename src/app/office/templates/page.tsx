@@ -142,12 +142,13 @@ export default function TemplatesListPage() {
       ) : (
         <div className="overflow-hidden rounded-xl border border-slate-300 bg-white shadow-sm">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[520px] text-left text-sm">
+            <table className="w-full min-w-[640px] text-left text-sm">
               <thead className="bg-slate-50/80">
                 <tr className="border-b border-slate-300">
                   <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">#</th>
                   <th className="px-4 py-3 font-medium text-slate-700">Name</th>
                   <th className="px-4 py-3 font-medium text-slate-700">Status</th>
+                  <th className="px-4 py-3 font-medium text-slate-700">Fabric cutting</th>
                   <th className="px-4 py-3 font-medium text-slate-700">Created</th>
                   <th className="w-0 px-4 py-3" aria-label="Actions" />
                 </tr>
@@ -174,6 +175,15 @@ export default function TemplatesListPage() {
                       >
                         {t.isActive ? "Active" : "Inactive"}
                       </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      {t.isFabricCuttingTarget === true ? (
+                        <span className="inline-flex rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800">
+                          Target
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-400">—</span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-slate-500">
                       {formatDate(t.createdAt)}

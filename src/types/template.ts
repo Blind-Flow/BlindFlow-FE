@@ -34,6 +34,8 @@ export interface TemplateDocumentApi {
   fieldsSchema: unknown[];
   stepsSchema: unknown[];
   isActive: boolean;
+  /** Smart fabric cutting plan target section template */
+  isFabricCuttingTarget?: boolean;
   createdAt: string;
 }
 
@@ -67,6 +69,7 @@ export interface TemplateDetailDto {
   name: string;
   description?: string;
   isActive: boolean;
+  isFabricCuttingTarget: boolean;
   fields: TemplateFieldDto[];
   steps: TemplateStepDto[];
   createdAt: string;
@@ -98,6 +101,7 @@ export interface CreateTemplateStepRequest {
 export interface CreateTemplateRequest {
   name: string;
   description?: string;
+  isFabricCuttingTarget?: boolean;
   fields: CreateTemplateFieldRequest[];
   steps: CreateTemplateStepRequest[];
 }
@@ -122,6 +126,7 @@ export interface UpdateTemplateStepRequest {
 export interface UpdateTemplateRequest {
   name?: string;
   description?: string;
+  isFabricCuttingTarget?: boolean;
   fields?: UpdateTemplateFieldRequest[];
   steps?: UpdateTemplateStepRequest[];
 }

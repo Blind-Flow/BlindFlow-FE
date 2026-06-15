@@ -19,12 +19,18 @@ import { getTemplateList, getTemplateDetail } from "@/lib/api/templates";
 import {
   createJob,
   getJobs,
+  getNextJobNo,
   presignJobFileUpload,
   completeJobFileUpload,
 } from "@/lib/api/jobs";
+import { OfficeApiError } from "@/lib/api/office";
 import { prepareSectionItemsForSubmit } from "@/lib/cuttingPlan/normalizeItemDataForCutting";
 import type { TemplateSummaryDto, TemplateDetailDto } from "@/types/template";
 import { JOB_PICKUP_TYPE } from "@/constants/job";
+import {
+  isJobNoErrorCode,
+  resolveJobNoErrorMessage,
+} from "@/constants/officeJobList";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 import {
   OrderInfoGroupList,
@@ -32,6 +38,7 @@ import {
 } from "@/app/office/_components/OrderInfoSubsection";
 import { SearchableSelect } from "@/app/office/_components/SearchableSelect";
 import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryModalContext";
+import { formatJobSectionFieldHeaderLabel } from "@/app/office/jobs/[jobId]/_components/jobDetailShared";
 import { JobFabricSaveErrorNotice } from "@/app/office/jobs/_components/JobFabricSaveErrorNotice";
 import { JobUnregisteredFabricDialog } from "@/app/office/jobs/_components/JobUnregisteredFabricDialog";
 import {
@@ -67,8 +74,10 @@ interface SectionFormItem {
 function validateJobCreatePayload(payload: JobCreateRequest): string | null {
   if (payload.clientId <= 0) return "Select a client.";
   if (payload.categoryId <= 0) return "Select a category.";
-  if (!payload.jobNo.trim()) return "Job No. is required.";
   if (!payload.orderNo.trim()) return "Order No. is required.";
+  if (payload.priority == null) return "Select a priority.";
+  if (!payload.pickupType?.trim()) return "Select a pickup type.";
+  if (!payload.orderAt?.trim()) return "Order date & time is required.";
   for (const sec of payload.sections) {
     if (!sec.items.length) {
       return "Each section must have at least one line item.";
@@ -141,6 +150,9 @@ export default function JobNewPage() {
   const [addingSection, setAddingSection] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [uploadingOriginalFile, setUploadingOriginalFile] = useState(false);
+  const [jobNoPreview, setJobNoPreview] = useState<string | null>(null);
+  const [jobNoPreviewLoading, setJobNoPreviewLoading] = useState(false);
+  const [jobNoFieldError, setJobNoFieldError] = useState<string | null>(null);
 
   /** 참조 Job (표시용 jobNo + 제출 시 jobId 배열) */
   const [referencedJobs, setReferencedJobs] = useState<
@@ -200,6 +212,32 @@ export default function JobNewPage() {
       .then((res) => setTemplateList(res.content ?? []))
       .catch(() => setTemplateList([]));
   }, []);
+
+  useEffect(() => {
+    if (jobForm.categoryId <= 0) {
+      setJobNoPreview(null);
+      setJobNoPreviewLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      setJobNoPreviewLoading(true);
+      getNextJobNo(jobForm.categoryId)
+        .then((res) => {
+          if (!cancelled) setJobNoPreview(res.jobNo?.trim() || null);
+        })
+        .catch(() => {
+          if (!cancelled) setJobNoPreview(null);
+        })
+        .finally(() => {
+          if (!cancelled) setJobNoPreviewLoading(false);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [jobForm.categoryId]);
 
   useEffect(() => {
     const q = refJobKeyword.trim();
@@ -607,7 +645,7 @@ export default function JobNewPage() {
       payload: {
         clientId: jobForm.clientId,
         categoryId: jobForm.categoryId,
-        jobNo: jobForm.jobNo.trim(),
+        ...(jobForm.jobNo.trim() ? { jobNo: jobForm.jobNo.trim() } : {}),
         orderNo: jobForm.orderNo.trim(),
         remarks: jobForm.remarks.trim() || undefined,
         priority:
@@ -634,6 +672,7 @@ export default function JobNewPage() {
   const handleSubmit = useCallback(async () => {
     if (sections.length < 1) return;
     setError(null);
+    setJobNoFieldError(null);
     setJobFabricSaveError(null);
     setUnregisteredFabricDialogOpen(false);
     const { payload, error: cuttingItemsError } = buildSubmitPayload();
@@ -682,6 +721,16 @@ export default function JobNewPage() {
       }
       router.push(`/office/jobs/${res.jobId}`);
     } catch (err) {
+      if (err instanceof OfficeApiError && isJobNoErrorCode(err.code)) {
+        const jobNoMessage =
+          resolveJobNoErrorMessage(err.code) ??
+          err.message?.trim() ??
+          "Invalid job number.";
+        setJobNoFieldError(jobNoMessage);
+        setError(null);
+        setJobFabricSaveError(null);
+        return;
+      }
       const resolved = resolveJobSaveError(err, "Failed to create job.");
       if (resolved.fabricError?.kind === "unknown") {
         setUnregisteredFabricColours(
@@ -890,28 +939,50 @@ export default function JobNewPage() {
                       id="orderinfo-jobno-caption"
                       className="text-xs text-slate-600"
                     >
-                      Job number <span className="text-red-500">*</span>
+                      Job number
                     </p>
                     <input
                       id="job-jobNo"
                       type="text"
                       aria-labelledby="orderinfo-jobno-caption"
+                      aria-describedby="job-jobNo-preview job-jobNo-error"
+                      aria-invalid={jobNoFieldError ? true : undefined}
                       value={jobForm.jobNo}
-                      onChange={(e) =>
-                        setJobForm((prev) => ({ ...prev, jobNo: e.target.value }))
-                      }
-                      placeholder="e.g. JOB-2025-001"
+                      onChange={(e) => {
+                        setJobNoFieldError(null);
+                        setJobForm((prev) => ({ ...prev, jobNo: e.target.value }));
+                      }}
                       maxLength={50}
-                      required
-                      className={`w-full ${ORDER_FIELD_CLASS}`}
+                      className={`w-full ${ORDER_FIELD_CLASS}${jobNoFieldError ? " border-red-400 focus:border-red-500 focus:ring-red-500" : ""}`}
                     />
+                    {jobNoFieldError ? (
+                      <p
+                        id="job-jobNo-error"
+                        className="text-xs text-red-600"
+                        role="alert"
+                      >
+                        {jobNoFieldError}
+                      </p>
+                    ) : null}
+                    {jobForm.categoryId > 0 ? (
+                      <p
+                        id="job-jobNo-preview"
+                        className="text-xs text-slate-500"
+                      >
+                        {jobNoPreviewLoading
+                          ? "Loading next number…"
+                          : jobNoPreview
+                            ? `Next number: ${jobNoPreview}`
+                            : null}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <p
                       id="orderinfo-orderno-caption"
                       className="text-xs text-slate-600"
                     >
-                      Order number
+                      Order number <span className="text-red-500">*</span>
                     </p>
                     <input
                       id="job-orderNo"
@@ -972,7 +1043,7 @@ export default function JobNewPage() {
                       id="orderinfo-priority-caption"
                       className="text-xs text-slate-600"
                     >
-                      Priority
+                      Priority <span className="text-red-500">*</span>
                     </p>
                     <select
                       id="job-priority"
@@ -986,6 +1057,7 @@ export default function JobNewPage() {
                             : "",
                         }))
                       }
+                      required
                       className={`w-full ${ORDER_SELECT_CLASS}`}
                     >
                       <option value="">Select</option>
@@ -1000,7 +1072,7 @@ export default function JobNewPage() {
                       id="orderinfo-pickup-caption"
                       className="text-xs text-slate-600"
                     >
-                      Pickup type
+                      Pickup type <span className="text-red-500">*</span>
                     </p>
                     <select
                       id="job-pickupType"
@@ -1012,6 +1084,7 @@ export default function JobNewPage() {
                           pickupType: e.target.value as "" | "Pick Up" | "Delivery",
                         }))
                       }
+                      required
                       className={`w-full ${ORDER_SELECT_CLASS}`}
                     >
                       <option value="">Select</option>
@@ -1084,7 +1157,7 @@ export default function JobNewPage() {
                       id="orderinfo-orderat-caption"
                       className="text-xs text-slate-600"
                     >
-                      Order date & time
+                      Order date & time <span className="text-red-500">*</span>
                     </p>
                     <input
                       id="job-orderAt"
@@ -1103,12 +1176,10 @@ export default function JobNewPage() {
                             : "",
                         }))
                       }
+                      required
                       className={`w-full ${ORDER_FIELD_CLASS}`}
                     />
                   </div>
-                  <p className="text-xs text-slate-500 sm:col-span-2">
-                    Bay assignments are registered from the factory kiosk.
-                  </p>
                   <div className="flex flex-col gap-0.5 sm:col-span-2">
                     <p className="text-xs text-slate-600">Created</p>
                     <div className={ORDER_INFO_READONLY_BOX_CLASS}>—</div>
@@ -1242,8 +1313,10 @@ export default function JobNewPage() {
                               #
                             </th>
                             {sec.template.fieldsSchema.map((f) => {
-                              const headerLabel =
-                                f.label?.trim() || f.field_id || "";
+                              const headerLabel = formatJobSectionFieldHeaderLabel(
+                                f,
+                                f.field_id ?? ""
+                              );
                               return (
                               <th
                                 key={f.field_id}
@@ -1425,7 +1498,10 @@ export default function JobNewPage() {
                 uploadingOriginalFile ||
                 sections.length < 1 ||
                 !jobForm.clientId ||
-                !jobForm.categoryId
+                !jobForm.categoryId ||
+                jobForm.priority === "" ||
+                jobForm.pickupType === "" ||
+                !jobForm.orderAt.trim()
               }
               onClick={handleSubmit}
               title={
@@ -1433,9 +1509,15 @@ export default function JobNewPage() {
                   ? "Select a client."
                   : !jobForm.categoryId
                     ? "Select a category."
-                    : sections.length < 1
-                      ? "Add at least one section to submit."
-                      : undefined
+                    : jobForm.priority === ""
+                      ? "Select a priority."
+                      : jobForm.pickupType === ""
+                        ? "Select a pickup type."
+                        : !jobForm.orderAt.trim()
+                          ? "Enter order date & time."
+                          : sections.length < 1
+                            ? "Add at least one section to submit."
+                            : undefined
               }
               className="rounded-lg bg-[#0070ba] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#005ea6] disabled:cursor-not-allowed disabled:opacity-50"
             >

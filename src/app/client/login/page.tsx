@@ -2,12 +2,19 @@
 
 import { useEffect, useState, FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { postAuthLogin } from "@/lib/api/auth";
 import { getClientAccessToken, persistClientAuthTokens } from "@/lib/auth/clientTokens";
+import { LoginExitOverlay } from "@/components/auth/LoginExitOverlay";
+import { LoginSplash } from "@/components/auth/LoginSplash";
+
+const CLIENT_SPLASH_KEY = "blindflow-client-login-intro-dismissed";
+const EXIT_TRANSITION_MS = 650;
+
+type LoginPhase = "splash" | "login" | "exiting";
 
 export default function ClientLoginPage() {
   const router = useRouter();
+  const [phase, setPhase] = useState<LoginPhase | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [logoError, setLogoError] = useState(false);
@@ -17,8 +24,19 @@ export default function ClientLoginPage() {
   useEffect(() => {
     if (getClientAccessToken()) {
       router.replace("/client/jobs");
+      return;
+    }
+    if (sessionStorage.getItem(CLIENT_SPLASH_KEY)) {
+      setPhase("login");
+    } else {
+      setPhase("splash");
     }
   }, [router]);
+
+  const handleSplashContinue = () => {
+    sessionStorage.setItem(CLIENT_SPLASH_KEY, "1");
+    setPhase("login");
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -30,17 +48,35 @@ export default function ClientLoginPage() {
         password,
       });
       persistClientAuthTokens(result);
-      router.replace("/client/jobs");
+      setPhase("exiting");
+      window.setTimeout(() => {
+        router.replace("/client/jobs");
+      }, EXIT_TRANSITION_MS);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sign-in failed.");
-    } finally {
       setLoading(false);
     }
   };
 
+  if (phase === null) {
+    return (
+      <main className="min-h-dvh min-h-screen bg-[#FFFFFF]" aria-busy="true" />
+    );
+  }
+
+  if (phase === "splash") {
+    return (
+      <main className="min-h-dvh min-h-screen bg-[#FFFFFF] text-slate-900">
+        <LoginSplash portal="client" onContinue={handleSplashContinue} />
+      </main>
+    );
+  }
+
   return (
-    <main className="flex min-h-dvh min-h-screen flex-col bg-[#FFFFFF] px-4 py-8 text-slate-900">
-      <div className="mx-auto flex w-full max-w-[min(100%,24rem)] flex-1 flex-col justify-center">
+    <main className="relative flex min-h-dvh min-h-screen flex-col bg-[#FFFFFF] px-4 py-8 text-slate-900">
+      {phase === "exiting" ? <LoginExitOverlay /> : null}
+
+      <div className="animate-fade-in mx-auto flex w-full max-w-[min(100%,24rem)] flex-1 flex-col justify-center">
         <div className="mb-8 flex flex-col items-center gap-2 text-center">
           <div className="flex items-center justify-center gap-3">
             <div className="flex h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-slate-200 ring-1 ring-slate-200/80">
@@ -78,7 +114,8 @@ export default function ClientLoginPage() {
             placeholder="Email"
             required
             autoComplete="email"
-            className="min-h-[48px] w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 outline-none transition-[border-color,box-shadow] focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+            disabled={loading || phase === "exiting"}
+            className="min-h-[48px] w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 outline-none transition-[border-color,box-shadow] focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 disabled:opacity-60"
             aria-label="Email"
           />
 
@@ -90,7 +127,8 @@ export default function ClientLoginPage() {
             placeholder="Password"
             required
             autoComplete="current-password"
-            className="min-h-[48px] w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 outline-none transition-[border-color,box-shadow] focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+            disabled={loading || phase === "exiting"}
+            className="min-h-[48px] w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 outline-none transition-[border-color,box-shadow] focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 disabled:opacity-60"
             aria-label="Password"
           />
 
@@ -102,20 +140,15 @@ export default function ClientLoginPage() {
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || phase === "exiting"}
             className="min-h-[48px] w-full rounded-full bg-[#0070ba] py-3 text-base font-medium text-white transition-colors hover:bg-[#005ea6] focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:pointer-events-none disabled:opacity-60"
           >
             {loading ? "Signing in…" : "Sign in"}
           </button>
         </form>
 
-        <p className="mt-8 text-center text-sm text-slate-500">
-          <Link
-            href="/login"
-            className="text-[#0070ba] underline-offset-2 hover:underline"
-          >
-            Office sign-in
-          </Link>
+        <p className="mt-6 text-center text-[13px] whitespace-nowrap text-slate-500 sm:text-sm">
+          Track your orders from registration to pickup.
         </p>
       </div>
     </main>

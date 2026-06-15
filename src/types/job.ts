@@ -22,7 +22,8 @@ export interface ItemCreateDto {
 export interface JobCreateRequest {
   clientId: number;
   categoryId: number;
-  jobNo: string;
+  /** 생략·null·"" → 서버 자동 부여 */
+  jobNo?: string | null;
   orderNo: string;
   remarks?: string;
   priority?: 0 | 1 | 2 | 3;
@@ -38,6 +39,15 @@ export interface JobCreateResponse {
   jobId: number;
   jobNo: string;
   createdAt: string; // ISO 8601
+}
+
+/** GET /office/jobs/next-job-no — Job 생성 폼 preview */
+export interface NextJobNoResponse {
+  jobNo: string;
+  categoryId: number;
+  categoryCode: string;
+  yearMonth: string;
+  nextSeq: number;
 }
 
 // =============================================================================
@@ -116,6 +126,10 @@ export interface OfficeJobListRequest {
   priority?: string;
   /** jobNo·비고·고객 코드·고객명 등 통합 키워드(대소문자 무시; BE 스펙 기준) */
   keyword?: string;
+  /** Sydney 기준 등록 월 필터 — createdMonth와 반드시 쌍 */
+  createdYear?: number;
+  /** 1–12 — createdYear와 반드시 쌍 */
+  createdMonth?: number;
   page?: number;
   size?: number;
   /** Spring 표준, 예: sort=createdAt,desc */

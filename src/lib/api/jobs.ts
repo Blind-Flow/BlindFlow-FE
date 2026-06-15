@@ -10,6 +10,7 @@ import type {
   JobSummaryResponse,
   JobCreateRequest,
   JobCreateResponse,
+  NextJobNoResponse,
   JobDetailResponse,
   JobStepsResponse,
   JobUpdateRequest,
@@ -63,7 +64,7 @@ function officeSectionStepJsonBody(obj: object): string {
 
 /**
  * 쿼리 파라미터 빌드. status[]는 반복 파라미터.
- * sortBy/sortDir 생략 시 BE scope별 기본 정렬 (active: priority→createdAt ASC).
+ * sortBy/sortDir 생략 시 BE 기본 정렬 (createdAt ASC).
  * sortBy/sortDir가 sort= 보다 우선 (sort=는 레거시 호환).
  */
 function buildListQuery(params?: OfficeJobListRequest): string {
@@ -77,6 +78,8 @@ function buildListQuery(params?: OfficeJobListRequest): string {
   if (params?.category != null) searchParams.set('category', params.category);
   if (params?.priority != null) searchParams.set('priority', params.priority);
   if (params?.keyword != null) searchParams.set('keyword', params.keyword);
+  if (params?.createdYear != null) searchParams.set('createdYear', String(params.createdYear));
+  if (params?.createdMonth != null) searchParams.set('createdMonth', String(params.createdMonth));
   if (params?.page != null) searchParams.set('page', String(params.page));
   if (params?.size != null) searchParams.set('size', String(params.size));
   if (params?.sortBy != null) searchParams.set('sortBy', params.sortBy);
@@ -115,11 +118,33 @@ export function getJobSteps(jobId: number): Promise<JobStepsResponse> {
   return officeFetcher<JobStepsResponse>(`${BASE}/${jobId}/steps`);
 }
 
+/** GET /office/jobs/next-job-no — category 선택 시 JobNo preview (예약 아님) */
+export function getNextJobNo(categoryId: number): Promise<NextJobNoResponse> {
+  const searchParams = new URLSearchParams();
+  searchParams.set('categoryId', String(categoryId));
+  return officeFetcher<NextJobNoResponse>(
+    `${BASE}/next-job-no?${searchParams.toString()}`
+  );
+}
+
+function jobCreateJsonBody(body: JobCreateRequest): string {
+  const trimmedJobNo = body.jobNo?.trim();
+  const payload = {
+    ...body,
+    jobNo: trimmedJobNo ? trimmedJobNo : undefined,
+  };
+  return JSON.stringify(
+    Object.fromEntries(
+      Object.entries(payload).filter(([, v]) => v !== undefined && v !== null)
+    )
+  );
+}
+
 export function createJob(body: JobCreateRequest): Promise<JobCreateResponse> {
   return officeFetcher<JobCreateResponse>(BASE, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: jobCreateJsonBody(body),
   });
 }
 

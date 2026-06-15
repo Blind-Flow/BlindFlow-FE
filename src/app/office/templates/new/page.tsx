@@ -24,7 +24,7 @@ import type {
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 
 function defaultFieldOption(order: number): TemplateFieldOption {
-  return { required: false, order, placeholder: undefined, defaultValue: undefined };
+  return { required: false, order, defaultValue: undefined };
 }
 
 function defaultField(fieldOrder: number): CreateTemplateFieldRequest {
@@ -109,17 +109,6 @@ export default function NewTemplatePage() {
     (fieldIndex: number, patch: Partial<CreateTemplateFieldRequest>) => {
       setFields((prev) =>
         prev.map((f, i) => (i === fieldIndex ? { ...f, ...patch } : f))
-      );
-    },
-    []
-  );
-
-  const updateFieldOptions = useCallback(
-    (fieldIndex: number, patch: Partial<TemplateFieldOption>) => {
-      setFields((prev) =>
-        prev.map((f, i) =>
-          i === fieldIndex ? { ...f, options: { ...f.options, ...patch } } : f
-        )
       );
     },
     []
@@ -288,10 +277,10 @@ export default function NewTemplatePage() {
           </div>
         </section>
 
-        {/* 필수 필드 (템플릿 레벨) */}
+        {/* 필드 (템플릿 레벨) */}
         <section>
           <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-sm font-medium text-slate-700">Required fields</h2>
+            <h2 className="text-sm font-medium text-slate-700">Fields</h2>
             <button
               type="button"
               onClick={addField}
@@ -352,31 +341,7 @@ export default function NewTemplatePage() {
                         updateField(fieldIndex, { label: e.target.value })
                       }
                       placeholder="Label"
-                      className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm md:w-44"
-                    />
-                    <label className="flex items-center gap-1.5 text-sm text-slate-600 md:w-28">
-                      <input
-                        type="checkbox"
-                        checked={field.options.required}
-                        onChange={(e) =>
-                          updateFieldOptions(fieldIndex, {
-                            required: e.target.checked,
-                          })
-                        }
-                        className="rounded border-slate-300"
-                      />
-                      Required
-                    </label>
-                    <input
-                      type="text"
-                      value={field.options.placeholder ?? ""}
-                      onChange={(e) =>
-                        updateFieldOptions(fieldIndex, {
-                          placeholder: e.target.value || undefined,
-                        })
-                      }
-                      placeholder="placeholder"
-                      className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm md:w-40"
+                      className="w-full flex-1 rounded border border-slate-300 px-2 py-1.5 text-sm"
                     />
                   </div>
                 </li>

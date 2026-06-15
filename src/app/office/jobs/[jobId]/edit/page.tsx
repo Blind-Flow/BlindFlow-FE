@@ -93,9 +93,12 @@ import {
   type JobFabricSaveError,
   type UnknownFabricColour,
 } from "@/lib/office/jobFabricErrors";
+import { applyItemDataFieldKeyUpdate, itemDataValueForFieldKey } from "@/lib/cuttingPlan/itemDataFieldAccess";
 import {
   JobStepsSectionTabBar,
+  formatJobSectionFieldHeaderLabel,
   formatStepUserLabel,
+  getJobSectionFieldKeys,
   normalizeFieldSchemaName,
   officeSectionStepStatusStyle,
 } from "../_components/jobDetailShared";
@@ -722,8 +725,8 @@ export default function JobEditPage() {
     if (!json) return "";
     try {
       const obj = JSON.parse(json) as Record<string, unknown>;
-      const value = obj[key];
-      if (value == null) return "";
+      const value = itemDataValueForFieldKey(obj, key);
+      if (value == null || value === "") return "";
       return typeof value === "object" ? JSON.stringify(value) : String(value);
     } catch {
       // JSON이 깨져 있으면 일단 빈 값만 보여준다.
@@ -748,15 +751,8 @@ export default function JobEditPage() {
       base = { ...(item.itemData ?? {}) };
     }
 
-    // 빈 문자열이면 키 제거, 아니면 문자열로 저장 (필요 시 타입 캐스팅은 이후 확장)
-    if (nextValue === "") {
-      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-      delete base[key];
-    } else {
-      base[key] = nextValue;
-    }
-
-    const nextJson = JSON.stringify(base, null, 2);
+    const nextData = applyItemDataFieldKeyUpdate(base, key, nextValue);
+    const nextJson = JSON.stringify(nextData, null, 2);
     setItemsJson((prev) => ({
       ...prev,
       [item.itemId]: nextJson,
@@ -2511,13 +2507,7 @@ export default function JobEditPage() {
             ) : (
               <div className="space-y-4">
                 {job.sections.map((section) => {
-                  const discoveredFieldKeys = Array.from(
-                    new Set(
-                      section.items.flatMap((item) =>
-                        Object.keys(item.itemData ?? {})
-                      )
-                    )
-                  ).filter((key) => key !== "workstationId");
+                  const fieldKeys = getJobSectionFieldKeys(section);
                   const fieldsSchema = section.fieldsSchema ?? [];
                   const fieldsSchemaByKey = new Map(
                     fieldsSchema
@@ -2527,18 +2517,6 @@ export default function JobEditPage() {
                       })
                       .filter((entry): entry is [string, FieldSchemaItem] => entry !== null)
                   );
-                  const schemaOrderedKeys = fieldsSchema
-                    .map((schema) => ({
-                      key: normalizeFieldSchemaName(schema),
-                      order: schema.options?.order ?? Number.MAX_SAFE_INTEGER,
-                    }))
-                    .filter((entry): entry is { key: string; order: number } => entry.key !== null)
-                    .sort((a, b) => a.order - b.order)
-                    .map((entry) => entry.key);
-                  const extraKeys = discoveredFieldKeys.filter(
-                    (key) => !schemaOrderedKeys.includes(key)
-                  );
-                  const fieldKeys = [...schemaOrderedKeys, ...extraKeys];
                   const sectionNewItems = newItems.filter(
                     (n) => n.sectionId === section.sectionId
                   );
@@ -2587,7 +2565,7 @@ export default function JobEditPage() {
                                   key={key}
                                   className="border-b-2 border-r-2 border-slate-300 px-2 py-1.5 font-medium text-slate-700"
                                 >
-                                  {fieldsSchemaByKey.get(key)?.label ?? key}
+                                  {formatJobSectionFieldHeaderLabel(fieldsSchemaByKey.get(key), key)}
                                 </th>
                               ))}
                               <th className="border-b-2 border-r-2 border-slate-300 px-2 py-1.5 font-medium text-slate-700">

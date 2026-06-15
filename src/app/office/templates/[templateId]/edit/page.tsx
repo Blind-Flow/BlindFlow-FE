@@ -29,7 +29,6 @@ function defaultFieldOption(order: number): TemplateFieldOption {
   return {
     required: false,
     order,
-    placeholder: undefined,
     defaultValue: undefined,
   };
 }
@@ -95,7 +94,7 @@ function buildUpdatePayload(
       fieldId: f.fieldId,
       name: f.name,
       label: f.label,
-      options: { ...f.options, order: j },
+      options: { order: j, required: false },
       selectOptions:
         (f.type === "SELECT" || f.type === "RADIO") && f.selectOptions?.length
           ? f.selectOptions
@@ -195,17 +194,6 @@ export default function EditTemplatePage() {
     (fieldIndex: number, patch: Partial<UpdateTemplateFieldRequest>) => {
       setFields((prev) =>
         prev.map((f, i) => (i === fieldIndex ? { ...f, ...patch } : f))
-      );
-    },
-    []
-  );
-
-  const updateFieldOptions = useCallback(
-    (fieldIndex: number, patch: Partial<TemplateFieldOption>) => {
-      setFields((prev) =>
-        prev.map((f, i) =>
-          i === fieldIndex ? { ...f, options: { ...f.options, ...patch } } : f
-        )
       );
     },
     []
@@ -406,11 +394,11 @@ export default function EditTemplatePage() {
         </section>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
-          {/* 필수 필드 (템플릿 레벨) */}
+          {/* 필드 (템플릿 레벨) */}
           <section className="min-w-0 rounded-xl border-2 border-slate-300 bg-white p-4 shadow-sm">
             <div className="mb-3 flex items-center justify-between gap-2">
               <h2 className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                Required fields
+                Fields
               </h2>
               <button
                 type="button"
@@ -472,31 +460,7 @@ export default function EditTemplatePage() {
                         updateField(fieldIndex, { label: e.target.value })
                       }
                       placeholder="Label"
-                      className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm md:w-44"
-                    />
-                    <label className="flex items-center gap-1.5 text-sm text-slate-600 md:w-28">
-                      <input
-                        type="checkbox"
-                        checked={field.options.required}
-                        onChange={(e) =>
-                          updateFieldOptions(fieldIndex, {
-                            required: e.target.checked,
-                          })
-                        }
-                        className="rounded border-slate-300"
-                      />
-                      Required
-                    </label>
-                    <input
-                      type="text"
-                      value={field.options.placeholder ?? ""}
-                      onChange={(e) =>
-                        updateFieldOptions(fieldIndex, {
-                          placeholder: e.target.value || undefined,
-                        })
-                      }
-                      placeholder="placeholder"
-                      className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm md:w-40"
+                      className="w-full flex-1 rounded border border-slate-300 px-2 py-1.5 text-sm"
                     />
                   </div>
                   {(field.type === "SELECT" || field.type === "RADIO") && (

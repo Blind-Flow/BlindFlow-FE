@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { registerUser } from "@/lib/api/users";
 import { getClients } from "@/lib/api/clients";
+import { canAssignMasterOffice } from "@/lib/users/userFormRules";
 import type { RegisterUserRequest, Role } from "@/types/user";
 import type { ClientResponse } from "@/types/client";
 
@@ -36,6 +37,14 @@ export default function NewUserPage() {
       .finally(() => setClientsLoading(false));
   }, []);
 
+  const masterOfficeAllowed = canAssignMasterOffice(role);
+
+  useEffect(() => {
+    if (!masterOfficeAllowed) {
+      setIsMaster(false);
+    }
+  }, [masterOfficeAllowed]);
+
   const handleSubmit = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
@@ -51,7 +60,7 @@ export default function NewUserPage() {
         fullName: fullName.trim(),
         clientId: id,
         role,
-        isMaster,
+        isMaster: masterOfficeAllowed ? isMaster : false,
         phone: phone.trim() || undefined,
         address: address.trim() || undefined,
       };
@@ -67,7 +76,7 @@ export default function NewUserPage() {
         })
         .finally(() => setSubmitting(false));
     },
-    [email, fullName, clientId, role, isMaster, phone, address, router]
+    [email, fullName, clientId, role, isMaster, masterOfficeAllowed, phone, address, router]
   );
 
   return (
@@ -160,18 +169,20 @@ export default function NewUserPage() {
                 ))}
               </select>
             </div>
-            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
-              <span className="text-sm text-slate-600 sm:w-28">Master</span>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={isMaster}
-                  onChange={(e) => setIsMaster(e.target.checked)}
-                  className="rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba]"
-                />
-                <span className="text-sm text-slate-700">Master office</span>
-              </label>
-            </div>
+            {masterOfficeAllowed ? (
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+                <span className="text-sm text-slate-600 sm:w-28">Master</span>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={isMaster}
+                    onChange={(e) => setIsMaster(e.target.checked)}
+                    className="rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba]"
+                  />
+                  <span className="text-sm text-slate-700">Master office</span>
+                </label>
+              </div>
+            ) : null}
             <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
               <label htmlFor="user-phone" className="text-sm text-slate-600 sm:w-28">
                 Phone

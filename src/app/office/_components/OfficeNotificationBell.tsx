@@ -111,7 +111,7 @@ export function OfficeNotificationBell() {
     <div className="relative" ref={rootRef}>
       <button
         type="button"
-        className="relative inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-[#0070ba]"
+        className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-slate-100 hover:text-[#0070ba] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0070ba] focus-visible:ring-offset-2"
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={
@@ -121,7 +121,7 @@ export function OfficeNotificationBell() {
         }
         onClick={() => setOpen((v) => !v)}
       >
-        <Bell className="h-5 w-5" aria-hidden />
+        <Bell className="h-5 w-5 shrink-0" aria-hidden />
         {badge ? (
           <span className="absolute -right-0.5 -top-0.5 flex min-h-[1.125rem] min-w-[1.125rem] items-center justify-center rounded-full bg-[#0070ba] px-1 text-[10px] font-bold leading-none text-white">
             {badge}

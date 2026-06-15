@@ -59,6 +59,19 @@ export function aliasesForCuttingRole(role: CuttingFieldRole): readonly string[]
   return ROLE_ALIASES[role];
 }
 
+/** Backend itemData keys (snake_case / lowercase). */
+export const CANONICAL_CUTTING_ITEM_DATA_KEYS: Record<CuttingFieldRole, string> =
+  {
+    width: "width",
+    height: "height",
+    fabric_name: "fabric_name",
+    fabric_colour: "fabric_colour",
+  };
+
+export function canonicalItemDataKeyForRole(role: CuttingFieldRole): string {
+  return CANONICAL_CUTTING_ITEM_DATA_KEYS[role];
+}
+
 export function findItemDataKeyForRole(
   data: Record<string, unknown>,
   role: CuttingFieldRole

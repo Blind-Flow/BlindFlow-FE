@@ -4,6 +4,11 @@
 
 import type { ItemDetailDto } from "@/types/job";
 import type { KioskFieldSchemaItem } from "@/types/kioskSteps";
+import {
+  formatFieldHeaderLabelUppercase,
+  isItemDataKeyCoveredBySchemaFieldKeys,
+  itemDataValueForFieldKey,
+} from "@/lib/cuttingPlan/itemDataFieldAccess";
 
 export type ItemWorkListSortBy =
   | "plan_order"
@@ -102,7 +107,9 @@ export function discoverItemFieldKeys(section: ItemWorkListSectionInput): string
     .map((entry) => entry.key);
 
   const extraKeys = discoveredFieldKeys.filter(
-    (key) => !schemaOrderedKeys.includes(key)
+    (key) =>
+      !schemaOrderedKeys.includes(key) &&
+      !isItemDataKeyCoveredBySchemaFieldKeys(key, schemaOrderedKeys)
   );
   return [...schemaOrderedKeys, ...extraKeys];
 }
@@ -113,7 +120,11 @@ export function getItemCellValueForWorkList(
 ): unknown {
   const display = normalizeItemDataForWorkList(item.itemDisplayData);
   const raw = normalizeItemDataForWorkList(item.itemData);
-  return Object.prototype.hasOwnProperty.call(display, key) ? display[key] : raw[key];
+
+  const displayValue = itemDataValueForFieldKey(display, key);
+  if (displayValue != null && displayValue !== "") return displayValue;
+
+  return itemDataValueForFieldKey(raw, key);
 }
 
 export function formatItemWorkListCellValue(value: unknown): string {
@@ -327,7 +338,8 @@ export function getFieldLabelForWorkList(
   fieldKey: string,
   schemaByKey: ReadonlyMap<string, KioskFieldSchemaItem>
 ): string {
-  return schemaByKey.get(fieldKey)?.label?.trim() || fieldKey;
+  const schema = schemaByKey.get(fieldKey);
+  return formatFieldHeaderLabelUppercase(schema?.label, fieldKey);
 }
 
 export function buildFieldSchemaByKey(

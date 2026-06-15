@@ -5,6 +5,9 @@ import { useRouter } from "next/navigation";
 import { Bell, MessageCircle, CheckCircle2 } from "lucide-react";
 import { login } from "@/lib/api/auth";
 import { persistAuthTokens } from "@/lib/auth/tokens";
+import { LoginExitOverlay } from "@/components/auth/LoginExitOverlay";
+
+const EXIT_TRANSITION_MS = 650;
 
 export default function LoginPage() {
   const router = useRouter();
@@ -13,6 +16,7 @@ export default function LoginPage() {
   const [logoError, setLogoError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [exiting, setExiting] = useState(false);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -21,16 +25,20 @@ export default function LoginPage() {
     try {
       const result = await login({ email: email.trim(), password });
       persistAuthTokens(result);
-      router.push("/office/jobs");
+      setExiting(true);
+      window.setTimeout(() => {
+        router.push("/office/jobs");
+      }, EXIT_TRANSITION_MS);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sign-in failed.");
-    } finally {
       setLoading(false);
     }
   };
 
   return (
-    <main className="min-h-screen bg-[#FFFFFF] text-slate-900">
+    <main className="relative min-h-screen bg-[#FFFFFF] text-slate-900">
+      {exiting ? <LoginExitOverlay /> : null}
+
       {/* Split screen: flex 50:50, stack on mobile */}
       <div className="flex min-h-screen flex-col md:flex-row">
         {/* Left section — Login area (50%) */}
@@ -73,6 +81,7 @@ export default function LoginPage() {
                 placeholder="Type your Email"
                 required
                 autoComplete="email"
+                disabled={loading || exiting}
                 className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 outline-none transition-[border-color,box-shadow] focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
                 aria-label="Email or mobile number"
               />
@@ -85,6 +94,7 @@ export default function LoginPage() {
                 placeholder="Password"
                 required
                 autoComplete="current-password"
+                disabled={loading || exiting}
                 className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 outline-none transition-[border-color,box-shadow] focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
                 aria-label="Password"
               />
@@ -98,7 +108,7 @@ export default function LoginPage() {
               {/* Main button — Next (rounded blue) */}
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || exiting}
                 className="w-full rounded-full bg-[#0070ba] py-3 text-base font-medium text-white transition-colors hover:bg-[#005ea6] focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:pointer-events-none disabled:opacity-60"
               >
                 {loading ? "Signing in…" : "Next"}
@@ -140,7 +150,7 @@ export default function LoginPage() {
             <div className="relative mt-2 flex flex-1 items-center justify-center">
               <div className="pointer-events-none absolute inset-x-4 -top-8 bottom-0 rounded-3xl bg-gradient-to-b from-[#0070ba]/10 via-[#0070ba]/5 to-transparent blur-3xl" />
               <div className="relative w-full max-w-md space-y-12">
-                <div className="relative -translate-x-10 max-md:translate-x-0 rounded-2xl border border-blue-200 bg-white p-4 shadow-lg shadow-blue-900/5">
+                <div className="animate-fade-in-up relative -translate-x-10 max-md:translate-x-0 rounded-2xl border border-blue-200 bg-white p-4 shadow-lg shadow-blue-900/5">
                   <div className="mb-2 flex items-center justify-between gap-3">
                     <div className="inline-flex items-center gap-2 rounded-full bg-[#0070ba]/10 px-2.5 py-1 text-[11px] font-medium text-[#0070ba]">
                       <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#0070ba] text-[9px] text-white">
@@ -158,7 +168,7 @@ export default function LoginPage() {
                     has been registered to Factory.
                   </p>
                 </div>
-                <div className="relative translate-x-12 max-md:translate-x-0 rounded-2xl border border-blue-200 bg-white p-4 shadow-lg shadow-blue-900/5">
+                <div className="animate-fade-in-up-delay-1 relative translate-x-12 max-md:translate-x-0 rounded-2xl border border-blue-200 bg-white p-4 shadow-lg shadow-blue-900/5">
                   <div className="mb-2 flex items-center justify-between gap-3">
                     <div className="inline-flex items-center gap-2 rounded-full bg-[#0070ba]/10 px-2.5 py-1 text-[11px] font-medium text-[#0070ba]">
                       <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#0070ba]/90 text-[9px] text-white">
@@ -173,7 +183,7 @@ export default function LoginPage() {
                     <span className="font-normal text-[#0070ba]">(Assignee signed off)</span>
                   </p>
                 </div>
-                <div className="relative -translate-x-8 max-md:translate-x-0 rounded-2xl border border-blue-200 bg-white p-4 shadow-lg shadow-blue-900/5">
+                <div className="animate-fade-in-up-delay-2 relative -translate-x-8 max-md:translate-x-0 rounded-2xl border border-blue-200 bg-white p-4 shadow-lg shadow-blue-900/5">
                   <div className="mb-2 flex items-center justify-between gap-3">
                     <div className="inline-flex items-center gap-2 rounded-full bg-[#0070ba]/10 px-2.5 py-1 text-[11px] font-medium text-[#0070ba]">
                       <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#0070ba] text-[9px] text-white">
@@ -189,7 +199,7 @@ export default function LoginPage() {
                 </div>
               </div>
             </div>
-            <div className="mt-4 border-t border-slate-200 pt-5 text-sm leading-relaxed text-slate-600">
+            <div className="animate-fade-in-up-delay-3 mt-4 border-t border-slate-200 pt-5 text-sm leading-relaxed text-slate-600">
               <p className="max-w-lg font-medium text-slate-700">
                 A digital manufacturing management platform.
               </p>

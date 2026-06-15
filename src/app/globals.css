@@ -13,6 +13,76 @@
   animation: fade-in 0.5s ease-out forwards;
 }
 
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes splash-logo-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-fade-in-up {
+  animation: fade-in-up 0.55s ease-out both;
+}
+
+.animate-fade-in-up-delay-1 {
+  animation: fade-in-up 0.55s ease-out 0.1s both;
+}
+
+.animate-fade-in-up-delay-2 {
+  animation: fade-in-up 0.55s ease-out 0.2s both;
+}
+
+.animate-fade-in-up-delay-3 {
+  animation: fade-in-up 0.55s ease-out 0.3s both;
+}
+
+.animate-fade-in-up-delay-4 {
+  animation: fade-in-up 0.55s ease-out 0.45s both;
+}
+
+.animate-fade-in-up-delay-5 {
+  animation: fade-in-up 0.55s ease-out 0.55s both;
+}
+
+.animate-fade-in-up-delay-6 {
+  animation: fade-in-up 0.55s ease-out 0.65s both;
+}
+
+.animate-splash-logo-in {
+  animation: splash-logo-in 0.65s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in,
+  .animate-fade-in-up,
+  .animate-fade-in-up-delay-1,
+  .animate-fade-in-up-delay-2,
+  .animate-fade-in-up-delay-3,
+  .animate-fade-in-up-delay-4,
+  .animate-fade-in-up-delay-5,
+  .animate-fade-in-up-delay-6,
+  .animate-splash-logo-in {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
+
 @media print {
   .office-job-detail-screen {
     display: none !important;

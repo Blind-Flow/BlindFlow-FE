@@ -1,27 +1,36 @@
 import type { ItemDetailDto } from "@/types/job";
-import { cuttingFieldRoleForKey } from "./cuttingFieldKeys";
+import {
+  canonicalItemDataKeyForRole,
+  cuttingFieldRoleForKey,
+} from "./cuttingFieldKeys";
 import { parseFabricText, parsePositiveMm } from "./parseCuttingValues";
 import { validateSectionItemsForCutting } from "./validateCuttingItems";
 
 /**
- * Normalizes itemData values for cutting (comma-stripped integers, trimmed fabric text).
- * Keys are unchanged; unknown keys are left as-is.
+ * Normalizes itemData for cutting: canonical backend keys + parsed values.
+ * e.g. "fabric name" / "FABRIC NAME" → fabric_name; "WIDTH" → width.
+ * Non-cutting keys are left as-is.
  */
 export function normalizeItemDataForCutting(
   itemData: Record<string, unknown>
 ): Record<string, unknown> {
-  const result: Record<string, unknown> = { ...itemData };
+  const result: Record<string, unknown> = {};
 
-  for (const key of Object.keys(result)) {
+  for (const [key, raw] of Object.entries(itemData)) {
     const role = cuttingFieldRoleForKey(key);
-    const raw = result[key];
+    if (role == null) {
+      result[key] = raw;
+      continue;
+    }
+
+    const canonicalKey = canonicalItemDataKeyForRole(role);
 
     if (role === "width" || role === "height") {
       const n = parsePositiveMm(raw);
-      if (n != null) result[key] = n;
-    } else if (role === "fabric_name" || role === "fabric_colour") {
+      result[canonicalKey] = n != null ? n : raw;
+    } else {
       const text = parseFabricText(raw);
-      if (text != null) result[key] = text;
+      result[canonicalKey] = text != null ? text : raw;
     }
   }
 

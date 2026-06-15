@@ -3,6 +3,7 @@
 import { officeItemTableSticky } from "@/app/office/jobs/_constants/officeItemTableSticky";
 import {
   formatJobItemCellText,
+  formatJobSectionFieldHeaderLabel,
   getJobSectionFieldKeys,
   getJobSectionFieldSchemaByKey,
 } from "./jobDetailShared";
@@ -33,7 +34,7 @@ export function OfficeJobSectionItemsTable({
               key={key}
               className={`border-b-2 border-r-2 border-slate-300 px-2 py-1.5 font-medium text-slate-700 ${officeItemTableSticky.headerCell}`}
             >
-              {fieldsSchemaByKey.get(key)?.label ?? key}
+              {formatJobSectionFieldHeaderLabel(fieldsSchemaByKey.get(key), key)}
             </th>
           ))}
         </tr>

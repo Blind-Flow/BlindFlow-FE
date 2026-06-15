@@ -8,6 +8,11 @@ import type {
   StepDetailDto,
   JobStepsSectionDto,
 } from "@/types/job";
+import {
+  formatFieldHeaderLabelUppercase,
+  isItemDataKeyCoveredBySchemaFieldKeys,
+  itemDataValueForFieldKey,
+} from "@/lib/cuttingPlan/itemDataFieldAccess";
 
 /** Section 스텝 카드·타임라인용 상태 표시 (StepDetailDto.status 대문자) */
 export function officeSectionStepStatusStyle(status: string) {
@@ -151,6 +156,17 @@ export function normalizeFieldSchemaName(schema: FieldSchemaItem): string | null
   return schema.name ?? schema.field_id ?? null;
 }
 
+/** UI column header — template label/name, uppercased (e.g. FABRIC NAME). */
+export function formatJobSectionFieldHeaderLabel(
+  schema: FieldSchemaItem | undefined,
+  key: string
+): string {
+  return formatFieldHeaderLabelUppercase(
+    schema?.label?.trim() || schema?.name?.trim(),
+    key
+  );
+}
+
 export function getJobSectionFieldKeys(section: SectionDetailDto): string[] {
   const discoveredFieldKeys = Array.from(
     new Set(
@@ -167,7 +183,9 @@ export function getJobSectionFieldKeys(section: SectionDetailDto): string[] {
     .sort((a, b) => a.order - b.order)
     .map((entry) => entry.key);
   const extraKeys = discoveredFieldKeys.filter(
-    (key) => !schemaOrderedKeys.includes(key)
+    (key) =>
+      !schemaOrderedKeys.includes(key) &&
+      !isItemDataKeyCoveredBySchemaFieldKeys(key, schemaOrderedKeys)
   );
   return [...schemaOrderedKeys, ...extraKeys];
 }
@@ -188,7 +206,7 @@ export function getJobSectionFieldSchemaByKey(
 
 export function formatJobItemCellText(item: ItemDetailDto, key: string): string {
   const data = item.itemData ?? {};
-  const value = data[key];
-  if (value == null) return "—";
+  const value = itemDataValueForFieldKey(data, key);
+  if (value == null || value === "") return "—";
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }

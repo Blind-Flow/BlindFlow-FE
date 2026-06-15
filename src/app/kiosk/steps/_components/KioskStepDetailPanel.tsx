@@ -53,7 +53,13 @@ import {
   ITEM_PROGRESS_STORAGE_KEY,
   pruneKioskStepLocalStorageOnComplete,
 } from "@/lib/kiosk/kioskStepLocalStorage";
-import type { ItemWorkListSectionInput } from "@/lib/kiosk/itemWorkList";
+import {
+  buildFieldSchemaByKey,
+  discoverItemFieldKeys,
+  getFieldLabelForWorkList,
+  getItemCellValueForWorkList,
+  type ItemWorkListSectionInput,
+} from "@/lib/kiosk/itemWorkList";
 import type { CuttingPlanResponse } from "@/types/cuttingPlan";
 import type { ItemDetailDto } from "@/types/job";
 import type {
@@ -110,26 +116,6 @@ function normalizeItemData(
     return raw as Record<string, unknown>;
   }
   return {};
-}
-
-function normalizeFieldSchemaName(schema: KioskFieldSchemaItem): string | null {
-  return schema.field_id ?? schema.name ?? null;
-}
-
-function getFieldSchemaKeys(schema: KioskFieldSchemaItem): string[] {
-  const keys = [schema.field_id, schema.name]
-    .filter((value): value is string => typeof value === "string")
-    .map((value) => value.trim())
-    .filter((value) => value.length > 0);
-  return Array.from(new Set(keys));
-}
-
-function getItemCellValue(item: ItemDetailDto, key: string): unknown {
-  const display = normalizeItemData(item.itemDisplayData);
-  const raw = normalizeItemData(item.itemData);
-  return Object.prototype.hasOwnProperty.call(display, key)
-    ? display[key]
-    : raw[key];
 }
 
 function getKioskStepActionErrorMessage(): string {
@@ -559,29 +545,10 @@ export function KioskStepDetailPanel({
 
   const activeItemFieldKeys = useMemo(() => {
     if (!activeItemSection) return [];
-    const discoveredFieldKeys = Array.from(
-      new Set(
-        activeItemSection.items.flatMap((item) => {
-          const rawKeys = Object.keys(normalizeItemData(item.itemData));
-          const displayKeys = Object.keys(normalizeItemData(item.itemDisplayData));
-          return [...rawKeys, ...displayKeys];
-        })
-      )
-    );
-    const fieldsSchema = activeItemSection.fieldsSchema ?? [];
-    const schemaOrderedKeys = fieldsSchema
-      .flatMap((schema) =>
-        getFieldSchemaKeys(schema).map((key) => ({
-          key,
-          order: schema.options?.order ?? Number.MAX_SAFE_INTEGER,
-        }))
-      )
-      .sort((a, b) => a.order - b.order)
-      .map((entry) => entry.key);
-    const extraKeys = discoveredFieldKeys.filter(
-      (key) => !schemaOrderedKeys.includes(key)
-    );
-    return [...schemaOrderedKeys, ...extraKeys];
+    return discoverItemFieldKeys({
+      fieldsSchema: activeItemSection.fieldsSchema,
+      items: activeItemSection.items,
+    });
   }, [activeItemSection]);
 
   const visibleItemFieldKeys = useMemo(() => {
@@ -590,14 +557,10 @@ export function KioskStepDetailPanel({
     return activeItemFieldKeys.filter((key) => !hidden.has(key));
   }, [activeItemFieldKeys, activeItemSection, hiddenColumnsBySection]);
 
-  const activeFieldSchemaByKey = useMemo(() => {
-    const map = new Map<string, KioskFieldSchemaItem>();
-    const fieldsSchema = activeItemSection?.fieldsSchema ?? [];
-    fieldsSchema.forEach((schema) => {
-      getFieldSchemaKeys(schema).forEach((key) => map.set(key, schema));
-    });
-    return map;
-  }, [activeItemSection]);
+  const activeFieldSchemaByKey = useMemo(
+    () => buildFieldSchemaByKey(activeItemSection?.fieldsSchema),
+    [activeItemSection]
+  );
 
   const currentItemIds = useMemo(() => {
     if (!detail) return [];
@@ -820,17 +783,10 @@ export function KioskStepDetailPanel({
       const next: Record<number, string[]> = { ...prev };
       itemSections.forEach((section) => {
         const allowed = new Set(
-          Array.from(
-            new Set(
-              section.items.flatMap((item) => [
-                ...Object.keys(normalizeItemData(item.itemData)),
-                ...Object.keys(normalizeItemData(item.itemDisplayData)),
-              ])
-            )
-          ).concat(
-            (section.fieldsSchema ?? [])
-              .flatMap((schema) => getFieldSchemaKeys(schema))
-          )
+          discoverItemFieldKeys({
+            fieldsSchema: section.fieldsSchema,
+            items: section.items,
+          })
         );
         const current = prev[section.sectionId] ?? [];
         const filtered = current.filter((key) => allowed.has(key));
@@ -1233,7 +1189,7 @@ export function KioskStepDetailPanel({
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="truncate">
-                                {activeFieldSchemaByKey.get(key)?.label ?? key}
+                                {getFieldLabelForWorkList(key, activeFieldSchemaByKey)}
                               </span>
                               <button
                                 type="button"
@@ -1264,7 +1220,7 @@ export function KioskStepDetailPanel({
                                 key={key}
                                 className="border-b border-r border-slate-200 px-3 py-2 text-slate-900 last:border-r-0"
                               >
-                                {formatItemDataValue(getItemCellValue(item, key))}
+                                {formatItemDataValue(getItemCellValueForWorkList(item, key))}
                               </td>
                             ))}
                           </tr>

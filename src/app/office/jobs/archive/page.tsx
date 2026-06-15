@@ -51,6 +51,15 @@ import {
   officeJobListSortParamsFromPreset,
   type OfficeJobListSortPresetId,
 } from "@/constants/officeJobList";
+import {
+  ARCHIVE_MONTH_OPTIONS,
+  ARCHIVE_REGISTERED_FILTER_ALL,
+  archiveRegisteredMonthQueryParams,
+  buildArchiveYearOptions,
+  defaultArchiveRegisteredFilter,
+  type ArchiveRegisteredMonthFilter,
+  type ArchiveRegisteredYearFilter,
+} from "@/lib/datetime/sydneyCalendar";
 import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryModalContext";
 import {
   OFFICE_JOB_NAV_FROM_ARCHIVE,
@@ -58,6 +67,7 @@ import {
 } from "@/lib/office/officeJobBackHref";
 
 const PAGE_SIZE = 20;
+const ARCHIVE_YEAR_OPTIONS = buildArchiveYearOptions();
 
 const PRIORITY_OPTIONS = JOB_LIST_PRIORITY_FILTER_OPTIONS;
 
@@ -86,7 +96,11 @@ function OfficeJobsArchivePageContent() {
 
   const [page, setPage] = useState(0);
   const [sortPresetId, setSortPresetId] =
-    useState<OfficeJobListSortPresetId>("updated_at_desc");
+    useState<OfficeJobListSortPresetId>("created_at_asc");
+  const [archiveFilterYear, setArchiveFilterYear] =
+    useState<ArchiveRegisteredYearFilter>(() => defaultArchiveRegisteredFilter().year);
+  const [archiveFilterMonth, setArchiveFilterMonth] =
+    useState<ArchiveRegisteredMonthFilter>(() => defaultArchiveRegisteredFilter().month);
   const [manualSort, setManualSort] = useState<{
     sortBy: OfficeJobListSortBy;
     sortDir: "asc" | "desc";
@@ -138,6 +152,33 @@ function OfficeJobsArchivePageContent() {
     () => resolveOfficeJobsArchiveListStatuses(activeTab),
     [activeTab]
   );
+
+  const archiveMonthParams = useMemo(
+    () =>
+      archiveRegisteredMonthQueryParams(archiveFilterYear, archiveFilterMonth),
+    [archiveFilterYear, archiveFilterMonth]
+  );
+
+  const handleArchiveYearChange = (value: string) => {
+    if (value === ARCHIVE_REGISTERED_FILTER_ALL) {
+      setArchiveFilterYear(ARCHIVE_REGISTERED_FILTER_ALL);
+      setArchiveFilterMonth(ARCHIVE_REGISTERED_FILTER_ALL);
+    } else {
+      const year = Number(value);
+      setArchiveFilterYear(year);
+      setArchiveFilterMonth((prev) =>
+        prev === ARCHIVE_REGISTERED_FILTER_ALL
+          ? defaultArchiveRegisteredFilter().month
+          : prev
+      );
+    }
+    setPage(0);
+  };
+
+  const handleArchiveMonthChange = (value: string) => {
+    setArchiveFilterMonth(Number(value));
+    setPage(0);
+  };
 
   const listSortParams = useMemo(() => {
     if (manualSort) {
@@ -228,6 +269,7 @@ function OfficeJobsArchivePageContent() {
           scope: OFFICE_JOB_LIST_SCOPE.ARCHIVE,
           page: 0,
           size: 1,
+          ...archiveMonthParams,
           ...(statuses?.length ? { status: statuses } : {}),
           clientId: listClientFilter?.clientId,
         });
@@ -250,7 +292,7 @@ function OfficeJobsArchivePageContent() {
     return () => {
       cancelled = true;
     };
-  }, [listClientFilter?.clientId]);
+  }, [archiveMonthParams, listClientFilter?.clientId]);
 
   useEffect(() => {
     setLoading(true);
@@ -260,6 +302,7 @@ function OfficeJobsArchivePageContent() {
       page,
       size: PAGE_SIZE,
       ...listSortParams,
+      ...archiveMonthParams,
       ...(listStatuses?.length ? { status: listStatuses } : {}),
       priority: priorityFilter || undefined,
       category: categoryFilter !== "" ? categoryFilter : undefined,
@@ -283,6 +326,7 @@ function OfficeJobsArchivePageContent() {
       .finally(() => setLoading(false));
   }, [
     appliedKeyword,
+    archiveMonthParams,
     categoryFilter,
     listClientFilter?.clientId,
     listSortParams,
@@ -442,6 +486,62 @@ function OfficeJobsArchivePageContent() {
       </div>
 
       <div className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="min-w-[100px]">
+            <label
+              htmlFor="archive-filter-year"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
+              Year
+            </label>
+            <select
+              id="archive-filter-year"
+              value={
+                archiveFilterYear === ARCHIVE_REGISTERED_FILTER_ALL
+                  ? ARCHIVE_REGISTERED_FILTER_ALL
+                  : String(archiveFilterYear)
+              }
+              onChange={(e) => handleArchiveYearChange(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+            >
+              <option value={ARCHIVE_REGISTERED_FILTER_ALL}>All</option>
+              {ARCHIVE_YEAR_OPTIONS.map((year) => (
+                <option key={year} value={String(year)}>
+                  {year}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="min-w-[120px]">
+            <label
+              htmlFor="archive-filter-month"
+              className="mb-1 block text-xs font-medium text-slate-600"
+            >
+              Month
+            </label>
+            <select
+              id="archive-filter-month"
+              value={
+                archiveFilterMonth === ARCHIVE_REGISTERED_FILTER_ALL
+                  ? ARCHIVE_REGISTERED_FILTER_ALL
+                  : String(archiveFilterMonth)
+              }
+              onChange={(e) => handleArchiveMonthChange(e.target.value)}
+              disabled={archiveFilterYear === ARCHIVE_REGISTERED_FILTER_ALL}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+            >
+              {archiveFilterYear === ARCHIVE_REGISTERED_FILTER_ALL ? (
+                <option value={ARCHIVE_REGISTERED_FILTER_ALL}>All</option>
+              ) : (
+                ARCHIVE_MONTH_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={String(opt.value)}>
+                    {opt.label}
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
+        </div>
         <div className="min-w-[160px]">
           <label
             htmlFor="archive-filter-sort"

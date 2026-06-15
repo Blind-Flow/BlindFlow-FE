@@ -96,9 +96,7 @@ import {
 } from "@/constants/officeJobsQueue";
 import {
   OFFICE_JOB_LIST_SCOPE,
-  OFFICE_JOB_LIST_SORT_PRESETS_ACTIVE,
-  officeJobListSortParamsFromPreset,
-  type OfficeJobListSortPresetId,
+  OFFICE_JOB_LIST_ACTIVE_DEFAULT_SORT,
 } from "@/constants/officeJobList";
 import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryModalContext";
 import { OfficeJobListProductionCell } from "@/app/office/jobs/_components/OfficeJobListProductionCell";
@@ -189,8 +187,6 @@ function OfficeJobsListPageContent() {
   const searchParams = useSearchParams();
   const { openManageCategories } = useOfficeCategoryModal();
   const [page, setPage] = useState(0);
-  const [sortPresetId, setSortPresetId] =
-    useState<OfficeJobListSortPresetId>("queue_default");
   const [manualSort, setManualSort] = useState<{
     sortBy: OfficeJobListSortBy;
     sortDir: SortDir;
@@ -343,11 +339,8 @@ function OfficeJobsListPageContent() {
         sortDir: manualSort.sortDir === "asc" ? "ASC" : "DESC",
       };
     }
-    const preset =
-      OFFICE_JOB_LIST_SORT_PRESETS_ACTIVE.find((p) => p.id === sortPresetId) ??
-      OFFICE_JOB_LIST_SORT_PRESETS_ACTIVE[0];
-    return officeJobListSortParamsFromPreset(preset);
-  }, [manualSort, sortPresetId]);
+    return { ...OFFICE_JOB_LIST_ACTIVE_DEFAULT_SORT };
+  }, [manualSort]);
 
   const activeSortField = manualSort?.sortBy ?? null;
   const activeSortDir = manualSort?.sortDir ?? null;
@@ -1751,37 +1744,8 @@ function OfficeJobsListPageContent() {
         />
       ) : (
         <>
-      {/* Filters — Priority → Sort → Status(All) → Client → Category */}
+      {/* Filters — Priority → Status(All) → Client → Category */}
       <div className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
-        <div className="min-w-[140px]">
-          <label
-            htmlFor="filter-sort-preset"
-            className="mb-1 block text-xs font-medium text-slate-600"
-          >
-            Sort
-          </label>
-          <select
-            id="filter-sort-preset"
-            value={manualSort ? "" : sortPresetId}
-            onChange={(e) => {
-              const v = e.target.value as OfficeJobListSortPresetId;
-              if (!v) return;
-              setSortPresetId(v);
-              setManualSort(null);
-              setPage(0);
-            }}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-          >
-            {manualSort ? (
-              <option value="">Column sort (custom)</option>
-            ) : null}
-            {OFFICE_JOB_LIST_SORT_PRESETS_ACTIVE.map((preset) => (
-              <option key={preset.id} value={preset.id}>
-                {preset.label}
-              </option>
-            ))}
-          </select>
-        </div>
         <div className="min-w-[140px]">
           <label
             htmlFor="filter-priority"

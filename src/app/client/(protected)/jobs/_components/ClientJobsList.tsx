@@ -33,6 +33,16 @@ import {
 } from "./ClientJobListRow";
 import { ClientJobsActiveTabs } from "./ClientJobsActiveTabs";
 import { ClientJobsScopeSegment } from "./ClientJobsScopeSegment";
+import { ClientPickupBatchProposeModal } from "./ClientPickupBatchProposeModal";
+import {
+  clientPickupBatchSnapshotFromJob,
+  isClientJobPickupBatchSelectable,
+  type ClientPickupBatchJobSnapshot,
+} from "./clientPickupBatchTypes";
+import {
+  PICKUP_BATCH_MAX_ITEMS,
+  isPickupBatchSelectionAtLimit,
+} from "@/lib/pickup/pickupBatchError";
 
 const PAGE_SIZE = 20;
 
@@ -90,6 +100,14 @@ export function ClientJobsList() {
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [archiveCountLoading, setArchiveCountLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [selectedBatchJobs, setSelectedBatchJobs] = useState<
+    Map<number, ClientPickupBatchJobSnapshot>
+  >(() => new Map());
+  const [batchProposeOpen, setBatchProposeOpen] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    tone: "success" | "error";
+    message: string;
+  } | null>(null);
 
   const page = useMemo(
     () => parsePage(searchParams.get("page")),
@@ -226,10 +244,75 @@ export function ClientJobsList() {
   const items = data?.content ?? [];
   const empty = !loading && data?.empty;
   const invoicedJobTotal = clientJobsSummaryCount(summary, "invoiced");
+  const isBulkInvoicedTab =
+    activeTab === "pickup" && listPhase === "invoiced";
   const showInvoicedCue =
     invoicedJobTotal != null &&
     invoicedJobTotal > 0 &&
-    !(activeTab === "pickup" && listPhase === "invoiced");
+    !isBulkInvoicedTab;
+
+  const selectedBatchList = useMemo(
+    () => Array.from(selectedBatchJobs.values()),
+    [selectedBatchJobs]
+  );
+  const selectedBatchCount = selectedBatchList.length;
+  const batchSelectableOnPage = useMemo(
+    () => items.filter(isClientJobPickupBatchSelectable),
+    [items]
+  );
+  const isAllBatchSelectableOnPage =
+    isBulkInvoicedTab &&
+    batchSelectableOnPage.length > 0 &&
+    batchSelectableOnPage.every((job) => selectedBatchJobs.has(job.jobId));
+
+  useEffect(() => {
+    if (!isBulkInvoicedTab) {
+      setSelectedBatchJobs(new Map());
+      setBatchProposeOpen(false);
+    }
+  }, [isBulkInvoicedTab]);
+
+  const toggleBatchSelectOne = useCallback((job: ClientJobListItem) => {
+    if (!isClientJobPickupBatchSelectable(job)) return;
+    setSelectedBatchJobs((prev) => {
+      const next = new Map(prev);
+      if (next.has(job.jobId)) {
+        next.delete(job.jobId);
+        return next;
+      }
+      if (isPickupBatchSelectionAtLimit(next.size)) {
+        return prev;
+      }
+      next.set(job.jobId, clientPickupBatchSnapshotFromJob(job));
+      return next;
+    });
+  }, []);
+
+  const toggleBatchSelectAllOnPage = useCallback(() => {
+    if (!isBulkInvoicedTab || batchSelectableOnPage.length === 0) return;
+    setSelectedBatchJobs((prev) => {
+      if (batchSelectableOnPage.every((job) => prev.has(job.jobId))) {
+        const next = new Map(prev);
+        for (const job of batchSelectableOnPage) {
+          next.delete(job.jobId);
+        }
+        return next;
+      }
+      const next = new Map(prev);
+      for (const job of batchSelectableOnPage) {
+        if (next.size >= PICKUP_BATCH_MAX_ITEMS) break;
+        if (!next.has(job.jobId)) {
+          next.set(job.jobId, clientPickupBatchSnapshotFromJob(job));
+        }
+      }
+      return next;
+    });
+  }, [batchSelectableOnPage, isBulkInvoicedTab]);
+
+  const refreshJobs = useCallback(() => {
+    void loadSummary();
+    void load();
+  }, [load, loadSummary]);
 
   return (
     <div className="mx-auto w-full max-w-lg flex-1 px-4 py-4">
@@ -272,7 +355,7 @@ export function ClientJobsList() {
                 </span>{" "}
                 invoiced {invoicedJobTotal === 1 ? "job" : "jobs"}.
                 {invoicedJobTotal != null && invoicedJobTotal > 0 ? (
-                  <> Open a job to propose pickup.</>
+                  <> Select jobs on the Invoiced tab to propose pickup in bulk.</>
                 ) : (
                   <>
                     {" "}
@@ -290,6 +373,45 @@ export function ClientJobsList() {
               className="shrink-0 rounded-lg bg-[#0070ba] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#005ea6]"
             >
               View
+            </button>
+          </div>
+        ) : null}
+
+        {feedback ? (
+          <div
+            className={`mb-4 rounded-lg border px-4 py-3 text-sm ${
+              feedback.tone === "success"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-red-200 bg-red-50 text-red-800"
+            }`}
+            role="status"
+          >
+            {feedback.message}
+          </div>
+        ) : null}
+
+        {isBulkInvoicedTab && !loading && items.length > 0 ? (
+          <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-sm ring-1 ring-slate-100">
+            <label className="inline-flex min-h-[44px] items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={isAllBatchSelectableOnPage}
+                onChange={toggleBatchSelectAllOnPage}
+                className="h-4 w-4 rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba]"
+                aria-label="Select all on page"
+              />
+              All on page
+            </label>
+            <span className="text-sm tabular-nums text-slate-500">
+              {selectedBatchCount} / {PICKUP_BATCH_MAX_ITEMS}
+            </span>
+            <button
+              type="button"
+              onClick={() => setBatchProposeOpen(true)}
+              disabled={selectedBatchCount === 0}
+              className="ml-auto min-h-[44px] rounded-lg bg-[#0070ba] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#005ea6] disabled:pointer-events-none disabled:opacity-50"
+            >
+              Batch pickup proposal
             </button>
           </div>
         ) : null}
@@ -337,7 +459,18 @@ export function ClientJobsList() {
           <ul className="space-y-3">
             {items.map((job) => (
               <li key={job.jobId}>
-                <ClientJobRow job={job} navContext={navContext} />
+                <ClientJobRow
+                  job={job}
+                  navContext={navContext}
+                  bulkMode={isBulkInvoicedTab}
+                  bulkSelected={selectedBatchJobs.has(job.jobId)}
+                  bulkSelectDisabled={
+                    !selectedBatchJobs.has(job.jobId) &&
+                    (isPickupBatchSelectionAtLimit(selectedBatchCount) ||
+                      !isClientJobPickupBatchSelectable(job))
+                  }
+                  onBulkToggle={() => toggleBatchSelectOne(job)}
+                />
               </li>
             ))}
           </ul>
@@ -369,6 +502,19 @@ export function ClientJobsList() {
             </button>
           </nav>
         ) : null}
+
+        <ClientPickupBatchProposeModal
+          open={batchProposeOpen}
+          jobs={selectedBatchList}
+          onClose={() => setBatchProposeOpen(false)}
+          onSuccess={(message) => {
+            setFeedback({ tone: "success", message });
+            setSelectedBatchJobs(new Map());
+            setBatchProposeOpen(false);
+            refreshJobs();
+          }}
+          onListRefresh={refreshJobs}
+        />
     </div>
   );
 }
@@ -376,15 +522,24 @@ export function ClientJobsList() {
 function ClientJobRow({
   job,
   navContext,
+  bulkMode = false,
+  bulkSelected = false,
+  bulkSelectDisabled = false,
+  onBulkToggle,
 }: {
   job: ClientJobListItem;
   navContext: {
     activeTab?: ClientJobsActiveTabKey;
     phase?: ClientJobPhase;
   };
+  bulkMode?: boolean;
+  bulkSelected?: boolean;
+  bulkSelectDisabled?: boolean;
+  onBulkToggle?: () => void;
 }) {
   const phaseLabel = clientJobRowPhaseLabel(job.clientPhase);
   const showRemakeBadge = job.clientPhase === "remake_in_progress";
+  const hasPendingProposal = job.pendingPickupRequest != null;
 
   return (
     <ClientJobListRow
@@ -394,6 +549,20 @@ function ClientJobRow({
       showRemakeBadge={showRemakeBadge}
       secondLineRight={
         <ClientJobListRowProgress percent={job.productionProgressPercent ?? 0} />
+      }
+      bulkSelect={
+        bulkMode
+          ? {
+              checked: bulkSelected,
+              disabled:
+                bulkSelectDisabled ||
+                hasPendingProposal,
+              disabledTitle: hasPendingProposal
+                ? "A pickup proposal is already pending for this job."
+                : undefined,
+              onToggle: onBulkToggle ?? (() => {}),
+            }
+          : undefined
       }
     />
   );

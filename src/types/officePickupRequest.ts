@@ -149,6 +149,62 @@ export interface OfficeJobPickupPhoneConfirmBody {
   officeComment?: string | null;
 }
 
+// =============================================================================
+// POST /office/pickup-requests/review-batch — 일괄 검토 (all-or-nothing)
+// =============================================================================
+
+export interface OfficePickupBatchReviewItem {
+  requestId: number;
+  expectedVersion: number;
+}
+
+/** 409 result.failed[] 한 줄 */
+export interface OfficePickupBatchReviewFailureItem {
+  requestId: number;
+  code: string;
+}
+
+export interface OfficePickupBatchReviewFailureResult {
+  failed: OfficePickupBatchReviewFailureItem[];
+}
+
+/** 200 성공 result */
+export interface OfficePickupBatchReviewResponse {
+  results: OfficePickupScheduleRequestPatchResponse[];
+}
+
+type OfficePickupBatchReviewBase = {
+  items: OfficePickupBatchReviewItem[];
+  officeComment?: string | null;
+};
+
+/** CONFIRM — 클라이언트 제안 일정 그대로 */
+export type OfficePickupBatchReviewConfirmAsProposedBody =
+  OfficePickupBatchReviewBase & {
+    action: "CONFIRM";
+    confirmMode: "AS_PROPOSED";
+  };
+
+/** CONFIRM — 오피스 통일 확정 일정 */
+export type OfficePickupBatchReviewConfirmCustomBody =
+  OfficePickupBatchReviewBase & {
+    action: "CONFIRM";
+    confirmMode: "CUSTOM";
+    confirmedDate: string;
+    confirmedTimeStart?: string | null;
+    confirmedTimeEnd?: string | null;
+  };
+
+export type OfficePickupBatchReviewRejectBody = OfficePickupBatchReviewBase & {
+  action: "REJECT";
+  rejectReason?: string | null;
+};
+
+export type OfficePickupBatchReviewBody =
+  | OfficePickupBatchReviewConfirmAsProposedBody
+  | OfficePickupBatchReviewConfirmCustomBody
+  | OfficePickupBatchReviewRejectBody;
+
 // --- 이전 이름 호환 (점진적 마이그레이션용) ----------------------------------------
 
 /** @deprecated {@link OfficePickupScheduleRequestItemResponse} 사용 */

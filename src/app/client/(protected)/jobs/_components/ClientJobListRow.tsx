@@ -19,6 +19,7 @@ export function ClientJobListRow({
   secondLine,
   secondLineRight,
   secondLineRightClassName = "w-[5.5rem] shrink-0",
+  bulkSelect,
 }: {
   job: ClientJobListItem;
   href: string;
@@ -29,12 +30,19 @@ export function ClientJobListRow({
   secondLine?: ReactNode;
   secondLineRight?: ReactNode;
   secondLineRightClassName?: string;
+  bulkSelect?: {
+    checked: boolean;
+    disabled: boolean;
+    disabledTitle?: string;
+    onToggle: () => void;
+  };
 }) {
-  return (
-    <Link
-      href={href}
-      className="block min-h-[56px] rounded-xl bg-white px-3 py-2.5 shadow-sm ring-1 ring-slate-100 transition-shadow active:bg-slate-50"
-    >
+  const cardClass = `block min-h-[56px] rounded-xl bg-white px-3 py-2.5 shadow-sm ring-1 ring-slate-100 transition-shadow active:bg-slate-50 ${
+    bulkSelect?.checked ? "ring-2 ring-[#0070ba]" : ""
+  }`;
+
+  const inner = (
+    <>
       <div className="flex items-center justify-between gap-2">
         <p className="min-w-0 truncate text-sm font-semibold text-slate-900">
           <span>{job.jobNo}</span>
@@ -67,6 +75,37 @@ export function ClientJobListRow({
           ) : null}
         </div>
       )}
+    </>
+  );
+
+  if (bulkSelect) {
+    return (
+      <div className="flex items-stretch gap-1">
+        <div className="flex items-center pl-1">
+          <input
+            type="checkbox"
+            checked={bulkSelect.checked}
+            disabled={bulkSelect.disabled}
+            title={bulkSelect.disabled ? bulkSelect.disabledTitle : undefined}
+            onChange={(e) => {
+              e.stopPropagation();
+              bulkSelect.onToggle();
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="h-4 w-4 rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba] disabled:opacity-40"
+            aria-label={`Select ${job.jobNo} for bulk pickup proposal`}
+          />
+        </div>
+        <Link href={href} className={`min-w-0 flex-1 ${cardClass}`}>
+          {inner}
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <Link href={href} className={cardClass}>
+      {inner}
     </Link>
   );
 }

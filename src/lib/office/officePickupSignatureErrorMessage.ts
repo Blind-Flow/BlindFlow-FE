@@ -1,6 +1,16 @@
 import { OFFICE_PICKUP_SIGNATURE_ERROR_CODES } from "@/constants/officePickupSignature";
 import { OfficeApiError, isOfficeForbiddenError } from "@/lib/api/office";
 
+function formatOfficeApiFieldErrors(
+  fieldErrors: Record<string, string> | null
+): string | null {
+  if (!fieldErrors) return null;
+  const parts = Object.values(fieldErrors)
+    .map((value) => value?.trim())
+    .filter((value): value is string => Boolean(value));
+  return parts.length > 0 ? parts.join(" ") : null;
+}
+
 /** 버전 충돌(낙관적 락) — 재조회·재시도 UX 전용 */
 export function isOfficePickupSignatureVersionConflictError(
   error: unknown
@@ -32,6 +42,20 @@ export function formatOfficePickupSignatureError(error: unknown): string {
         return "File storage isn’t available right now. Try again later or contact support.";
       case OFFICE_PICKUP_SIGNATURE_ERROR_CODES.STORAGE_BAD_GATEWAY:
         return "File storage failed temporarily. Try again in a moment.";
+      case OFFICE_PICKUP_SIGNATURE_ERROR_CODES.HANDOFF_DOCKET_DUPLICATE_ITEM:
+        return "Duplicate pickups in the request. Refresh the queue and try again.";
+      case OFFICE_PICKUP_SIGNATURE_ERROR_CODES.HANDOFF_DOCKET_PICKUP_NOT_FOUND:
+        return "Pickup information was not found or does not match the job. Refresh and try again.";
+      case OFFICE_PICKUP_SIGNATURE_ERROR_CODES.HANDOFF_DOCKET_JOB_NOT_FOUND:
+        return "One or more jobs were not found. Refresh the queue and try again.";
+      case "COMMON402": {
+        const fieldMessage = formatOfficeApiFieldErrors(error.fieldErrors);
+        return (
+          fieldMessage ??
+          error.message?.trim() ??
+          "Please check the request and try again."
+        );
+      }
       default:
         if (error.httpStatus === 409) {
           return error.message?.trim()

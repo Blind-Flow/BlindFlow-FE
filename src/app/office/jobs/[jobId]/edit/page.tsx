@@ -95,6 +95,10 @@ import {
 } from "@/lib/office/jobFabricErrors";
 import { applyItemDataFieldKeyUpdate, itemDataValueForFieldKey } from "@/lib/cuttingPlan/itemDataFieldAccess";
 import {
+  isoToOrderDateInput,
+  orderDateInputToApiValue,
+} from "@/lib/office/orderAtField";
+import {
   JobStepsSectionTabBar,
   formatJobSectionFieldHeaderLabel,
   formatStepUserLabel,
@@ -143,13 +147,11 @@ import {
   JOB409_TERMINAL,
   JOB409_TERMINAL_MESSAGE,
 } from "@/constants/officeJobList";
+import { validateInvoiceUploadFiles } from "@/lib/office/invoiceDocumentLimits";
 
 type JobEditDetailView = "section" | "steps" | "history" | "cutting-plan" | "issues";
 
 type JobActionModalType = "ship-from-hold" | "remake";
-const INVOICE_ALLOWED_EXTENSIONS = [".pdf", ".xlsx"];
-const INVOICE_MAX_FILE_SIZE = 10 * 1024 * 1024;
-const INVOICE_MAX_TOTAL_FILE_SIZE = 40 * 1024 * 1024;
 
 type SectionStepOfficeModalState =
   | null
@@ -194,15 +196,15 @@ function resolveSectionStepOfficeError(err: unknown, fallback: string): string {
 const STATUS_ERROR_MESSAGE_BY_CODE: Record<string, string> = {
   [JOB409_TERMINAL]: JOB409_TERMINAL_MESSAGE,
   JOB409_RESUME:
-    "현재 상태에서는 재개할 수 없습니다. 다른 사용자가 변경했을 수 있으니 새로고침 후 다시 시도해 주세요.",
+    "This job cannot be resumed in its current state. Another user may have changed it—refresh and try again.",
   JOB409_SHIP_FROM_HOLD_STATE:
-    "현재 상태에서는 출고 종결을 진행할 수 없습니다. 새로고침 후 상태를 확인해 주세요.",
+    "Ship-from-hold cannot be completed in the current state. Refresh and check the status.",
   JOB409_SHIP_FROM_HOLD_PICKUP:
-    "픽업이 진행 중인 작업은 출고 종결할 수 없습니다. 새로고침 후 다시 확인해 주세요.",
+    "Jobs with pickup in progress cannot be shipped from hold. Refresh and try again.",
   JOB409_REMAKE_STATE:
-    "현재 상태에서는 Remake를 시작할 수 없습니다. 새로고침 후 다시 시도해 주세요.",
+    "Remake cannot be started in the current state. Refresh and try again.",
   JOB409_REMAKE_DUP:
-    "이미 Remake가 진행 중입니다. 새로고침 후 최신 상태를 확인해 주세요.",
+    "A remake is already in progress. Refresh to see the latest status.",
 };
 
 function prioritySlugToNumber(value: string): 0 | 1 | 2 | 3 | undefined {
@@ -471,31 +473,11 @@ export default function JobEditPage() {
     return listed.documents ?? [];
   }, [jobId]);
 
-  const validateInvoiceFiles = (files: File[]): string | null => {
-    if (files.length === 0) return "Select at least one invoice file.";
-    for (const file of files) {
-      if (!file || file.size <= 0) return "Empty files are not allowed.";
-      if (file.size > INVOICE_MAX_FILE_SIZE) {
-        return `Each invoice file must be at most ${INVOICE_MAX_FILE_SIZE / (1024 * 1024)}MB.`;
-      }
-      const lowerName = file.name.toLowerCase();
-      const isAllowed = INVOICE_ALLOWED_EXTENSIONS.some((ext) =>
-        lowerName.endsWith(ext)
-      );
-      if (!isAllowed) return "Only .pdf and .xlsx files are allowed.";
-    }
-    const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
-    if (totalBytes > INVOICE_MAX_TOTAL_FILE_SIZE) {
-      return `Total invoice upload size must be at most ${INVOICE_MAX_TOTAL_FILE_SIZE / (1024 * 1024)}MB.`;
-    }
-    return null;
-  };
-
   const handleUploadInvoiceDocuments = useCallback(
     async (files: FileList | null) => {
       if (Number.isNaN(jobId) || !job || !files || uploadingInvoiceDocuments) return;
       const rows = Array.from(files);
-      const validationError = validateInvoiceFiles(rows);
+      const validationError = validateInvoiceUploadFiles(rows);
       if (validationError) {
         setError(validationError);
         return;
@@ -692,21 +674,10 @@ export default function JobEditPage() {
     loadJobSteps();
   }, [detailView, job, jobId, loadJobSteps]);
 
-  /** ISO string → local YYYY-MM-DDTHH:mm for datetime-local (no seconds). Australia/local TZ. */
-  const isoToDatetimeLocal = (iso: string | null): string => {
-    if (!iso?.trim()) return "";
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return "";
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  };
-  /** Local YYYY-MM-DDTHH:mm → ISO string for API (minute precision, no seconds in input). */
-  const datetimeLocalToIso = (local: string): string | null => {
-    if (!local?.trim()) return null;
-    const d = new Date(local);
-    if (Number.isNaN(d.getTime())) return null;
-    return d.toISOString();
-  };
+  /** ISO string → local YYYY-MM-DD for date input. */
+  const isoToOrderDate = isoToOrderDateInput;
+  /** Local YYYY-MM-DD → API LocalDateTime (start of day, no UTC shift). */
+  const orderDateToApi = orderDateInputToApiValue;
   /** Display datetime in local/AU style, no seconds. */
   const formatDisplayDateTime = (iso: string | null): string => {
     if (!iso?.trim()) return "—";
@@ -1040,7 +1011,7 @@ export default function JobEditPage() {
             if (loadJobSeqRef.current !== loadSeq) return;
             setSelectedClient(null);
           });
-        setOrderAtValue(isoToDatetimeLocal(res.orderAt ?? ""));
+        setOrderAtValue(isoToOrderDate(res.orderAt ?? ""));
         const refIds = (res.referencedJobIds ?? []).filter((id) => id !== res.jobId);
         setReferencedJobs(refIds.map((id) => ({ jobId: id, jobNo: `#${id}` })));
         setRefJobKeyword("");
@@ -1252,12 +1223,10 @@ export default function JobEditPage() {
         body.pickupType = trimmedPickupType || undefined;
       }
 
-      const nextOrderAtLocal = orderAtValue.trim();
-      const currentOrderAtLocal = isoToDatetimeLocal(job.orderAt);
-      if (nextOrderAtLocal !== currentOrderAtLocal) {
-        body.orderAt = nextOrderAtLocal
-          ? datetimeLocalToIso(nextOrderAtLocal)
-          : null;
+      const nextOrderDate = orderAtValue.trim();
+      const currentOrderDate = isoToOrderDate(job.orderAt);
+      if (nextOrderDate !== currentOrderDate) {
+        body.orderAt = nextOrderDate ? orderDateToApi(nextOrderDate) : null;
       }
 
       const nextRefIds = referencedJobs.map((r) => r.jobId);
@@ -1409,8 +1378,8 @@ export default function JobEditPage() {
       referencedJobs,
       cuttingSections,
       loadJob,
-      isoToDatetimeLocal,
-      datetimeLocalToIso,
+      isoToOrderDate,
+      orderDateToApi,
     ]
   );
 
@@ -1818,7 +1787,7 @@ export default function JobEditPage() {
                 disabled={savingAction}
                 className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Remake 시작
+                Start remake
               </button>
             )}
             {job && !Number.isNaN(jobId) && !isTerminalJob && !isJobHidden ? (
@@ -1907,9 +1876,10 @@ export default function JobEditPage() {
               className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700"
               role="status"
             >
-              출고·취소된 주문입니다. <strong>Remarks</strong>와{" "}
-              <strong>Order number</strong>만 수정할 수 있습니다. 픽업 기록·영수증은
-              job detail의 Pickups 탭에서 확인하세요.
+              This is a shipped or cancelled order. Only{" "}
+              <strong>Remarks</strong> and <strong>Order number</strong> can be
+              edited. View pickup history and receipts on the Pickups tab of the
+              job detail page.
             </div>
           ) : null}
           {/* Order info: four subsections in one row under Job detail */}
@@ -2048,7 +2018,8 @@ export default function JobEditPage() {
                       <div className={ORDER_INFO_READONLY_BOX_CLASS}>—</div>
                     ) : null}
                   </div>
-                  <div className="relative flex flex-col gap-0.5" ref={clientSelectRef}>
+                  <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
+                  <div className="relative flex min-w-0 flex-col gap-0.5" ref={clientSelectRef}>
                     <p
                       id="orderinfo-edit-client-caption"
                       className="text-xs text-slate-600"
@@ -2164,11 +2135,12 @@ export default function JobEditPage() {
                       </div>
                     )}
                   </div>
-                  <div className="flex flex-col gap-0.5">
+                  <div className="flex min-w-0 flex-col gap-0.5">
                     <p className="text-xs text-slate-600">By</p>
                     <div className={ORDER_INFO_READONLY_BOX_CLASS}>
                       {job.createdByName?.trim() || "—"}
                     </div>
+                  </div>
                   </div>
                   </div>
                   <div className="mt-auto grid shrink-0 grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
@@ -2277,7 +2249,15 @@ export default function JobEditPage() {
                       <option value="low">Low</option>
                     </select>
                   </div>
-                  <div className="flex flex-col gap-0.5 sm:col-span-2">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <p className="text-xs text-slate-600">Bay</p>
+                    <div className={ORDER_INFO_READONLY_BOX_CLASS}>
+                      {job.bayNumber != null && Number.isFinite(job.bayNumber)
+                        ? String(job.bayNumber)
+                        : "—"}
+                    </div>
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-0.5">
                     <p
                       id="orderinfo-edit-pickup-caption"
                       className="text-xs text-slate-600"
@@ -2367,11 +2347,10 @@ export default function JobEditPage() {
                       id="orderinfo-edit-orderat-caption"
                       className="text-xs text-slate-600"
                     >
-                      Order date & time
+                      Order date
                     </p>
                     <input
-                      type="datetime-local"
-                      step="60"
+                      type="date"
                       aria-labelledby="orderinfo-edit-orderat-caption"
                       value={orderAtValue}
                       disabled={isTerminalJob}

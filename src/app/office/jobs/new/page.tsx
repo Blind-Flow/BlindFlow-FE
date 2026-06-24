@@ -27,6 +27,7 @@ import { OfficeApiError } from "@/lib/api/office";
 import { prepareSectionItemsForSubmit } from "@/lib/cuttingPlan/normalizeItemDataForCutting";
 import type { TemplateSummaryDto, TemplateDetailDto } from "@/types/template";
 import { JOB_PICKUP_TYPE } from "@/constants/job";
+import { orderDateInputToApiValue } from "@/lib/office/orderAtField";
 import {
   isJobNoErrorCode,
   resolveJobNoErrorMessage,
@@ -77,7 +78,7 @@ function validateJobCreatePayload(payload: JobCreateRequest): string | null {
   if (!payload.orderNo.trim()) return "Order No. is required.";
   if (payload.priority == null) return "Select a priority.";
   if (!payload.pickupType?.trim()) return "Select a pickup type.";
-  if (!payload.orderAt?.trim()) return "Order date & time is required.";
+  if (!payload.orderAt?.trim()) return "Order date is required.";
   for (const sec of payload.sections) {
     if (!sec.items.length) {
       return "Each section must have at least one line item.";
@@ -658,7 +659,9 @@ export default function JobNewPage() {
             : jobForm.pickupType === "Delivery"
               ? JOB_PICKUP_TYPE.DELIVER
               : undefined,
-        orderAt: jobForm.orderAt || undefined,
+        orderAt: jobForm.orderAt
+          ? orderDateInputToApiValue(jobForm.orderAt) ?? undefined
+          : undefined,
         referencedJobIds:
           referencedJobs.length > 0
             ? referencedJobs.map((r) => r.jobId)
@@ -1157,23 +1160,17 @@ export default function JobNewPage() {
                       id="orderinfo-orderat-caption"
                       className="text-xs text-slate-600"
                     >
-                      Order date & time <span className="text-red-500">*</span>
+                      Order date <span className="text-red-500">*</span>
                     </p>
                     <input
                       id="job-orderAt"
-                      type="datetime-local"
+                      type="date"
                       aria-labelledby="orderinfo-orderat-caption"
-                      value={
-                        jobForm.orderAt
-                          ? new Date(jobForm.orderAt).toISOString().slice(0, 16)
-                          : ""
-                      }
+                      value={jobForm.orderAt}
                       onChange={(e) =>
                         setJobForm((prev) => ({
                           ...prev,
-                          orderAt: e.target.value
-                            ? new Date(e.target.value).toISOString()
-                            : "",
+                          orderAt: e.target.value,
                         }))
                       }
                       required
@@ -1514,7 +1511,7 @@ export default function JobNewPage() {
                       : jobForm.pickupType === ""
                         ? "Select a pickup type."
                         : !jobForm.orderAt.trim()
-                          ? "Enter order date & time."
+                          ? "Enter order date."
                           : sections.length < 1
                             ? "Add at least one section to submit."
                             : undefined

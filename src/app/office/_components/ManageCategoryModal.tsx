@@ -77,11 +77,12 @@ export function ManageCategoryModal({
           name: addForm.name.trim(),
           sortOrder: addForm.sortOrder,
         });
+        let nextList: CategoryResponse[] = [];
         setCategories((prev) => {
-          const next = [...prev, created];
-          onCategoriesChange?.(next);
-          return next;
+          nextList = [...prev, created];
+          return nextList;
         });
+        onCategoriesChange?.(nextList);
         setAddForm({ code: "", name: "", sortOrder: 0 });
       } catch (err) {
         setActionError(
@@ -109,13 +110,14 @@ export function ManageCategoryModal({
       setActionError(null);
       try {
         const updated = await updateCategory(categoryId, editForm);
+        let nextList: CategoryResponse[] = [];
         setCategories((prev) => {
-          const next = prev.map((c) =>
+          nextList = prev.map((c) =>
             c.categoryId === categoryId ? updated : c
           );
-          onCategoriesChange?.(next);
-          return next;
+          return nextList;
         });
+        onCategoriesChange?.(nextList);
         setEditingId(null);
         setEditForm({});
       } catch (err) {
@@ -133,13 +135,14 @@ export function ManageCategoryModal({
       setActionError(null);
       try {
         await deleteCategory(categoryId);
+        let nextList: CategoryResponse[] = [];
         setCategories((prev) => {
-          const next = prev.map((c) =>
+          nextList = prev.map((c) =>
             c.categoryId === categoryId ? { ...c, isActive: false } : c
           );
-          onCategoriesChange?.(next);
-          return next;
+          return nextList;
         });
+        onCategoriesChange?.(nextList);
       } catch (err) {
         setActionError(
           err instanceof Error ? err.message : "Failed to delete category."

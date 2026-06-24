@@ -56,6 +56,14 @@ export function OfficeJobsMenu({ active }: { active?: boolean }) {
           >
             Job History
           </Link>
+          <Link
+            href="/office/job-bay-assignments"
+            role="menuitem"
+            className={officeNavMenuLinkClass}
+            onClick={close}
+          >
+            Job bay
+          </Link>
         </div>
       ) : null}
     </div>

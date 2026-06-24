@@ -5,12 +5,21 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { OfficePickupRequestReviewModal } from "./OfficePickupRequestReviewModal";
+import { OfficePickupBulkReviewModal } from "./OfficePickupBulkReviewModal";
 import { OfficePickupConfirmedScheduleModal } from "./OfficePickupConfirmedScheduleModal";
+import {
+  officePickupBulkSnapshotFromListRow,
+  type OfficePickupBulkReviewItemSnapshot,
+} from "./officePickupBulkReviewTypes";
 import { findOfficePickupRequestById } from "@/lib/api/findOfficePickupRequest";
 import { getOfficePickupRequests } from "@/lib/api/officePickupRequests";
 import { buildOfficePickupQueueHref } from "@/lib/office/officePickupQueueHref";
 import { isClientPickupRequestStatus } from "@/constants/clientPickupRequest";
 import { OfficeApiError } from "@/lib/api/office";
+import {
+  PICKUP_BATCH_MAX_ITEMS,
+  isPickupBatchSelectionAtLimit,
+} from "@/lib/pickup/pickupBatchError";
 import { type ClientPickupRequestStatus } from "@/constants/clientPickupRequest";
 import {
   formatOfficePickupScheduleRequestStatus,
@@ -73,7 +82,7 @@ const PICKUP_REQUEST_TABS: ReadonlyArray<{
   label: string;
   status: StatusFilterValue;
 }> = [
-  { id: "needs-review", label: "Pending", status: "PROPOSED" },
+  { id: "needs-review", label: "Proposed", status: "PROPOSED" },
   { id: "in-progress", label: "Confirmed", status: "OFFICE_CONFIRMED" },
   { id: "rejected", label: "Rejected", status: "OFFICE_REJECTED" },
   { id: "all", label: "All", status: "" },
@@ -116,6 +125,10 @@ export function OfficePickupRequestsList() {
   const [tabCounts, setTabCounts] = useState<PickupRequestTabCounts | null>(null);
   const [countsLoading, setCountsLoading] = useState(true);
   const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [selectedBulkItems, setSelectedBulkItems] = useState<
+    Map<number, OfficePickupBulkReviewItemSnapshot>
+  >(() => new Map());
+  const [bulkReviewOpen, setBulkReviewOpen] = useState(false);
 
   useEffect(() => {
     const raw = searchParams.get("requestId");
@@ -327,10 +340,69 @@ export function OfficePickupRequestsList() {
     (tabId: PickupRequestTabId) => {
       const nextTab = PICKUP_REQUEST_TABS.find((tab) => tab.id === tabId);
       if (!nextTab) return;
+      setSelectedBulkItems(new Map());
+      setBulkReviewOpen(false);
       applyStatusAndTab(nextTab.status, nextTab.id);
     },
     [applyStatusAndTab]
   );
+
+  const isBulkSelectableTab = activeTab === "needs-review";
+  const selectedBulkList = useMemo(
+    () => Array.from(selectedBulkItems.values()),
+    [selectedBulkItems]
+  );
+  const selectedBulkCount = selectedBulkList.length;
+  const isAllProposedSelectedOnPage =
+    isBulkSelectableTab &&
+    content.length > 0 &&
+    content.every((row) => selectedBulkItems.has(row.requestId));
+
+  const toggleBulkSelectOne = useCallback(
+    (row: OfficePickupScheduleRequestItemResponse) => {
+      if (row.status !== "PROPOSED") return;
+      setSelectedBulkItems((prev) => {
+        const next = new Map(prev);
+        if (next.has(row.requestId)) {
+          next.delete(row.requestId);
+          return next;
+        }
+        if (isPickupBatchSelectionAtLimit(next.size)) {
+          return prev;
+        }
+        next.set(row.requestId, officePickupBulkSnapshotFromListRow(row));
+        return next;
+      });
+    },
+    []
+  );
+
+  const toggleBulkSelectAllOnPage = useCallback(() => {
+    if (!isBulkSelectableTab || content.length === 0) return;
+    setSelectedBulkItems((prev) => {
+      if (content.every((row) => prev.has(row.requestId))) {
+        const next = new Map(prev);
+        for (const row of content) {
+          next.delete(row.requestId);
+        }
+        return next;
+      }
+      const next = new Map(prev);
+      for (const row of content) {
+        if (row.status !== "PROPOSED") continue;
+        if (next.size >= PICKUP_BATCH_MAX_ITEMS) break;
+        if (!next.has(row.requestId)) {
+          next.set(row.requestId, officePickupBulkSnapshotFromListRow(row));
+        }
+      }
+      return next;
+    });
+  }, [content, isBulkSelectableTab]);
+
+  const refreshList = useCallback(() => {
+    load();
+    loadTabCounts();
+  }, [load, loadTabCounts]);
 
   return (
     <div className="space-y-4">
@@ -512,6 +584,32 @@ export function OfficePickupRequestsList() {
         </div>
       ) : null}
 
+      {isBulkSelectableTab && !loading && content.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+          <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              checked={isAllProposedSelectedOnPage}
+              onChange={toggleBulkSelectAllOnPage}
+              className="h-4 w-4 rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba]"
+              aria-label="Select all on page"
+            />
+            Select all on page
+          </label>
+          <span className="text-sm tabular-nums text-slate-500">
+            {selectedBulkCount} / {PICKUP_BATCH_MAX_ITEMS}
+          </span>
+          <button
+            type="button"
+            onClick={() => setBulkReviewOpen(true)}
+            disabled={selectedBulkCount === 0}
+            className="inline-flex items-center gap-2 rounded-md bg-[#0070ba] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#005ea6] disabled:pointer-events-none disabled:opacity-60"
+          >
+            Bulk pickup review
+          </button>
+        </div>
+      ) : null}
+
       {loading ? (
         <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-16 text-slate-500">
           <Loader2 className="h-6 w-6 shrink-0 animate-spin" aria-hidden />
@@ -535,6 +633,11 @@ export function OfficePickupRequestsList() {
             <table className="w-full min-w-[960px] text-left text-sm">
               <thead className="bg-slate-50/80">
                 <tr className="border-b border-slate-300">
+                  {isBulkSelectableTab ? (
+                    <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-600">
+                      <span className="sr-only">Select</span>
+                    </th>
+                  ) : null}
                   <th className="whitespace-nowrap px-3 py-3 text-xs font-medium text-slate-600">
                     Req #
                   </th>
@@ -566,6 +669,13 @@ export function OfficePickupRequestsList() {
                   <PickupRequestRow
                     key={row.requestId}
                     row={row}
+                    showBulkSelect={isBulkSelectableTab}
+                    bulkSelected={selectedBulkItems.has(row.requestId)}
+                    bulkSelectDisabled={
+                      !selectedBulkItems.has(row.requestId) &&
+                      isPickupBatchSelectionAtLimit(selectedBulkCount)
+                    }
+                    onBulkToggle={() => toggleBulkSelectOne(row)}
                     onReview={() => setReviewRow(row)}
                     onEditSchedule={() => setScheduleRow(row)}
                   />
@@ -611,6 +721,18 @@ export function OfficePickupRequestsList() {
         </div>
       )}
 
+      <OfficePickupBulkReviewModal
+        open={bulkReviewOpen}
+        items={selectedBulkList}
+        onClose={() => setBulkReviewOpen(false)}
+        onSuccess={(message) => {
+          setFeedback({ tone: "success", message });
+          setSelectedBulkItems(new Map());
+          setBulkReviewOpen(false);
+          refreshList();
+        }}
+        onListRefresh={refreshList}
+      />
       <OfficePickupRequestReviewModal
         row={reviewRow}
         open={reviewRow != null}
@@ -661,10 +783,18 @@ export function OfficePickupRequestsList() {
 
 function PickupRequestRow({
   row,
+  showBulkSelect,
+  bulkSelected,
+  bulkSelectDisabled,
+  onBulkToggle,
   onReview,
   onEditSchedule,
 }: {
   row: OfficePickupScheduleRequestItemResponse;
+  showBulkSelect: boolean;
+  bulkSelected: boolean;
+  bulkSelectDisabled: boolean;
+  onBulkToggle: () => void;
   onReview: () => void;
   onEditSchedule: () => void;
 }) {
@@ -673,6 +803,20 @@ function PickupRequestRow({
 
   return (
     <tr className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50">
+      {showBulkSelect ? (
+        <td className="w-10 px-2 py-3 text-center">
+          {row.status === "PROPOSED" ? (
+            <input
+              type="checkbox"
+              checked={bulkSelected}
+              onChange={onBulkToggle}
+              disabled={bulkSelectDisabled}
+              className="h-4 w-4 rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba] disabled:opacity-40"
+              aria-label={`Select ${row.jobNo} for bulk review`}
+            />
+          ) : null}
+        </td>
+      ) : null}
       <td className="whitespace-nowrap px-3 py-3 font-mono text-xs text-slate-700">
         {row.requestId}
       </td>

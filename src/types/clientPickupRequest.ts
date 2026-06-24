@@ -50,3 +50,35 @@ export interface ClientPickupRequestPatchBody {
   clearProposedTimeEnd?: boolean;
   note?: string | null;
 }
+
+// =============================================================================
+// POST /client/jobs/pickup-requests/batch — 일괄 제안 (all-or-nothing)
+// =============================================================================
+
+export interface ClientPickupBatchCreateItem {
+  jobId: number;
+}
+
+/** POST …/pickup-requests/batch — proposedDate 필수, items 1~50·jobId 중복 불가 */
+export interface ClientPickupBatchCreateBody {
+  items: ClientPickupBatchCreateItem[];
+  proposedDate: string;
+  proposedTimeStart?: string | null;
+  proposedTimeEnd?: string | null;
+  note?: string | null;
+}
+
+/** 409 result.failed[] 한 줄 */
+export interface ClientPickupBatchCreateFailureItem {
+  jobId: number;
+  code: string;
+}
+
+export interface ClientPickupBatchCreateFailureResult {
+  failed: ClientPickupBatchCreateFailureItem[];
+}
+
+/** 201 성공 result */
+export interface ClientPickupBatchCreateResponse {
+  created: ClientPickupRequest[];
+}

@@ -7,6 +7,8 @@ import {
   postOfficeJobPickupSignaturePresignUpload,
   postOfficeJobPickupSign,
 } from "@/lib/api/officeJobPickups";
+import { getJob } from "@/lib/api/jobs";
+import { postOfficePickupHandoffDockets } from "@/lib/api/officePickupHandoffDockets";
 import { OfficeApiError } from "@/lib/api/office";
 import { OFFICE_PICKUP_SIGNATURE_ERROR_CODES } from "@/constants/officePickupSignature";
 import {
@@ -18,11 +20,15 @@ import {
   resolvePickupHandoffStep,
 } from "@/lib/office/officePickupHandoffStep";
 import { uploadBlobToPresignedPutUrlWithRetry } from "@/lib/office/pickupSignaturePresignUpload";
-import type { OfficeJobPickupRoundItem } from "@/types/officePickupSignature";
+import type {
+  OfficeJobPickupRoundItem,
+  OfficePickupHandoffDocketRow,
+} from "@/types/officePickupSignature";
 import {
   OfficeSignaturePad,
   type OfficeSignaturePadHandle,
 } from "@/app/office/jobs/[jobId]/_components/OfficeSignaturePad";
+import { OfficePickupHandoffDocketContent } from "@/components/pickup/OfficePickupHandoffDocketContent";
 
 const SIGNATURE_CONTENT_TYPE = "image/png";
 const SIGNATURE_FILENAME = "pickup-signature.png";
@@ -50,6 +56,9 @@ export function OfficePickupHandoffModal({
   onSuccess,
 }: OfficePickupHandoffModalProps) {
   const [rounds, setRounds] = useState<OfficeJobPickupRoundItem[]>([]);
+  const [docketRows, setDocketRows] = useState<OfficePickupHandoffDocketRow[]>(
+    []
+  );
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -64,19 +73,36 @@ export function OfficePickupHandoffModal({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [phase, setPhase] = useState<HandoffPhase>("form");
 
-  const loadPickups = useCallback(async () => {
+  const loadModalData = useCallback(async () => {
     setLoadError(null);
     setLoading(true);
+    setDocketRows([]);
+    setRounds([]);
     try {
-      const list = await getOfficeJobPickups(jobId);
-      setRounds(Array.isArray(list) ? list : []);
+      const [docketResult, pickupsList, jobDetail] = await Promise.all([
+        postOfficePickupHandoffDockets({
+          items: [{ jobId, pickupId }],
+        }),
+        getOfficeJobPickups(jobId),
+        getJob(jobId),
+      ]);
+      const latestPickupType = jobDetail.pickupType?.trim() || null;
+      const normalizedDocketRows = Array.isArray(docketResult)
+        ? docketResult.map((row) => ({
+            ...row,
+            pickupType: latestPickupType ?? row.pickupType,
+          }))
+        : [];
+      setDocketRows(normalizedDocketRows);
+      setRounds(Array.isArray(pickupsList) ? pickupsList : []);
     } catch (e) {
       setLoadError(formatOfficePickupSignatureError(e));
+      setDocketRows([]);
       setRounds([]);
     } finally {
       setLoading(false);
     }
-  }, [jobId]);
+  }, [jobId, pickupId]);
 
   useEffect(() => {
     if (!open) {
@@ -89,8 +115,8 @@ export function OfficePickupHandoffModal({
     setInlineError(null);
     setSuccessMessage(null);
     signatureBlobsRef.current = null;
-    void loadPickups();
-  }, [open, pickupId, jobId, loadPickups]);
+    void loadModalData();
+  }, [open, pickupId, jobId, loadModalData]);
 
   const selectedRound = useMemo(
     () => rounds.find((r) => r.pickupId === pickupId) ?? null,
@@ -103,6 +129,10 @@ export function OfficePickupHandoffModal({
 
   const eligible =
     selectedRound != null && isPickupRoundEligibleForHandoff(selectedRound);
+
+  const docketReady = docketRows.length > 0 && loadError == null;
+  const canSign =
+    docketReady && eligible && currentStep != null && !loading;
 
   useEffect(() => {
     if (!eligible || currentStep == null) {
@@ -247,7 +277,7 @@ export function OfficePickupHandoffModal({
       receiverPadRef.current?.clear();
       signatureBlobsRef.current = null;
       setPhase("form");
-      await loadPickups();
+      await loadModalData();
       onSuccess?.();
 
       if (result.nextStepRequired !== 2 && result.completedPickup) {
@@ -256,7 +286,7 @@ export function OfficePickupHandoffModal({
     } catch (e) {
       if (isOfficePickupSignatureVersionConflictError(e)) {
         setInlineError(formatOfficePickupSignatureError(e));
-        await loadPickups();
+        await loadModalData();
         return;
       }
       if (
@@ -283,18 +313,18 @@ export function OfficePickupHandoffModal({
       <div
         className="relative flex max-h-[min(90vh,900px)] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-xl"
         role="dialog"
-        aria-labelledby="handoff-modal-title"
+        aria-labelledby="pickup-docket-modal-title"
       >
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <div className="min-w-0">
             <h2
-              id="handoff-modal-title"
+              id="pickup-docket-modal-title"
               className="text-lg font-semibold text-slate-900"
             >
-              Pickup handoff
+              Pickup/Delivery Docket
             </h2>
             <p className="mt-1 truncate text-sm text-slate-600">{titleJob}</p>
-            {pickupTypeHint?.trim() ? (
+            {pickupTypeHint?.trim() && !docketReady ? (
               <p className="mt-1 text-xs text-slate-500">
                 {pickupTypeHint.trim()}
               </p>
@@ -313,24 +343,35 @@ export function OfficePickupHandoffModal({
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           {loadError ? (
-            <p className="text-sm text-red-700">{loadError}</p>
-          ) : loading && rounds.length === 0 ? (
+            <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+              {loadError}
+            </p>
+          ) : loading ? (
             <div className="flex items-center gap-2 text-sm text-slate-500">
               <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
-              Loading pickup…
+              Loading docket…
             </div>
-          ) : !selectedRound ? (
-            <p className="text-sm text-amber-800">
-              This pickup round was not found. It may have been removed — close
-              and refresh the queue.
-            </p>
-          ) : !eligible || currentStep == null ? (
-            <p className="text-sm text-amber-800">
-              This row is no longer awaiting a signature ({selectedRound.status}
-              ). Refresh the queue or pick another item.
+          ) : !docketReady ? (
+            <p className="text-sm text-red-700">
+              Docket data could not be loaded. Close and try again.
             </p>
           ) : (
             <>
+              <OfficePickupHandoffDocketContent rows={docketRows} />
+
+              {!selectedRound ? (
+                <p className="mt-4 text-sm text-amber-800">
+                  This pickup round was not found. It may have been removed —
+                  close and refresh the queue.
+                </p>
+              ) : !eligible || currentStep == null ? (
+                <p className="mt-4 text-sm text-amber-800">
+                  This row is no longer awaiting a signature (
+                  {selectedRound.status}). Refresh the queue or pick another
+                  item.
+                </p>
+              ) : (
+                <>
               {phase === "confirm" ? (
                 <div
                   className="rounded-lg border-2 border-[#0070ba]/25 bg-slate-50 px-4 py-5 text-sm text-slate-800 shadow-sm"
@@ -384,7 +425,7 @@ export function OfficePickupHandoffModal({
                 </div>
               ) : (
                 <>
-                  <p className="text-sm text-slate-700">
+                  <p className="mt-4 text-sm text-slate-700">
                     Round{" "}
                     <span className="font-semibold">{selectedRound.roundNo}</span>
                     {" · "}
@@ -405,7 +446,7 @@ export function OfficePickupHandoffModal({
                         id="modal-giver-name"
                         value={giverName}
                         onChange={(e) => setGiverName(e.target.value)}
-                        disabled={submitting}
+                        disabled={!canSign}
                         className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                         autoComplete="name"
                       />
@@ -421,7 +462,7 @@ export function OfficePickupHandoffModal({
                         id="modal-receiver-name"
                         value={receiverName}
                         onChange={(e) => setReceiverName(e.target.value)}
-                        disabled={submitting}
+                        disabled={!canSign}
                         className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                         autoComplete="name"
                       />
@@ -441,14 +482,16 @@ export function OfficePickupHandoffModal({
                 <OfficeSignaturePad
                   ref={giverPadRef}
                   label="Giver signature"
-                  disabled={submitting || phase === "confirm"}
+                  disabled={!canSign || phase === "confirm"}
                 />
                 <OfficeSignaturePad
                   ref={receiverPadRef}
                   label="Receiver signature"
-                  disabled={submitting || phase === "confirm"}
+                  disabled={!canSign || phase === "confirm"}
                 />
               </div>
+                </>
+              )}
             </>
           )}
 
@@ -473,7 +516,7 @@ export function OfficePickupHandoffModal({
           >
             Close
           </button>
-          {eligible && currentStep != null && phase === "confirm" ? (
+          {canSign && phase === "confirm" ? (
             <button
               type="button"
               onClick={() => {
@@ -487,11 +530,11 @@ export function OfficePickupHandoffModal({
               Back to edit
             </button>
           ) : null}
-          {eligible && currentStep != null ? (
+          {canSign ? (
             phase === "form" ? (
               <button
                 type="button"
-                onClick={goToConfirm}
+                onClick={() => void goToConfirm()}
                 disabled={submitting}
                 className="inline-flex items-center gap-2 rounded-lg bg-[#0070ba] px-4 py-2 text-sm font-medium text-white hover:bg-[#005ea6] disabled:pointer-events-none disabled:opacity-60"
               >

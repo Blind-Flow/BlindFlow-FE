@@ -58,6 +58,10 @@ import {
   tryApplyInvoiceVersionConflict,
 } from "@/lib/office/jobInvoiceDocumentsVersionConflict";
 import {
+  INVOICE_UPLOAD_LIMITS_HINT,
+  validateInvoiceUploadFiles,
+} from "@/lib/office/invoiceDocumentLimits";
+import {
   INVOICE_MAIL_SUBJECT_MAX,
   buildInvoiceMailBodyHtml,
   buildInvoiceMailSubject,
@@ -100,32 +104,77 @@ import {
 } from "@/constants/officeJobList";
 import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryModalContext";
 import { OfficeJobListProductionCell } from "@/app/office/jobs/_components/OfficeJobListProductionCell";
+import {
+  OfficeJobPickupScheduleStatusBadge,
+  resolveOfficeJobPickupScheduleBadgeKind,
+} from "@/app/office/jobs/_components/OfficeJobPickupScheduleStatusBadge";
 import { OfficePickupSignatureQueueList } from "@/app/office/pickups/queue/_components/OfficePickupSignatureQueueList";
 import {
   OfficeJobPickupSchedulePanel,
   type OfficeJobPickupSchedulePanelJob,
 } from "@/app/office/jobs/_components/pickup-schedule/OfficeJobPickupSchedulePanel";
 import { findOfficePickupRequestById } from "@/lib/api/findOfficePickupRequest";
-import { getOfficePickupRequests } from "@/lib/api/officePickupRequests";
-import { buildOfficePickupRequestsListHref } from "@/lib/office/officePickupRequestsListHref";
 import {
   parseOfficePickupQueuePanelParams,
 } from "@/lib/office/officePickupQueueHref";
+import { OpenIssueBadge } from "@/components/issues/OpenIssueBadge";
+import { OfficePickupBulkReviewModal } from "@/app/office/pickup-requests/_components/OfficePickupBulkReviewModal";
+import {
+  officePickupBulkSnapshotFromJobSummary,
+  type OfficePickupBulkReviewItemSnapshot,
+} from "@/app/office/pickup-requests/_components/officePickupBulkReviewTypes";
+import {
+  PICKUP_BATCH_MAX_ITEMS,
+  isPickupBatchSelectionAtLimit,
+} from "@/lib/pickup/pickupBatchError";
 
 const PAGE_SIZE = 20;
-/** Max PROPOSED pickup requests fetched to badge jobs on the pickup queue. */
-const PICKUP_QUEUE_PENDING_REQUESTS_FETCH_SIZE = 500;
 const JOB_LIST_FEEDBACK_AUTO_DISMISS_MS = 5000;
 type SortDir = "asc" | "desc";
 const REVIEW_REJECT_REASON_TYPE = "REVIEW_REJECT";
 const REVIEW_APPROVE_CONFLICT_CODE = "JOB409_BATCH_REVIEW_APPROVE";
 const INVOICE_MARK_CONFLICT_CODE = "JOB409_BATCH_INVOICE_MARK";
-const INVOICE_ALLOWED_EXTENSIONS = [".pdf", ".xlsx"];
-const INVOICE_MAX_FILE_SIZE = 10 * 1024 * 1024;
-const INVOICE_MAX_TOTAL_FILE_SIZE = 40 * 1024 * 1024;
 /** 인보이스 메일: 선택 Job이 서로 다른 고객사일 때(백엔드 JOB403_INVOICE_MAIL_CLIENT 대응) */
 const INVOICE_MAIL_CLIENT_MISMATCH_MESSAGE =
   "Invoice email can only be sent for jobs belonging to the same client. Select jobs for one client only.";
+
+type PendingInvoiceMailGroup = {
+  clientId: number;
+  clientName: string;
+  jobs: JobSummaryResponse[];
+  expectedUpdatedAtByJobId: Record<number, string>;
+};
+
+function buildPendingInvoiceMailGroups(
+  jobs: JobSummaryResponse[],
+  expectedUpdatedAtByJobId: Record<number, string>
+): PendingInvoiceMailGroup[] {
+  const byClientId = new Map<number, JobSummaryResponse[]>();
+  for (const job of jobs) {
+    const existing = byClientId.get(job.clientId);
+    if (existing) {
+      existing.push(job);
+    } else {
+      byClientId.set(job.clientId, [job]);
+    }
+  }
+  return Array.from(byClientId.entries()).map(([clientId, clientJobs]) => {
+    const overrides: Record<number, string> = {};
+    for (const job of clientJobs) {
+      const updatedAt = expectedUpdatedAtByJobId[job.jobId];
+      if (updatedAt?.trim()) {
+        overrides[job.jobId] = updatedAt.trim();
+      }
+    }
+    const first = clientJobs[0];
+    return {
+      clientId,
+      clientName: first.clientName?.trim() || `#${clientId}`,
+      jobs: clientJobs,
+      expectedUpdatedAtByJobId: overrides,
+    };
+  });
+}
 
 const PRIORITY_OPTIONS = JOB_LIST_PRIORITY_FILTER_OPTIONS;
 const ALL_ACTIVE_STATUS_OPTIONS = OFFICE_JOBS_ACTIVE_STATUSES.map((status) => ({
@@ -241,11 +290,14 @@ function OfficeJobsListPageContent() {
   const [sendMailExpectedUpdatedAtOverrideByJobId, setSendMailExpectedUpdatedAtOverrideByJobId] =
     useState<Record<number, string> | null>(null);
   const [sendInvoiceDocsLoading, setSendInvoiceDocsLoading] = useState(false);
-  /** mark-batch 성공 후 같은 고객사 Job들에 대해 메일 모달을 열 수 있는 연동 */
-  const [pendingInvoiceMailAfterBatch, setPendingInvoiceMailAfterBatch] = useState<{
-    jobs: JobSummaryResponse[];
-    expectedUpdatedAtByJobId: Record<number, string>;
-  } | null>(null);
+  /** mark-batch 성공 후 고객사별로 메일 compose 배너를 표시 */
+  const [pendingInvoiceMailGroups, setPendingInvoiceMailGroups] = useState<
+    PendingInvoiceMailGroup[]
+  >([]);
+  /** pending 배너에서 Compose로 연 send 모달 — 닫을 때 해당 고객사 그룹만 제거 */
+  const [pendingMailComposeClientId, setPendingMailComposeClientId] = useState<
+    number | null
+  >(null);
   const [sendRecipientMode, setSendRecipientMode] = useState<"user" | "email">("user");
   const [sendRecipientUserId, setSendRecipientUserId] = useState("");
   const [sendRecipientEmail, setSendRecipientEmail] = useState("");
@@ -281,13 +333,10 @@ function OfficeJobsListPageContent() {
   const [pickupPanelInitialRequestId, setPickupPanelInitialRequestId] = useState<
     number | null
   >(null);
-  const [pendingPickupCountByJobId, setPendingPickupCountByJobId] = useState<
-    Record<number, number>
-  >({});
-  const [pendingPickupCountsLoading, setPendingPickupCountsLoading] =
-    useState(false);
-  const [pendingPickupCountsTruncated, setPendingPickupCountsTruncated] =
-    useState(false);
+  const [selectedBulkPickupItems, setSelectedBulkPickupItems] = useState<
+    Map<number, OfficePickupBulkReviewItemSnapshot>
+  >(() => new Map());
+  const [pickupBulkReviewOpen, setPickupBulkReviewOpen] = useState(false);
   const [feedback, setFeedback] = useState<{
     tone: "success" | "error";
     message: string;
@@ -360,7 +409,8 @@ function OfficeJobsListPageContent() {
   }, [isAllActiveQueue, statusFilter]);
 
   useEffect(() => {
-    setPendingInvoiceMailAfterBatch(null);
+    setPendingInvoiceMailGroups([]);
+    setPendingMailComposeClientId(null);
   }, [activeQueue]);
 
   useEffect(() => {
@@ -496,48 +546,6 @@ function OfficeJobsListPageContent() {
       cancelled = true;
     };
   }, [listClientFilter?.clientId, reloadNonce]);
-
-  useEffect(() => {
-    if (!isPickupQueue) {
-      setPendingPickupCountByJobId({});
-      setPendingPickupCountsTruncated(false);
-      setPendingPickupCountsLoading(false);
-      return;
-    }
-
-    let cancelled = false;
-    setPendingPickupCountsLoading(true);
-
-    getOfficePickupRequests({
-      status: "PROPOSED",
-      page: 0,
-      size: PICKUP_QUEUE_PENDING_REQUESTS_FETCH_SIZE,
-      sortBy: "createdAt",
-      sortDir: "desc",
-    })
-      .then((res) => {
-        if (cancelled) return;
-        const counts: Record<number, number> = {};
-        for (const row of res.content) {
-          counts[row.jobId] = (counts[row.jobId] ?? 0) + 1;
-        }
-        setPendingPickupCountByJobId(counts);
-        setPendingPickupCountsTruncated(res.totalElements > res.content.length);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setPendingPickupCountByJobId({});
-          setPendingPickupCountsTruncated(false);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setPendingPickupCountsLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isPickupQueue, reloadNonce]);
 
   const content = data?.content ?? [];
   const totalPages = data?.totalPages ?? 1;
@@ -697,6 +705,13 @@ function OfficeJobsListPageContent() {
     setSelectedJobIds([]);
   }, [content.length, page, isReviewQueue, activeQueue]);
 
+  useEffect(() => {
+    if (!isPickupQueue) {
+      setSelectedBulkPickupItems(new Map());
+      setPickupBulkReviewOpen(false);
+    }
+  }, [isPickupQueue]);
+
   const selectedIdSet = useMemo(() => new Set(selectedJobIds), [selectedJobIds]);
   const selectedJobsOnPage = useMemo(
     () => content.filter((job) => selectedIdSet.has(job.jobId)),
@@ -711,6 +726,63 @@ function OfficeJobsListPageContent() {
     : isInvoiceQueue
       ? isBatchMarkingInvoiced
       : false;
+
+  const selectedBulkPickupList = useMemo(
+    () => Array.from(selectedBulkPickupItems.values()),
+    [selectedBulkPickupItems]
+  );
+  const selectedBulkPickupCount = selectedBulkPickupList.length;
+  const pickupBulkSelectableOnPage = useMemo(
+    () => content.filter((job) => job.pendingPickupRequest != null),
+    [content]
+  );
+  const isAllPickupBulkSelectedOnPage =
+    isPickupQueue &&
+    pickupBulkSelectableOnPage.length > 0 &&
+    pickupBulkSelectableOnPage.every((job) =>
+      selectedBulkPickupItems.has(job.jobId)
+    );
+
+  const togglePickupBulkSelectOne = useCallback((job: JobSummaryResponse) => {
+    const snapshot = officePickupBulkSnapshotFromJobSummary(job);
+    if (!snapshot) return;
+    setSelectedBulkPickupItems((prev) => {
+      const next = new Map(prev);
+      if (next.has(job.jobId)) {
+        next.delete(job.jobId);
+        return next;
+      }
+      if (isPickupBatchSelectionAtLimit(next.size)) {
+        return prev;
+      }
+      next.set(job.jobId, snapshot);
+      return next;
+    });
+  }, []);
+
+  const togglePickupBulkSelectAllOnPage = useCallback(() => {
+    if (!isPickupQueue || pickupBulkSelectableOnPage.length === 0) return;
+    setSelectedBulkPickupItems((prev) => {
+      if (
+        pickupBulkSelectableOnPage.every((job) => prev.has(job.jobId))
+      ) {
+        const next = new Map(prev);
+        for (const job of pickupBulkSelectableOnPage) {
+          next.delete(job.jobId);
+        }
+        return next;
+      }
+      const next = new Map(prev);
+      for (const job of pickupBulkSelectableOnPage) {
+        if (next.size >= PICKUP_BATCH_MAX_ITEMS) break;
+        const snapshot = officePickupBulkSnapshotFromJobSummary(job);
+        if (snapshot && !next.has(job.jobId)) {
+          next.set(job.jobId, snapshot);
+        }
+      }
+      return next;
+    });
+  }, [isPickupQueue, pickupBulkSelectableOnPage]);
 
   const parseFailedJobIds = (value: unknown): number[] => {
     if (!value || typeof value !== "object") return [];
@@ -753,16 +825,12 @@ function OfficeJobsListPageContent() {
         expectedUpdatedAtByJobId[r.jobId] = r.updatedAt.trim();
       }
     }
-    if (
-      jobsForMail.length > 0 &&
-      new Set(jobsForMail.map((j) => j.clientId)).size === 1
-    ) {
-      setPendingInvoiceMailAfterBatch({
-        jobs: jobsForMail,
-        expectedUpdatedAtByJobId,
-      });
+    if (jobsForMail.length > 0) {
+      setPendingInvoiceMailGroups(
+        buildPendingInvoiceMailGroups(jobsForMail, expectedUpdatedAtByJobId)
+      );
     } else {
-      setPendingInvoiceMailAfterBatch(null);
+      setPendingInvoiceMailGroups([]);
     }
   };
 
@@ -863,7 +931,7 @@ function OfficeJobsListPageContent() {
         if (resultJobs.length > 0) {
           schedulePendingInvoiceMailAfterMarkBatch(uniqueJobs, resultJobs);
         } else {
-          setPendingInvoiceMailAfterBatch(null);
+          setPendingInvoiceMailGroups([]);
         }
         const failedJobIds = parseFailedJobIds(err.result);
         const successCount = Math.max(0, selectedJobsOnPage.length - failedJobIds.length);
@@ -876,7 +944,7 @@ function OfficeJobsListPageContent() {
           failedJobIds,
         });
       } else {
-        setPendingInvoiceMailAfterBatch(null);
+        setPendingInvoiceMailGroups([]);
         setFeedback({
           tone: "error",
           message:
@@ -931,21 +999,22 @@ function OfficeJobsListPageContent() {
     setFeedback(null);
   };
 
-  const dismissPendingInvoiceMailAfterBatch = () => {
-    setPendingInvoiceMailAfterBatch(null);
+  const dismissPendingInvoiceMailGroup = (clientId: number) => {
+    setPendingInvoiceMailGroups((prev) =>
+      prev.filter((group) => group.clientId !== clientId)
+    );
   };
 
-  const openPendingInvoiceMailModal = () => {
-    const pending = pendingInvoiceMailAfterBatch;
-    if (!pending) return;
-    setPendingInvoiceMailAfterBatch(null);
-    openSendModalForJobs(pending.jobs, {
-      expectedUpdatedAtByJobId: pending.expectedUpdatedAtByJobId,
+  const openPendingInvoiceMailModal = (group: PendingInvoiceMailGroup) => {
+    setPendingMailComposeClientId(group.clientId);
+    openSendModalForJobs(group.jobs, {
+      expectedUpdatedAtByJobId: group.expectedUpdatedAtByJobId,
     });
   };
 
   const closeSendModal = () => {
     if (isSendSubmitting) return;
+    const composedClientId = pendingMailComposeClientId;
     setSendTargetJobs([]);
     setSendInvoiceByJobId({});
     setSendMailExpectedUpdatedAtOverrideByJobId(null);
@@ -956,6 +1025,12 @@ function OfficeJobsListPageContent() {
     setSendBodyHtml("");
     setSendRecipientOptions([]);
     setSendRecipientLoading(false);
+    setPendingMailComposeClientId(null);
+    if (composedClientId != null) {
+      setPendingInvoiceMailGroups((prev) =>
+        prev.filter((group) => group.clientId !== composedClientId)
+      );
+    }
   };
 
   const closeSkipModal = () => {
@@ -1136,28 +1211,6 @@ function OfficeJobsListPageContent() {
     return resolved;
   };
 
-  const validateInvoiceFiles = (files: File[]): string | null => {
-    if (files.length === 0) return "Select at least one file.";
-    for (const file of files) {
-      if (!file || file.size <= 0) return "Empty files are not allowed.";
-      if (file.size > INVOICE_MAX_FILE_SIZE) {
-        return `Each file must be at most ${INVOICE_MAX_FILE_SIZE / (1024 * 1024)}MB.`;
-      }
-      const lowerName = file.name.toLowerCase();
-      const isAllowed = INVOICE_ALLOWED_EXTENSIONS.some((ext) =>
-        lowerName.endsWith(ext)
-      );
-      if (!isAllowed) {
-        return "Only .pdf and .xlsx files are allowed.";
-      }
-    }
-    const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
-    if (totalBytes > INVOICE_MAX_TOTAL_FILE_SIZE) {
-      return `Total upload size must be at most ${INVOICE_MAX_TOTAL_FILE_SIZE / (1024 * 1024)}MB.`;
-    }
-    return null;
-  };
-
   const openInvoiceUploadModal = (job: JobSummaryResponse) => {
     setInvoiceUploadModalJob(job);
     setInvoiceUploadDocuments([]);
@@ -1184,7 +1237,7 @@ function OfficeJobsListPageContent() {
   const handleInvoiceListModalUpload = async (files: FileList | null) => {
     if (!invoiceUploadModalJob || !files || invoiceUploadUploading) return;
     const fileRows = Array.from(files);
-    const validationError = validateInvoiceFiles(fileRows);
+    const validationError = validateInvoiceUploadFiles(fileRows);
     if (validationError) {
       setFeedback({ tone: "error", message: validationError });
       return;
@@ -1280,7 +1333,7 @@ function OfficeJobsListPageContent() {
     const soleJob = sendTargetJobs.length === 1 ? sendTargetJobs[0] : null;
     if (!soleJob || !files || uploadingInvoiceDocs) return;
     const fileRows = Array.from(files);
-    const validationError = validateInvoiceFiles(fileRows);
+    const validationError = validateInvoiceUploadFiles(fileRows);
     if (validationError) {
       setFeedback({ tone: "error", message: validationError });
       return;
@@ -1622,14 +1675,11 @@ function OfficeJobsListPageContent() {
     </th>
   );
 
-  const formatDateTime = (s: string | null) => {
+  const formatOrderAtDate = (s: string | null) => {
     if (!s) return "—";
     try {
       const d = new Date(s);
-      return d.toLocaleString("en-GB", {
-        dateStyle: "short",
-        timeStyle: "short",
-      });
+      return d.toLocaleDateString("en-GB", { dateStyle: "short" });
     } catch {
       return s;
     }
@@ -1721,21 +1771,6 @@ function OfficeJobsListPageContent() {
           })}
         </div>
       </div>
-
-      {isPickupQueue && pendingPickupCountsTruncated ? (
-        <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          Pending pickup badges may be incomplete — more than{" "}
-          {PICKUP_QUEUE_PENDING_REQUESTS_FETCH_SIZE} client requests are waiting.
-          Open{" "}
-          <Link
-            href={buildOfficePickupRequestsListHref({ status: "PROPOSED" })}
-            className="font-medium text-[#0070ba] underline"
-          >
-            All pickup requests
-          </Link>{" "}
-          for the full list.
-        </p>
-      ) : null}
 
       {isHandoffQueue ? (
         <OfficePickupSignatureQueueList
@@ -1987,38 +2022,73 @@ function OfficeJobsListPageContent() {
         </div>
       ) : null}
 
-      {pendingInvoiceMailAfterBatch ? (
+      {pendingInvoiceMailGroups.length > 0 ? (
         <div className="mb-4 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-950">
-          <p className="font-medium">
-            Send invoice email for {pendingInvoiceMailAfterBatch.jobs.length} job(s)?
-          </p>
-          <p className="mt-1 text-xs text-sky-900/90">
-            {pendingInvoiceMailAfterBatch.jobs.map((j) => j.jobNo).join(", ")}
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={openPendingInvoiceMailModal}
-              className="inline-flex items-center rounded-md bg-[#0070ba] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#005ea6]"
-            >
-              Compose email
-            </button>
-            <button
-              type="button"
-              onClick={dismissPendingInvoiceMailAfterBatch}
-              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Dismiss
-            </button>
-          </div>
+          <p className="font-medium">Send invoice email?</p>
+          <ul className="mt-2 space-y-2">
+            {pendingInvoiceMailGroups.map((group) => (
+              <li
+                key={group.clientId}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-sky-100 bg-white/60 px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <p className="font-medium text-sky-950">{group.clientName}</p>
+                  <p className="text-xs text-sky-900/90">
+                    {group.jobs.map((j) => j.jobNo).join(", ")}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openPendingInvoiceMailModal(group)}
+                    className="inline-flex items-center rounded-md bg-[#0070ba] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#005ea6]"
+                  >
+                    Compose email
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => dismissPendingInvoiceMailGroup(group.clientId)}
+                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
 
       {isPickupQueue ? (
-        <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="mb-4 flex w-full flex-wrap items-center justify-between gap-2">
+          {!loading && content.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+              <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={isAllPickupBulkSelectedOnPage}
+                  onChange={togglePickupBulkSelectAllOnPage}
+                  className="h-4 w-4 rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba]"
+                  aria-label="Select all reviewable jobs on page"
+                />
+                Select all on page
+              </label>
+              <span className="text-sm tabular-nums text-slate-500">
+                {selectedBulkPickupCount} / {PICKUP_BATCH_MAX_ITEMS}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPickupBulkReviewOpen(true)}
+                disabled={selectedBulkPickupCount === 0}
+                className="inline-flex items-center gap-2 rounded-md bg-[#0070ba] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#005ea6] disabled:pointer-events-none disabled:opacity-60"
+              >
+                Bulk pickup review
+              </button>
+            </div>
+          ) : null}
           <Link
             href="/office/pickup-requests"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#0070ba] bg-white px-3 py-2 text-sm font-medium text-[#0070ba] transition-colors hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+            className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#0070ba] bg-white px-3 py-2 text-sm font-medium text-[#0070ba] transition-colors hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
           >
             <ClipboardList className="h-4 w-4" aria-hidden />
             All pickup requests
@@ -2116,7 +2186,7 @@ function OfficeJobsListPageContent() {
                   <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">
                     #
                   </th>
-                  {isSelectableQueue ? (
+                  {isSelectableQueue || isPickupQueue ? (
                     <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">
                       <span className="sr-only">Select</span>
                     </th>
@@ -2151,8 +2221,7 @@ function OfficeJobsListPageContent() {
               </thead>
               <tbody>
                 {content.map((job, i) => {
-                  const pendingPickupCount =
-                    pendingPickupCountByJobId[job.jobId] ?? 0;
+                  const openIssueCount = job.openIssueCount ?? 0;
                   const isPickupPanelOpen =
                     pickupPanelJob?.jobId === job.jobId;
 
@@ -2160,7 +2229,10 @@ function OfficeJobsListPageContent() {
                   <tr
                     key={job.jobId}
                     className={`border-b border-slate-200 last:border-b-0 hover:bg-slate-50 ${
-                      selectedIdSet.has(job.jobId) ? "bg-blue-50/60" : ""
+                      selectedIdSet.has(job.jobId) ||
+                      selectedBulkPickupItems.has(job.jobId)
+                        ? "bg-blue-50/60"
+                        : ""
                     } ${isPickupPanelOpen ? "bg-sky-50/70" : ""} ${getJobListPriorityRowClass(job.priority)}`}
                   >
                     <td className="w-10 px-2 py-3 text-center text-xs text-slate-500">
@@ -2176,6 +2248,23 @@ function OfficeJobsListPageContent() {
                           disabled={isSelectionBusy}
                           aria-label={`Select job ${job.jobNo}`}
                         />
+                      </td>
+                    ) : null}
+                    {isPickupQueue ? (
+                      <td className="w-10 px-2 py-3 text-center">
+                        {job.pendingPickupRequest != null ? (
+                          <input
+                            type="checkbox"
+                            checked={selectedBulkPickupItems.has(job.jobId)}
+                            onChange={() => togglePickupBulkSelectOne(job)}
+                            disabled={
+                              !selectedBulkPickupItems.has(job.jobId) &&
+                              isPickupBatchSelectionAtLimit(selectedBulkPickupCount)
+                            }
+                            className="h-4 w-4 rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba] disabled:opacity-40"
+                            aria-label={`Select ${job.jobNo} for bulk pickup review`}
+                          />
+                        ) : null}
                       </td>
                     ) : null}
                     <td className="px-4 py-3">
@@ -2199,7 +2288,16 @@ function OfficeJobsListPageContent() {
                       </div>
                     </td>
                     <td className="px-4 py-3 font-medium text-slate-900">
-                      {job.jobNo}
+                      {isPickupQueue ? (
+                        <Link
+                          href={`/office/jobs/${job.jobId}`}
+                          className="text-[#0070ba] hover:underline"
+                        >
+                          {job.jobNo}
+                        </Link>
+                      ) : (
+                        job.jobNo
+                      )}
                     </td>
                     <td className="px-4 py-3 text-slate-600">
                       {job.orderNo ?? "—"}
@@ -2208,10 +2306,13 @@ function OfficeJobsListPageContent() {
                       {job.clientName ?? `#${job.clientId}`}
                     </td>
                     <td className="px-4 py-3 text-slate-600">
-                      {formatDateTime(job.orderAt)}
+                      {formatOrderAtDate(job.orderAt)}
                     </td>
                     <td className="px-4 py-3 text-slate-600">
-                      {job.createdByName?.trim() || "—"}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span>{job.createdByName?.trim() || "—"}</span>
+                        <OpenIssueBadge count={openIssueCount} size="sm" />
+                      </div>
                     </td>
                     <td className="px-3 py-3 align-middle">
                       <OfficeJobListProductionCell
@@ -2220,25 +2321,18 @@ function OfficeJobsListPageContent() {
                     </td>
                     {isPickupQueue ? (
                       <td className="px-4 py-3">
-                        {pendingPickupCountsLoading ? (
-                          <span className="text-xs text-slate-400">…</span>
-                        ) : pendingPickupCount > 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => openPickupPanel(job)}
-                            className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900 hover:bg-amber-200"
-                            title="Review client pickup requests for this job"
-                          >
-                            {pendingPickupCount} pending
-                          </button>
-                        ) : (
+                        <OfficeJobPickupScheduleStatusBadge
+                          job={job}
+                          onReviewClick={() => openPickupPanel(job)}
+                        />
+                        {resolveOfficeJobPickupScheduleBadgeKind(job) == null ? (
                           <span className="text-xs text-slate-400">—</span>
-                        )}
+                        ) : null}
                       </td>
                     ) : null}
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">
-                        {isPickupQueue && pendingPickupCount === 0 ? (
+                        {isPickupQueue && job.pendingPickupRequest == null ? (
                           <button
                             type="button"
                             onClick={() => openPickupPanel(job)}
@@ -2281,14 +2375,16 @@ function OfficeJobsListPageContent() {
                             Skip
                           </button>
                         ) : null}
-                        <Link
-                          href={`/office/jobs/${job.jobId}`}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0070ba]"
-                          title="View detail"
-                        >
-                          <ExternalLink className="h-4 w-4" />
-                          <span className="sr-only sm:not-sr-only">Detail</span>
-                        </Link>
+                        {!isPickupQueue ? (
+                          <Link
+                            href={`/office/jobs/${job.jobId}`}
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0070ba]"
+                            title="View detail"
+                          >
+                            <ExternalLink className="h-4 w-4" />
+                            <span className="sr-only sm:not-sr-only">Detail</span>
+                          </Link>
+                        ) : null}
                       </div>
                     </td>
                   </tr>
@@ -2347,6 +2443,19 @@ function OfficeJobsListPageContent() {
         </>
       )}
 
+      <OfficePickupBulkReviewModal
+        open={pickupBulkReviewOpen}
+        items={selectedBulkPickupList}
+        onClose={() => setPickupBulkReviewOpen(false)}
+        onSuccess={(message) => {
+          setFeedback({ tone: "success", message });
+          setSelectedBulkPickupItems(new Map());
+          setPickupBulkReviewOpen(false);
+          triggerReload();
+        }}
+        onListRefresh={triggerReload}
+      />
+
       {invoiceUploadModalJob ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-md rounded-xl bg-white p-4 shadow-xl">
@@ -2357,7 +2466,7 @@ function OfficeJobsListPageContent() {
             <div className="mt-3 rounded-lg border border-slate-200 p-3">
               <div className="mb-2 flex items-center justify-between gap-2">
                 <p className="text-xs text-slate-500">
-                  .pdf, .xlsx · max 10MB each · 40MB total
+                  {INVOICE_UPLOAD_LIMITS_HINT}
                 </p>
                 <button
                   type="button"
@@ -2550,12 +2659,13 @@ function OfficeJobsListPageContent() {
                 Invoice documents
               </label>
               <p className="mt-1 text-xs text-slate-500">
-                All listed files are attached to the email (per job).
+                All listed files are attached to the email (per job). Limits apply when uploading
+                files ({INVOICE_UPLOAD_LIMITS_HINT.toLowerCase()}).
               </p>
               <div className="mt-2 rounded-lg border border-slate-200 p-3">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs text-slate-500">
-                    Allowed: .pdf, .xlsx / Max 10MB each / Max 40MB total
+                    {INVOICE_UPLOAD_LIMITS_HINT}
                   </p>
                   {sendTargetJobs.length === 1 ? (
                     <button

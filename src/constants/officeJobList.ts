@@ -17,7 +17,7 @@ export const OFFICE_JOB_LIST_SCOPE = {
 export const JOB409_TERMINAL = "JOB409_TERMINAL";
 
 export const JOB409_TERMINAL_MESSAGE =
-  "출고·취소된 주문은 remarks·orderNo만 수정할 수 있습니다.";
+  "Shipped and cancelled orders allow editing remarks and order number only.";
 
 export type OfficeJobListSortPresetId =
   | "created_at_asc"

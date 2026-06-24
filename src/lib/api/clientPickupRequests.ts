@@ -3,8 +3,11 @@
 // =============================================================================
 
 import { clientFetcher } from "@/lib/api/clientFetcher";
+import { dedupeClientPickupBatchItems } from "@/lib/pickup/pickupBatchError";
 import type {
   ClientJobPickupRequestsParams,
+  ClientPickupBatchCreateBody,
+  ClientPickupBatchCreateResponse,
   ClientPickupRequest,
   ClientPickupRequestCreateBody,
   ClientPickupRequestPatchBody,
@@ -66,4 +69,26 @@ export function deleteClientJobPickupRequest(
   q.set("expectedVersion", String(expectedVersion));
   const path = `${pickupRequestsPath(jobId)}/${encodeURIComponent(String(requestId))}?${q.toString()}`;
   return clientFetcher<ClientPickupRequest>(path, { method: "DELETE" });
+}
+
+const CLIENT_PICKUP_BATCH_PATH = "/client/jobs/pickup-requests/batch";
+
+function clientPickupBatchJsonBody(body: ClientPickupBatchCreateBody): string {
+  const dedupedItems = dedupeClientPickupBatchItems(
+    body.items.map((item) => item.jobId)
+  );
+  return JSON.stringify({
+    ...body,
+    items: dedupedItems,
+  });
+}
+
+/** POST /client/jobs/pickup-requests/batch — 201 + JOB200, all-or-nothing */
+export function postClientPickupRequestsBatch(
+  body: ClientPickupBatchCreateBody
+): Promise<ClientPickupBatchCreateResponse> {
+  return clientFetcher<ClientPickupBatchCreateResponse>(CLIENT_PICKUP_BATCH_PATH, {
+    method: "POST",
+    body: clientPickupBatchJsonBody(body),
+  });
 }

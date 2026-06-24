@@ -221,3 +221,34 @@ export interface OfficePickupBatchSignBody {
 export interface OfficePickupBatchSignResultPayload {
   results: OfficePickupSignResult[];
 }
+
+// =============================================================================
+// Office — POST /office/pickups/handoff-dockets
+// =============================================================================
+
+export interface OfficePickupHandoffDocketItemInput {
+  jobId: number;
+  pickupId: number;
+}
+
+export interface OfficePickupHandoffDocketRequest {
+  items: OfficePickupHandoffDocketItemInput[];
+}
+
+/** POST /office/pickups/handoff-dockets — result[] (요청 items 순서와 1:1) */
+export interface OfficePickupHandoffDocketRow {
+  jobId: number;
+  pickupId: number;
+  clientName: string | null;
+  clientAddress: string | null;
+  orderAt: string | null;
+  jobNo: string | null;
+  orderNo: string | null;
+  ea: number | null;
+  bayNumber: number | null;
+  deliveryDate: string | null;
+  /** pickups.scheduled_at — deliveryDate 없을 때 Delivery date 표시 fallback */
+  scheduledAt: string | null;
+  roundNo: number | null;
+  pickupType: string | null;
+}

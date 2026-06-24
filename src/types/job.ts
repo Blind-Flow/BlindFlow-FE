@@ -2,6 +2,8 @@
 // Job 생성 (백엔드 DTO 기준 — POST /office/jobs)
 // =============================================================================
 
+import type { PendingPickupRequest } from "@/types/pickupSchedule";
+
 /** 품목별 공정 한 단계 (생성 요청) */
 export interface JobItemStepCreateDto {
   stepName: string;
@@ -179,6 +181,10 @@ export interface JobSummaryResponse {
   createdByName?: string | null;
   /** 백엔드 반영 전까지는 없을 수 있으므로 optional */
   updatedAt?: string; // ISO 8601
+  /** OPEN + IN_PROGRESS 이슈 수 (soft-delete 제외). 없으면 0으로 취급 */
+  openIssueCount?: number;
+  /** PROPOSED 픽업 일정 요청이 있을 때만 populated */
+  pendingPickupRequest?: PendingPickupRequest | null;
 }
 
 /** GET /office/jobs/{jobId}/steps 의 sections[].steps 한 행 */
@@ -237,6 +243,8 @@ export interface JobDetailResponse {
   priority: string;
   pickupType: string | null;
   status: string;
+  /** Latest bay assignment (GET /office/jobs/{jobId}) */
+  bayNumber?: number | null;
   /** 리스트/요약과 동일 지표(선택) */
   productionProgressPercent?: number;
   orderAt: string | null; // ISO datetime

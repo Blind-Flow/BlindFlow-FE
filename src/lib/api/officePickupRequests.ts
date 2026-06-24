@@ -6,6 +6,8 @@ import { officeFetcher } from "./office";
 import type {
   GetOfficePickupRequestsParams,
   OfficeJobPickupPhoneConfirmBody,
+  OfficePickupBatchReviewBody,
+  OfficePickupBatchReviewResponse,
   OfficePickupRequestsPageResponse,
   OfficePickupScheduleRequestConfirmedScheduleBody,
   OfficePickupScheduleRequestPatchResponse,
@@ -79,6 +81,17 @@ export function postOfficeJobPickupSchedulePhoneConfirm(
   const path = `/office/jobs/${encodeURIComponent(String(jobId))}/pickup-schedule/phone-confirm`;
   return officeFetcher<OfficePickupScheduleRequestPatchResponse>(path, {
     method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+/** POST /office/pickup-requests/review-batch — 200 + JOB200, all-or-nothing */
+export function postOfficePickupRequestsReviewBatch(
+  body: OfficePickupBatchReviewBody
+): Promise<OfficePickupBatchReviewResponse> {
+  return officeFetcher<OfficePickupBatchReviewResponse>(`${BASE}/review-batch`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
 }

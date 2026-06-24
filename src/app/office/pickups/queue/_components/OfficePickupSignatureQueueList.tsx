@@ -51,6 +51,7 @@ import {
   OfficePickupBatchHandoffModal,
   type OfficePickupBatchHandoffItem,
 } from "./OfficePickupBatchHandoffModal";
+import { PICKUP_BATCH_MAX_ITEMS } from "@/constants/pickupBatch";
 import {
   isAdHocPickupKind,
   pickupDateFilterToQueueParams,
@@ -87,6 +88,12 @@ async function validateBatchPickupSelections(
 > {
   if (selectedRows.length === 0) {
     return { ok: false, error: "Select at least one pickup." };
+  }
+  if (selectedRows.length > PICKUP_BATCH_MAX_ITEMS) {
+    return {
+      ok: false,
+      error: `Select at most ${PICKUP_BATCH_MAX_ITEMS} pickups at once.`,
+    };
   }
   for (const r of selectedRows) {
     if (r.pickupId == null || r.pickupVersion == null) {
@@ -436,29 +443,55 @@ export function OfficePickupSignatureQueueList({
     [selectableRows, selection]
   );
 
+  const atSelectionLimit = selectedCount >= PICKUP_BATCH_MAX_ITEMS;
+
   const toggleRowSelection = (row: OfficePickupQueueItem) => {
     const k = queueRowKey(row);
     if (k == null) return;
+
+    if (selection.has(k)) {
+      setBatchPrepareError(null);
+      setSelection((prev) => {
+        const next = new Set(prev);
+        next.delete(k);
+        return next;
+      });
+      return;
+    }
+
+    if (selection.size >= PICKUP_BATCH_MAX_ITEMS) {
+      setBatchPrepareError(
+        `You can select up to ${PICKUP_BATCH_MAX_ITEMS} pickups at once.`
+      );
+      return;
+    }
+
     setBatchPrepareError(null);
-    setSelection((prev) => {
-      const next = new Set(prev);
-      if (next.has(k)) next.delete(k);
-      else next.add(k);
-      return next;
-    });
+    setSelection((prev) => new Set(prev).add(k));
   };
 
   const toggleSelectAllVisible = () => {
-    setBatchPrepareError(null);
-    setSelection((prev) => {
-      const keys = selectableRows
-        .map((r) => queueRowKey(r))
-        .filter((k): k is string => k != null);
-      if (keys.length === 0) return new Set();
-      const allOn = keys.every((k) => prev.has(k));
-      if (allOn) return new Set();
-      return new Set(keys);
-    });
+    const keys = selectableRows
+      .map((r) => queueRowKey(r))
+      .filter((k): k is string => k != null);
+    if (keys.length === 0) return;
+
+    const allOn = keys.every((k) => selection.has(k));
+    if (allOn) {
+      setBatchPrepareError(null);
+      setSelection(new Set());
+      return;
+    }
+
+    const capped = keys.slice(0, PICKUP_BATCH_MAX_ITEMS);
+    if (keys.length > PICKUP_BATCH_MAX_ITEMS) {
+      setBatchPrepareError(
+        `Only the first ${PICKUP_BATCH_MAX_ITEMS} pickups on this page were selected (maximum ${PICKUP_BATCH_MAX_ITEMS}).`
+      );
+    } else {
+      setBatchPrepareError(null);
+    }
+    setSelection(new Set(capped));
   };
 
   const handleOpenBatchModal = async () => {
@@ -778,7 +811,7 @@ export function OfficePickupSignatureQueueList({
                 Select all on page
               </label>
               <span className="text-sm text-slate-500">
-                {selectedCount} selected
+                {selectedCount} selected (max {PICKUP_BATCH_MAX_ITEMS})
               </span>
               <button
                 type="button"
@@ -832,7 +865,7 @@ export function OfficePickupSignatureQueueList({
               <>
                 <span className="text-slate-300">·</span>
                 <span className="font-medium text-slate-700">
-                  {selectedCount} selected
+                  {selectedCount} selected (max {PICKUP_BATCH_MAX_ITEMS})
                 </span>
               </>
             ) : null}
@@ -938,7 +971,13 @@ export function OfficePickupSignatureQueueList({
                         type="checkbox"
                         checked={isSelected}
                         onChange={() => toggleRowSelection(row)}
-                        className="h-4 w-4 rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba]"
+                        disabled={!isSelected && atSelectionLimit}
+                        title={
+                          !isSelected && atSelectionLimit
+                            ? `Maximum ${PICKUP_BATCH_MAX_ITEMS} pickups`
+                            : undefined
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba] disabled:cursor-not-allowed disabled:opacity-50"
                         aria-label={`Select pickup ${row.jobNo || row.jobId} round`}
                       />
                     ) : null}

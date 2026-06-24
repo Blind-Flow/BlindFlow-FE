@@ -498,11 +498,11 @@ export default function JobDetailPage() {
                         readOnlyBox("—")
                       )}
                     </div>
-                    <div className="flex flex-col gap-0.5 sm:col-span-2">
+                    <div className="flex min-w-0 flex-col gap-0.5">
                       <p className="text-xs text-slate-600">Client</p>
                       {readOnlyBox(clientLabel ?? `#${job.clientId}`)}
                     </div>
-                    <div className="flex flex-col gap-0.5 sm:col-span-2">
+                    <div className="flex min-w-0 flex-col gap-0.5">
                       <p className="text-xs text-slate-600">By</p>
                       {readOnlyBox(job.createdByName?.trim() || "—")}
                     </div>
@@ -527,7 +527,15 @@ export default function JobDetailPage() {
                       <p className="text-xs text-slate-600">Priority</p>
                       {readOnlyBox(formatOfficeJobPriorityLabel(job.priority))}
                     </div>
-                    <div className="flex flex-col gap-0.5 sm:col-span-2">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <p className="text-xs text-slate-600">Bay</p>
+                      {readOnlyBox(
+                        job.bayNumber != null && Number.isFinite(job.bayNumber)
+                          ? String(job.bayNumber)
+                          : "—"
+                      )}
+                    </div>
+                    <div className="flex min-w-0 flex-col gap-0.5">
                       <p className="text-xs text-slate-600">Pickup type</p>
                       {readOnlyBox(job.pickupType?.trim() ? job.pickupType : "—")}
                     </div>

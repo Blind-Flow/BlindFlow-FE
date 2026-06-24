@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { ChevronDown } from "lucide-react";
+import { INVOICE_UPLOAD_LIMITS_HINT } from "@/lib/office/invoiceDocumentLimits";
 import type { JobFileAttachment, JobInvoiceDocumentItem } from "@/types/job";
 
 type Align = "left" | "right";
@@ -259,9 +260,7 @@ export function JobFilesPanel(props: JobFilesPanelProps) {
                 Upload/delete is available here. Send or skip actions are handled in Invoice
                 Queue.
               </p>
-              <p className="mt-1">
-                Allowed: .pdf, .xlsx / Max 10MB each / Max 40MB total.
-              </p>
+              <p className="mt-1">{INVOICE_UPLOAD_LIMITS_HINT} per upload.</p>
             </div>
           ) : null}
         </div>

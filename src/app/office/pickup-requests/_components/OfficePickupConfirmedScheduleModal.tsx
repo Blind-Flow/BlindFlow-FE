@@ -7,7 +7,16 @@ import {
   formatOfficePickupScheduleApiError,
   isOfficePickupScheduleOptimisticLockError,
 } from "@/lib/office/officePickupScheduleRequestErrorMessage";
+import { PickupScheduleTimeSelect } from "@/components/pickup/PickupScheduleTimeSelect";
 import { CLIENT_PICKUP_REQUEST_NOTE_MAX_LENGTH } from "@/constants/clientPickupRequest";
+import {
+  PICKUP_SCHEDULE_DATE_HINT,
+  PICKUP_SCHEDULE_TIME_HINT,
+} from "@/constants/pickupScheduleConstraints";
+import {
+  normalizePickupScheduleTimeInput,
+  validatePickupScheduleFields,
+} from "@/lib/pickup/pickupScheduleConstraints";
 import type {
   OfficePickupScheduleRequestConfirmedScheduleBody,
   OfficePickupScheduleRequestItemResponse,
@@ -28,10 +37,12 @@ function initialForm(row: OfficePickupScheduleRequestItemResponse): FormState {
   return {
     confirmedDate:
       (row.confirmedDate ?? row.proposedDate ?? "").trim(),
-    timeStart: hhmmssToTimeInput(
-      row.confirmedTimeStart ?? row.proposedTimeStart
+    timeStart: normalizePickupScheduleTimeInput(
+      hhmmssToTimeInput(row.confirmedTimeStart ?? row.proposedTimeStart)
     ),
-    timeEnd: hhmmssToTimeInput(row.confirmedTimeEnd ?? row.proposedTimeEnd),
+    timeEnd: normalizePickupScheduleTimeInput(
+      hhmmssToTimeInput(row.confirmedTimeEnd ?? row.proposedTimeEnd)
+    ),
     officeComment: (row.officeComment ?? "").trim(),
   };
 }
@@ -105,7 +116,12 @@ export function OfficePickupConfirmedScheduleModal({
   const canSubmit =
     dirty &&
     withinLimits &&
-    hasAtLeastOneField(form);
+    hasAtLeastOneField(form) &&
+    validatePickupScheduleFields({
+      date: form.confirmedDate,
+      timeStart: form.timeStart,
+      timeEnd: form.timeEnd,
+    }) == null;
 
   useEffect(() => {
     if (!open) return;
@@ -121,6 +137,15 @@ export function OfficePickupConfirmedScheduleModal({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!canSubmit) return;
+    const scheduleError = validatePickupScheduleFields({
+      date: form.confirmedDate,
+      timeStart: form.timeStart,
+      timeEnd: form.timeEnd,
+    });
+    if (scheduleError) {
+      setError(scheduleError);
+      return;
+    }
     const ts = timeInputToHhmmss(form.timeStart);
     const te = timeInputToHhmmss(form.timeEnd);
     const body: OfficePickupScheduleRequestConfirmedScheduleBody = {
@@ -223,6 +248,9 @@ export function OfficePickupConfirmedScheduleModal({
               }
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
             />
+            <p className="mt-1 text-xs text-slate-500">
+              {PICKUP_SCHEDULE_DATE_HINT}
+            </p>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -232,12 +260,11 @@ export function OfficePickupConfirmedScheduleModal({
               >
                 Start time
               </label>
-              <input
+              <PickupScheduleTimeSelect
                 id="sched-ts"
-                type="time"
                 value={form.timeStart}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, timeStart: e.target.value }))
+                onChange={(timeStart) =>
+                  setForm((f) => ({ ...f, timeStart }))
                 }
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
               />
@@ -249,17 +276,15 @@ export function OfficePickupConfirmedScheduleModal({
               >
                 End time
               </label>
-              <input
+              <PickupScheduleTimeSelect
                 id="sched-te"
-                type="time"
                 value={form.timeEnd}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, timeEnd: e.target.value }))
-                }
+                onChange={(timeEnd) => setForm((f) => ({ ...f, timeEnd }))}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
               />
             </div>
           </div>
+          <p className="text-xs text-slate-500">{PICKUP_SCHEDULE_TIME_HINT}</p>
           <div>
             <label
               htmlFor="sched-comment"

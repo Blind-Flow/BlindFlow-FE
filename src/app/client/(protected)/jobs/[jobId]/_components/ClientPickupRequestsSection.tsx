@@ -15,7 +15,16 @@ import {
   patchClientJobPickupRequest,
   postClientJobPickupRequest,
 } from "@/lib/api/clientPickupRequests";
+import { PickupScheduleTimeSelect } from "@/components/pickup/PickupScheduleTimeSelect";
+import {
+  PICKUP_SCHEDULE_DATE_HINT,
+  PICKUP_SCHEDULE_TIME_HINT,
+} from "@/constants/pickupScheduleConstraints";
 import { formatPickupRequestApiError } from "@/lib/client/pickupRequestErrorMessage";
+import {
+  normalizePickupScheduleTimeInput,
+  validatePickupScheduleFields,
+} from "@/lib/pickup/pickupScheduleConstraints";
 import type { ClientPickupRequest } from "@/types/clientPickupRequest";
 
 function formatDateLabel(iso: string | null | undefined): string {
@@ -73,8 +82,12 @@ function emptyDraft(date: string): Draft {
 function draftFromRequest(row: ClientPickupRequest): Draft {
   return {
     proposedDate: row.proposedDate.slice(0, 10),
-    timeStart: localTimeToTimeInput(row.proposedTimeStart),
-    timeEnd: localTimeToTimeInput(row.proposedTimeEnd),
+    timeStart: normalizePickupScheduleTimeInput(
+      localTimeToTimeInput(row.proposedTimeStart)
+    ),
+    timeEnd: normalizePickupScheduleTimeInput(
+      localTimeToTimeInput(row.proposedTimeEnd)
+    ),
     note: row.note ?? "",
   };
 }
@@ -189,8 +202,14 @@ export function ClientPickupRequestsSection({
   const submitCreate = async () => {
     setMutationError(null);
     const date = createDraft.proposedDate.trim();
-    if (!date) {
-      setMutationError("Choose a proposed date.");
+    const scheduleError = validatePickupScheduleFields({
+      date,
+      timeStart: createDraft.timeStart,
+      timeEnd: createDraft.timeEnd,
+      dateRequired: true,
+    });
+    if (scheduleError) {
+      setMutationError(scheduleError);
       return;
     }
     if (createDraft.note.length > CLIENT_PICKUP_REQUEST_NOTE_MAX_LENGTH) {
@@ -243,8 +262,14 @@ export function ClientPickupRequestsSection({
     if (editingId == null || editDraft == null) return;
     setMutationError(null);
     const date = editDraft.proposedDate.trim();
-    if (!date) {
-      setMutationError("Choose a proposed date.");
+    const scheduleError = validatePickupScheduleFields({
+      date,
+      timeStart: editDraft.timeStart,
+      timeEnd: editDraft.timeEnd,
+      dateRequired: true,
+    });
+    if (scheduleError) {
+      setMutationError(scheduleError);
       return;
     }
     if (editDraft.note.length > CLIENT_PICKUP_REQUEST_NOTE_MAX_LENGTH) {
@@ -407,21 +432,19 @@ export function ClientPickupRequestsSection({
                 }
                 className="mt-1 w-full min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-slate-900"
               />
+              <p className="mt-1 text-xs text-slate-500">
+                {PICKUP_SCHEDULE_DATE_HINT}
+              </p>
             </label>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block text-sm">
                 <span className="text-xs font-medium text-slate-600">
                   Start time (optional)
                 </span>
-                <input
-                  type="time"
-                  step={60}
+                <PickupScheduleTimeSelect
                   value={createDraft.timeStart}
-                  onChange={(e) =>
-                    setCreateDraft((d) => ({
-                      ...d,
-                      timeStart: e.target.value,
-                    }))
+                  onChange={(timeStart) =>
+                    setCreateDraft((d) => ({ ...d, timeStart }))
                   }
                   className="mt-1 w-full min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-slate-900"
                 />
@@ -430,20 +453,16 @@ export function ClientPickupRequestsSection({
                 <span className="text-xs font-medium text-slate-600">
                   End time (optional)
                 </span>
-                <input
-                  type="time"
-                  step={60}
+                <PickupScheduleTimeSelect
                   value={createDraft.timeEnd}
-                  onChange={(e) =>
-                    setCreateDraft((d) => ({
-                      ...d,
-                      timeEnd: e.target.value,
-                    }))
+                  onChange={(timeEnd) =>
+                    setCreateDraft((d) => ({ ...d, timeEnd }))
                   }
                   className="mt-1 w-full min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-slate-900"
                 />
               </label>
             </div>
+            <p className="text-xs text-slate-500">{PICKUP_SCHEDULE_TIME_HINT}</p>
             <label className="block text-sm">
               <span className="text-xs font-medium text-slate-600">
                 Note (optional, max {CLIENT_PICKUP_REQUEST_NOTE_MAX_LENGTH})
@@ -654,21 +673,20 @@ export function ClientPickupRequestsSection({
                         }
                         className="mt-1 w-full min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-slate-900"
                       />
+                      <p className="mt-1 text-xs text-slate-500">
+                        {PICKUP_SCHEDULE_DATE_HINT}
+                      </p>
                     </label>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <label className="block text-sm">
                         <span className="text-xs font-medium text-slate-600">
                           Start time (optional)
                         </span>
-                        <input
-                          type="time"
-                          step={60}
+                        <PickupScheduleTimeSelect
                           value={editDraft.timeStart}
-                          onChange={(e) =>
+                          onChange={(timeStart) =>
                             setEditDraft((d) =>
-                              d
-                                ? { ...d, timeStart: e.target.value }
-                                : d
+                              d ? { ...d, timeStart } : d
                             )
                           }
                           className="mt-1 w-full min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-slate-900"
@@ -678,19 +696,20 @@ export function ClientPickupRequestsSection({
                         <span className="text-xs font-medium text-slate-600">
                           End time (optional)
                         </span>
-                        <input
-                          type="time"
-                          step={60}
+                        <PickupScheduleTimeSelect
                           value={editDraft.timeEnd}
-                          onChange={(e) =>
+                          onChange={(timeEnd) =>
                             setEditDraft((d) =>
-                              d ? { ...d, timeEnd: e.target.value } : d
+                              d ? { ...d, timeEnd } : d
                             )
                           }
                           className="mt-1 w-full min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-slate-900"
                         />
                       </label>
                     </div>
+                    <p className="text-xs text-slate-500">
+                      {PICKUP_SCHEDULE_TIME_HINT}
+                    </p>
                     <label className="block text-sm">
                       <span className="text-xs font-medium text-slate-600">
                         Note (max {CLIENT_PICKUP_REQUEST_NOTE_MAX_LENGTH})

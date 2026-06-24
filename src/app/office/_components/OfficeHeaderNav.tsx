@@ -8,7 +8,10 @@ import { OfficeNotificationBell } from "./OfficeNotificationBell";
 import { OfficeSettingsMenu } from "./OfficeSettingsMenu";
 
 function isJobsNavActive(pathname: string) {
-  return pathname.startsWith("/office/jobs");
+  return (
+    pathname.startsWith("/office/jobs") ||
+    pathname.startsWith("/office/job-bay-assignments")
+  );
 }
 
 function isSettingsNavActive(pathname: string) {

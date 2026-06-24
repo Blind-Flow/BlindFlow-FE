@@ -16,6 +16,12 @@ export const OFFICE_PICKUP_SIGNATURE_ERROR_CODES = {
   STORAGE_UNAVAILABLE: "STORAGE503",
   /** 저장소 호출 실패 등 */
   STORAGE_BAD_GATEWAY: "STORAGE502",
+  /** Handoff Docket bulk — (jobId, pickupId) 쌍 중복 */
+  HANDOFF_DOCKET_DUPLICATE_ITEM: "PICKUP409_BATCH_DUPLICATE_ITEM",
+  /** Handoff Docket — pickup 없음 또는 jobId 불일치 */
+  HANDOFF_DOCKET_PICKUP_NOT_FOUND: "PICKUP404",
+  /** Handoff Docket — job 없음 또는 삭제됨 */
+  HANDOFF_DOCKET_JOB_NOT_FOUND: "JOB404",
 } as const;
 
 export type OfficePickupSignatureErrorCode =

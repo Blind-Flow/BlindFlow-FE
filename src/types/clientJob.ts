@@ -1,5 +1,6 @@
 import type { ClientJobPhase } from "@/constants/clientJobPhase";
 import type { PageResponse } from "@/types/api";
+import type { PendingPickupRequest } from "@/types/pickupSchedule";
 
 // =============================================================================
 // 거래처 포털 `/client/jobs` DTO (백엔드 ClientJob* 응답과 대응)
@@ -38,6 +39,8 @@ export interface ClientJobSummary {
   step1SignedAt: string | null;
   /** clientPhase === shipped 일 때만 출고 시각 (ISO datetime), 그 외 null */
   shippedAt: string | null;
+  /** PROPOSED 픽업 일정 요청이 있을 때만 populated (BE 반영 전 optional) */
+  pendingPickupRequest?: PendingPickupRequest | null;
 }
 
 export type ClientJobListItem = ClientJobSummary;

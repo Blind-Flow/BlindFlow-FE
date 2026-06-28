@@ -42,6 +42,7 @@ export function itemDataValueForFieldKey(
 
 /**
  * Write under the template/schema key and drop other alias keys for the same role.
+ * Cleared cells are sent as "" so the API can remove stored values (omit = no change).
  * Keeps UI state on template keys; submit layer canonicalizes for the API.
  */
 export function applyItemDataFieldKeyUpdate(
@@ -65,9 +66,7 @@ export function applyItemDataFieldKeyUpdate(
   }
 
   const trimmed = nextValue.trim();
-  if (trimmed !== "") {
-    result[fieldKey] = nextValue;
-  }
+  result[fieldKey] = trimmed === "" ? "" : nextValue;
 
   return result;
 }

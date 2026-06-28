@@ -6,7 +6,9 @@ import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { getUser, updateUser } from "@/lib/api/users";
 import { getClients } from "@/lib/api/clients";
+import { clientsForUserSelect } from "@/lib/clients/clientSelectOptions";
 import { canAssignMasterOffice } from "@/lib/users/userFormRules";
+import { updateUserErrorMessage } from "@/lib/users/userAccountErrors";
 import type { Role } from "@/types/user";
 import type { ClientResponse } from "@/types/client";
 
@@ -54,7 +56,7 @@ export default function EditUserPage() {
         setIsMaster(user.isMaster);
         setPhone(user.phone ?? "");
         setAddress(user.address ?? "");
-        setClients(clientsRes.content);
+        setClients(clientsForUserSelect(clientsRes.content, user.clientId));
       })
       .catch((err) => {
         setError(err instanceof Error ? err.message : "Failed to load user.");
@@ -96,7 +98,7 @@ export default function EditUserPage() {
       updateUser(userId, body)
         .then(() => router.push("/office/users"))
         .catch((err) => {
-          setError(err instanceof Error ? err.message : "Update failed.");
+          setError(updateUserErrorMessage(err));
         })
         .finally(() => setSubmitting(false));
     },

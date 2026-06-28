@@ -180,7 +180,7 @@ export default function JobNewPage() {
   const loadCategories = useCallback(async () => {
     setError(null);
     try {
-      const list = await getCategoryList();
+      const list = await getCategoryList({ active: true });
       setCategories(list);
     } catch (err) {
       setError(
@@ -637,7 +637,7 @@ export default function JobNewPage() {
         }));
       sectionsDto.push({
         templateId: s.templateId,
-        sectionName: s.sectionName.trim() || undefined,
+        sectionName: s.sectionName.trim() || s.template.name,
         steps: sectionSteps,
         items: prepared.items.map((itemData) => ({ itemData })),
       });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, Pencil, Trash2, X } from "lucide-react";
 import {
   getCategoryList,
@@ -33,10 +33,16 @@ export function ManageCategoryModal({
     sortOrder: 0,
   });
   const [adding, setAdding] = useState(false);
+  const [reactivatingId, setReactivatingId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editForm, setEditForm] = useState<CategoryUpdateRequest>({});
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const sortedCategories = useMemo(
+    () => [...categories].sort((a, b) => a.sortOrder - b.sortOrder),
+    [categories]
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -147,6 +153,31 @@ export function ManageCategoryModal({
         setActionError(
           err instanceof Error ? err.message : "Failed to delete category."
         );
+      }
+    },
+    [onCategoriesChange]
+  );
+
+  const handleReactivateCategory = useCallback(
+    async (categoryId: number) => {
+      setReactivatingId(categoryId);
+      setActionError(null);
+      try {
+        const updated = await updateCategory(categoryId, { isActive: true });
+        let nextList: CategoryResponse[] = [];
+        setCategories((prev) => {
+          nextList = prev.map((c) =>
+            c.categoryId === categoryId ? updated : c
+          );
+          return nextList;
+        });
+        onCategoriesChange?.(nextList);
+      } catch (err) {
+        setActionError(
+          err instanceof Error ? err.message : "Failed to reactivate category."
+        );
+      } finally {
+        setReactivatingId(null);
       }
     },
     [onCategoriesChange]
@@ -279,7 +310,7 @@ export function ManageCategoryModal({
                     </tr>
                   </thead>
                   <tbody>
-                    {categories.length === 0 ? (
+                    {sortedCategories.length === 0 ? (
                       <tr>
                         <td
                           colSpan={6}
@@ -289,7 +320,7 @@ export function ManageCategoryModal({
                         </td>
                       </tr>
                     ) : (
-                      categories.map((c) => (
+                      sortedCategories.map((c) => (
                         <tr
                           key={c.categoryId}
                           className={`border-b border-slate-100 ${
@@ -374,26 +405,41 @@ export function ManageCategoryModal({
                                 )}
                               </td>
                               <td className="py-2 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() => startEdit(c)}
-                                  disabled={!c.isActive}
-                                  className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 disabled:opacity-40"
-                                  title="Edit"
-                                  aria-label="Edit"
-                                >
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteCategory(c.categoryId)}
-                                  disabled={!c.isActive}
-                                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
-                                  title="Disable"
-                                  aria-label="Disable"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                                {c.isActive ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => startEdit(c)}
+                                      disabled={editingId !== null || reactivatingId !== null}
+                                      className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 disabled:opacity-40"
+                                      title="Edit"
+                                      aria-label="Edit"
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteCategory(c.categoryId)}
+                                      disabled={editingId !== null || reactivatingId !== null}
+                                      className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
+                                      title="Disable"
+                                      aria-label="Disable"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReactivateCategory(c.categoryId)}
+                                    disabled={reactivatingId === c.categoryId || editingId !== null}
+                                    className="text-sm text-[#0070ba] hover:underline disabled:opacity-50"
+                                  >
+                                    {reactivatingId === c.categoryId
+                                      ? "Reactivating…"
+                                      : "Reactivate"}
+                                  </button>
+                                )}
                               </td>
                             </>
                           )}

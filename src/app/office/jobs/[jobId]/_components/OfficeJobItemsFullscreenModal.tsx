@@ -85,7 +85,7 @@ export function OfficeJobItemsFullscreenModal({
             {sections.length > 1
               ? ` · ${sections.length} sections`
               : activeSection
-                ? ` · ${activeSection.sectionName} (#${activeSection.sectionId})`
+                ? ` · ${activeSection.sectionName?.trim() || "Section"}`
                 : ""}
           </p>
         </div>
@@ -120,7 +120,7 @@ export function OfficeJobItemsFullscreenModal({
                     : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                 }`}
               >
-                {section.sectionName} (#{section.sectionId})
+                {section.sectionName?.trim() || "Section"}
               </button>
             );
           })}

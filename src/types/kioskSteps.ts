@@ -78,6 +78,8 @@ export interface KioskStepSection {
 export interface KioskStepDetail {
   stepId: number;
   sectionId: number;
+  /** Section display name when provided by kiosk step detail API */
+  sectionName?: string | null;
   jobId: number;
   jobNo: string;
   orderNo: string | null;

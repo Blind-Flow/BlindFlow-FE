@@ -837,12 +837,7 @@ export default function JobEditPage() {
               if (colIndex < 0 || colIndex >= fieldKeysCount) return;
               const key = fieldKeys[colIndex];
               const nextValue = value.toString().trim();
-              if (nextValue === "") {
-                // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-                delete base[key];
-              } else {
-                base[key] = nextValue;
-              }
+              base[key] = nextValue === "" ? "" : nextValue;
             });
 
             next[item.itemId] = JSON.stringify(base, null, 2);
@@ -1288,7 +1283,7 @@ export default function JobEditPage() {
             (cs) => cs.sectionId === section.sectionId
           );
           const sectionLabel =
-            section.sectionName?.trim() || `Section #${section.sectionId}`;
+            section.sectionName?.trim() || "Section";
           const prepared = prepareSectionItemsForSubmit(
             parsedRows,
             isFabricCuttingSection,
@@ -2042,14 +2037,15 @@ export default function JobEditPage() {
                         }
                       >
                         <span
-                          className={
+                          className={`min-w-0 truncate ${
                             selectedClient || clientIdValue
                               ? "font-medium"
                               : "text-slate-400"
-                          }
+                          }`}
+                          title={selectedClient?.name}
                         >
                           {selectedClient
-                            ? `${selectedClient.code} — ${selectedClient.name}`
+                            ? selectedClient.code
                             : clientIdValue.trim() !== ""
                               ? `Client #${clientIdValue}`
                               : "Select client"}
@@ -2477,7 +2473,7 @@ export default function JobEditPage() {
                     className="rounded-lg border-2 border-slate-300 bg-slate-50/60 p-3"
                   >
                     <p className="mb-2 text-xs font-medium text-slate-700">
-                      Section: {section.sectionName} (#{section.sectionId})
+                      Section: {section.sectionName?.trim() || "Section"}
                     </p>
                     <OfficeJobSectionItemsTable section={section} />
                   </div>
@@ -2525,7 +2521,7 @@ export default function JobEditPage() {
                       className="rounded-lg border-2 border-slate-300 bg-slate-50/60 p-3"
                     >
                       <p className="mb-2 text-xs font-medium text-slate-700">
-                        Section: {section.sectionName} (#{section.sectionId})
+                        Section: {section.sectionName?.trim() || "Section"}
                       </p>
 
                       {/* 섹션 단위 아이템 테이블 (엑셀 형태) */}
@@ -2781,13 +2777,13 @@ export default function JobEditPage() {
                       />
                       {jobStepsSections.length === 1 && (
                         <p className="text-sm font-medium text-slate-700">
-                          {jobStepsSections[0].sectionName} (#{jobStepsSections[0].sectionId})
+                          {jobStepsSections[0].sectionName?.trim() || "Section"}
                         </p>
                       )}
                       {activeSection && !isTerminalJob && (
                         <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                           <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">
-                            Add step to {activeSection.sectionName} (#{activeSection.sectionId})
+                            Add step to {activeSection.sectionName?.trim() || "Section"}
                           </p>
                           <div className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_220px_auto]">
                             <input

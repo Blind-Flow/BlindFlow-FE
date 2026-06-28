@@ -3,10 +3,18 @@ import type {
   CategoryResponse,
   CategoryCreateRequest,
   CategoryUpdateRequest,
+  CategoryListParams,
 } from "@/types/category";
 import type { PageResponse } from "@/types/api";
 
 const BASE = "/office/categories";
+
+function buildCategoryListEndpoint(params?: CategoryListParams): string {
+  if (params?.active === undefined) return BASE;
+  const qs = new URLSearchParams();
+  qs.set("active", String(params.active));
+  return `${BASE}?${qs.toString()}`;
+}
 
 function normalizeCategoryList(
   data: CategoryResponse[] | PageResponse<CategoryResponse>
@@ -18,10 +26,12 @@ function normalizeCategoryList(
 /**
  * Office 카테고리 목록. 응답이 배열이거나 Spring Page(result.content)인 경우 모두 처리.
  */
-export async function getCategoryList(): Promise<CategoryResponse[]> {
+export async function getCategoryList(
+  params?: CategoryListParams
+): Promise<CategoryResponse[]> {
   const data = await officeFetcher<
     CategoryResponse[] | PageResponse<CategoryResponse>
-  >(BASE);
+  >(buildCategoryListEndpoint(params));
   return normalizeCategoryList(data);
 }
 

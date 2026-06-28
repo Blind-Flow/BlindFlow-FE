@@ -257,8 +257,8 @@ export function JobFilesPanel(props: JobFilesPanelProps) {
           {isEdit ? (
             <div className="border-t border-slate-200 bg-slate-50 px-2 py-2 text-[11px] leading-snug text-slate-600">
               <p>
-                Upload/delete is available here. Send or skip actions are handled in Invoice
-                Queue.
+                Upload/delete is available here. Mark invoiced and send actions are handled in
+                Invoice Queue.
               </p>
               <p className="mt-1">{INVOICE_UPLOAD_LIMITS_HINT} per upload.</p>
             </div>

@@ -1,3 +1,9 @@
+import {
+  AUTH_DEACTIVATED_CODE,
+  DeactivatedAccountError,
+  redirectClientLoginForDeactivatedAccount,
+  redirectOfficeLoginForDeactivatedAccount,
+} from '@/lib/auth/deactivatedAccount';
 import { clearAuthTokens, getRefreshToken, persistAuthTokens } from '@/lib/auth/tokens';
 
 const SUCCESS_CODE = 'COMMON200';
@@ -36,6 +42,11 @@ export async function refreshWithRefreshToken(
   }
 
   const result = data.result;
+  if (data.code === AUTH_DEACTIVATED_CODE) {
+    clearAuthTokens();
+    redirectOfficeLoginForDeactivatedAccount();
+    throw new DeactivatedAccountError(data.message ?? 'This account has been deactivated.');
+  }
   if (
     data.code === SUCCESS_CODE &&
     result?.accessToken &&

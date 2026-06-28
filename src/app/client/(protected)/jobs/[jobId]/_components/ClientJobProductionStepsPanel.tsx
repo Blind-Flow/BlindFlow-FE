@@ -12,12 +12,9 @@ function formatDateTimeLabel(iso: string | null | undefined): string {
   return iso.replace("T", " ").replace(/\.\d{3}Z?$/, "").slice(0, 19);
 }
 
-function sectionHeading(
-  sectionId: number,
-  sectionName: string | null
-): string {
+function sectionHeading(sectionName: string | null): string {
   if (sectionName != null && sectionName.trim() !== "") return sectionName;
-  return `Section ${sectionId}`;
+  return "Section";
 }
 
 function ClientProductionStepsSectionTabBar({
@@ -51,7 +48,7 @@ function ClientProductionStepsSectionTabBar({
                 : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
             }`}
           >
-            {sectionHeading(s.sectionId, s.sectionName)} (#{s.sectionId})
+            {sectionHeading(s.sectionName)}
           </button>
         );
       })}
@@ -158,11 +155,7 @@ export function ClientJobProductionStepsPanel({
               />
               {sections.length === 1 && activeSection != null ? (
                 <h3 className="mb-3 text-sm font-semibold text-slate-800">
-                  {sectionHeading(
-                    activeSection.sectionId,
-                    activeSection.sectionName
-                  )}{" "}
-                  (#{activeSection.sectionId})
+                  {sectionHeading(activeSection.sectionName)}
                 </h3>
               ) : null}
               {activeSection == null ? (

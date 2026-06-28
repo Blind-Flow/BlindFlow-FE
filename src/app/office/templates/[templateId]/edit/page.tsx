@@ -16,6 +16,7 @@ import {
   validateTemplateFieldsBeforeSave,
 } from "@/lib/cuttingPlan/templateFieldsForSave";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
+import { TemplateFieldsEditor } from "@/app/office/templates/_components/TemplateFieldsEditor";
 import type {
   TemplateDetailDto,
   UpdateTemplateRequest,
@@ -180,10 +181,10 @@ export default function EditTemplatePage() {
     setFields((prev) => prev.filter((_, i) => i !== fieldIndex));
   }, []);
 
-  const moveField = useCallback((fieldIndex: number, direction: "up" | "down") => {
+  const moveField = useCallback((fieldIndex: number, direction: "left" | "right") => {
     setFields((prev) => {
       const next = [...prev];
-      const target = direction === "up" ? fieldIndex - 1 : fieldIndex + 1;
+      const target = direction === "left" ? fieldIndex - 1 : fieldIndex + 1;
       if (target < 0 || target >= next.length) return prev;
       [next[fieldIndex], next[target]] = [next[target], next[fieldIndex]];
       return next;
@@ -395,7 +396,7 @@ export default function EditTemplatePage() {
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
           {/* 필드 (템플릿 레벨) */}
-          <section className="min-w-0 rounded-xl border-2 border-slate-300 bg-white p-4 shadow-sm">
+          <section className="min-w-0 rounded-xl border-2 border-slate-300 bg-white p-4 shadow-sm lg:col-span-2">
             <div className="mb-3 flex items-center justify-between gap-2">
               <h2 className="text-xs font-medium uppercase tracking-wide text-slate-500">
                 Fields
@@ -415,66 +416,16 @@ export default function EditTemplatePage() {
                 Add fields to define inputs for this template.
               </div>
             ) : (
-              <ul className="max-h-[min(480px,70vh)] space-y-2 overflow-y-auto pr-1">
-                {fields.map((field, fieldIndex) => (
-                  <li
-                    key={field.fieldId ?? `new-${fieldIndex}`}
-                    className="rounded-xl border border-slate-300 bg-white p-3 shadow-sm"
-                  >
-                  <div className="mb-2 flex items-center justify-end gap-1">
-                    <button
-                      type="button"
-                      onClick={() => moveField(fieldIndex, "up")}
-                      disabled={fieldIndex === 0}
-                      className="rounded p-1 text-slate-400 hover:text-slate-600 disabled:opacity-40"
-                      aria-label="Move field up"
-                    >
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => moveField(fieldIndex, "down")}
-                      disabled={fieldIndex === fields.length - 1}
-                      className="rounded p-1 text-slate-400 hover:text-slate-600 disabled:opacity-40"
-                      aria-label="Move field down"
-                    >
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeField(fieldIndex)}
-                      className="rounded p-1 text-slate-400 hover:text-red-600"
-                      aria-label="Remove field"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <div className="flex flex-col gap-2 md:flex-row md:items-center md:gap-3">
-                    <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-slate-200 px-1 text-[11px] font-medium text-slate-700 md:self-start">
-                      {fieldIndex + 1}
-                    </span>
-                    <input
-                      type="text"
-                      value={field.label}
-                      onChange={(e) =>
-                        updateField(fieldIndex, { label: e.target.value })
-                      }
-                      placeholder="Label"
-                      className="w-full flex-1 rounded border border-slate-300 px-2 py-1.5 text-sm"
-                    />
-                  </div>
-                  {(field.type === "SELECT" || field.type === "RADIO") && (
-                    <SelectOptionsEditor
-                      options={field.selectOptions ?? []}
-                      onChange={(opts) =>
-                        updateSelectOptions(fieldIndex, opts)
-                      }
-                    />
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
+              <TemplateFieldsEditor
+                fields={fields}
+                onRemoveField={removeField}
+                onMoveField={moveField}
+                onUpdateLabel={(fieldIndex, label) =>
+                  updateField(fieldIndex, { label })
+                }
+                onUpdateSelectOptions={updateSelectOptions}
+              />
+            )}
         </section>
 
         {/* 공정 (필드 없음) */}
@@ -620,67 +571,6 @@ export default function EditTemplatePage() {
           </Link>
         </div>
       </form>
-    </div>
-  );
-}
-
-function SelectOptionsEditor({
-  options,
-  onChange,
-}: {
-  options: SelectOption[];
-  onChange: (options: SelectOption[]) => void;
-}) {
-  const add = () => {
-    onChange([...options, { value: "", label: "" }]);
-  };
-  const remove = (index: number) => {
-    onChange(options.filter((_, i) => i !== index));
-  };
-  const update = (index: number, patch: Partial<SelectOption>) => {
-    onChange(
-      options.map((o, i) => (i === index ? { ...o, ...patch } : o))
-    );
-  };
-
-  return (
-    <div className="mt-2">
-      <span className="text-xs text-slate-500">Options</span>
-      <ul className="mt-1 space-y-1">
-        {options.map((opt, i) => (
-          <li key={i} className="flex items-center gap-2">
-            <input
-              type="text"
-              value={opt.value}
-              onChange={(e) => update(i, { value: e.target.value })}
-              placeholder="value"
-              className="flex-1 rounded border border-slate-300 px-2 py-1 text-sm"
-            />
-            <input
-              type="text"
-              value={opt.label}
-              onChange={(e) => update(i, { label: e.target.value })}
-              placeholder="label"
-              className="flex-1 rounded border border-slate-300 px-2 py-1 text-sm"
-            />
-            <button
-              type="button"
-              onClick={() => remove(i)}
-              className="rounded p-1 text-slate-400 hover:text-red-600"
-              aria-label="Remove"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          </li>
-        ))}
-      </ul>
-      <button
-        type="button"
-        onClick={add}
-        className="mt-1 text-xs text-[#0070ba] hover:underline"
-      >
-        + Add option
-      </button>
     </div>
   );
 }

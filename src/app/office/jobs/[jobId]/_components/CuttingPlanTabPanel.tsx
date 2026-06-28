@@ -244,7 +244,7 @@ export function CuttingPlanTabPanel({
       />
       {cuttingSections.length === 1 && activeSection && (
         <p className="mb-3 text-sm font-medium text-slate-700">
-          {activeSection.sectionName} (#{activeSection.sectionId})
+          {activeSection.sectionName?.trim() || "Section"}
         </p>
       )}
 

@@ -22,6 +22,8 @@ import type {
 
 import type { PageResponse } from '@/types/api';
 
+import { normalizeGetUsersParams } from '@/lib/users/listQuery';
+
 
 
 const BASE = '/office/users';
@@ -42,6 +44,14 @@ export interface GetUsersParams {
 
   role?: 'OFFICE' | 'WORKER' | 'CLIENT';
 
+  /** contains, ignore case */
+
+  fullName?: string;
+
+  /** contains, ignore case */
+
+  clientName?: string;
+
 }
 
 
@@ -52,19 +62,23 @@ export function getUsers(
 
 ): Promise<PageResponse<UserListResponse>> {
 
+  const normalized = normalizeGetUsersParams(params);
+
   const searchParams = new URLSearchParams();
 
-  if (params?.page != null) searchParams.set('page', String(params.page));
+  searchParams.set('page', String(normalized.page));
 
-  if (params?.size != null) searchParams.set('size', String(params.size));
+  searchParams.set('size', String(normalized.size));
 
-  if (params?.sort != null) searchParams.set('sort', params.sort);
+  searchParams.set('sort', normalized.sort);
 
-  if (params?.role != null) searchParams.set('role', params.role);
+  if (normalized.role != null) searchParams.set('role', normalized.role);
 
-  const query = searchParams.toString();
+  if (normalized.fullName != null) searchParams.set('fullName', normalized.fullName);
 
-  const url = query ? `${BASE}?${query}` : BASE;
+  if (normalized.clientName != null) searchParams.set('clientName', normalized.clientName);
+
+  const url = `${BASE}?${searchParams.toString()}`;
 
   return officeFetcher<PageResponse<UserListResponse>>(url);
 
@@ -121,6 +135,18 @@ export function updateUser(
 export function deleteUser(userId: number): Promise<void> {
 
   return officeFetcher<void>(`${BASE}/${userId}`, { method: 'DELETE' });
+
+}
+
+
+
+export function activateUser(userId: number): Promise<UserListResponse> {
+
+  return officeFetcher<UserListResponse>(`${BASE}/${userId}/activate`, {
+
+    method: 'PATCH',
+
+  });
 
 }
 

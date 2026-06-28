@@ -1,3 +1,4 @@
+import { handleOfficeDeactivatedSession } from '@/lib/auth/deactivatedAccount';
 import { getAccessToken, getRefreshToken } from '@/lib/auth/tokens';
 import { tryRefreshSession } from '@/lib/auth/refreshSession';
 
@@ -106,6 +107,8 @@ async function fetcherInternal(
     await runSingleFlightRefresh();
     return fetcherInternal(endpoint, options, true);
   }
+
+  handleOfficeDeactivatedSession(endpoint, body);
 
   return { status: response.status, body };
 }

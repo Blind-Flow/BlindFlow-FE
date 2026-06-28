@@ -7,6 +7,7 @@ import { ArrowLeft } from "lucide-react";
 import { registerUser } from "@/lib/api/users";
 import { getClients } from "@/lib/api/clients";
 import { canAssignMasterOffice } from "@/lib/users/userFormRules";
+import { registerUserErrorMessage } from "@/lib/users/userAccountErrors";
 import type { RegisterUserRequest, Role } from "@/types/user";
 import type { ClientResponse } from "@/types/client";
 
@@ -32,7 +33,7 @@ export default function NewUserPage() {
 
   useEffect(() => {
     getClients({ page: 0, size: 500 })
-      .then((res) => setClients(res.content))
+      .then((res) => setClients(res.content.filter((c) => c.isActive)))
       .catch(() => setClients([]))
       .finally(() => setClientsLoading(false));
   }, []);
@@ -72,7 +73,7 @@ export default function NewUserPage() {
       registerUser(body)
         .then(() => router.push("/office/users"))
         .catch((err) => {
-          setError(err instanceof Error ? err.message : "Registration failed.");
+          setError(registerUserErrorMessage(err));
         })
         .finally(() => setSubmitting(false));
     },

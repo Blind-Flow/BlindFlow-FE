@@ -10,6 +10,7 @@ import {
 import { formatKioskWsNotificationCopy } from "@/lib/notifications/kioskWsNotificationCopy";
 import {
   isKioskActivelyWorking,
+  isKioskWorkSessionOpen,
   stepIdFromKioskPathname,
   type KioskStepWorkSnapshot,
 } from "@/lib/notifications/kioskStepWorkContext";
@@ -74,7 +75,7 @@ export function resolveKioskWsUx(
   switch (event.eventType) {
     case "JOB_STATUS_CHANGED":
       if (
-        activelyWorking &&
+        isKioskWorkSessionOpen(ctx.workSnapshot) &&
         isOnSameJobStepDetail(event, ctx) &&
         toJobStatus != null &&
         KIOSK_WS_JOB_BLOCKING_TO_STATUS.has(toJobStatus)

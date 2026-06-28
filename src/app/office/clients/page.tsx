@@ -14,10 +14,11 @@ import {
   ChevronDown,
   ChevronsUpDown,
 } from "lucide-react";
-import { getClients, deleteClient } from "@/lib/api/clients";
+import { getClients, deleteClient, activateClient } from "@/lib/api/clients";
+import { CLIENTS_PAGE_SIZE } from "@/lib/clients/listQuery";
+import { activateClientErrorMessage } from "@/lib/users/userAccountErrors";
 import type { ClientResponse, ClientType } from "@/types/client";
 
-const PAGE_SIZE = 20;
 type SortDir = "asc" | "desc";
 
 const TYPE_LABEL: Record<ClientType, string> = {
@@ -54,6 +55,8 @@ export default function ClientsListPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [activatingId, setActivatingId] = useState<number | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [debouncedSearch, setDebouncedSearch] = useState("");
 
   useEffect(() => {
@@ -73,7 +76,7 @@ export default function ClientsListPage() {
     setError(null);
     getClients({
       page,
-      size: PAGE_SIZE,
+      size: CLIENTS_PAGE_SIZE,
       sort: sortParam,
       ...(debouncedSearch !== "" ? { keyword: debouncedSearch } : {}),
     })
@@ -99,7 +102,7 @@ export default function ClientsListPage() {
   }, [page, sortParam, debouncedSearch]);
 
   const handleDelete = (client: ClientResponse) => {
-    if (!confirm(`Deactivate (delete) client "${client.name}"?`)) return;
+    if (!confirm(`Deactivate client "${client.name}"?`)) return;
     setDeletingId(client.clientId);
     deleteClient(client.clientId)
       .then(() => fetchList())
@@ -107,6 +110,22 @@ export default function ClientsListPage() {
         alert(err instanceof Error ? err.message : "Delete failed.");
       })
       .finally(() => setDeletingId(null));
+  };
+
+  const handleActivate = (client: ClientResponse) => {
+    if (!confirm(`Activate client "${client.name}"?`)) return;
+    setActivatingId(client.clientId);
+    setSuccessMessage(null);
+    activateClient(client.clientId)
+      .then(() => {
+        setSuccessMessage("Client activated.");
+        setTimeout(() => setSuccessMessage(null), 3000);
+        fetchList();
+      })
+      .catch((err) => {
+        alert(activateClientErrorMessage(err));
+      })
+      .finally(() => setActivatingId(null));
   };
 
   if (loading && !data) {
@@ -204,6 +223,12 @@ export default function ClientsListPage() {
         </div>
       </div>
 
+      {successMessage && (
+        <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          {successMessage}
+        </div>
+      )}
+
       {!loading && content.length === 0 && !hasActiveSearch ? (
         <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-12 text-center">
           <Building2 className="mx-auto h-12 w-12 text-slate-400" />
@@ -249,10 +274,12 @@ export default function ClientsListPage() {
                 {content.map((c, i) => (
                   <tr
                     key={c.clientId}
-                    className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50"
+                    className={`border-b border-slate-200 last:border-b-0 hover:bg-slate-50 ${
+                      !c.isActive ? "bg-slate-50/80 text-slate-600" : ""
+                    }`}
                   >
                     <td className="w-10 px-2 py-3 text-center text-xs text-slate-500">
-                      {page * PAGE_SIZE + i + 1}
+                      {(data?.number ?? 0) * (data?.size ?? CLIENTS_PAGE_SIZE) + i + 1}
                     </td>
                     <td className="px-4 py-3 font-medium text-slate-900">{c.code}</td>
                     <td className="px-4 py-3 text-slate-900">{c.name}</td>
@@ -275,24 +302,37 @@ export default function ClientsListPage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">
-                        <Link
-                          href={`/office/clients/${c.clientId}/edit`}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0070ba]"
-                          title="Edit"
-                        >
-                          <Pencil className="h-4 w-4" />
-                          <span className="sr-only sm:not-sr-only">Edit</span>
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(c)}
-                          disabled={deletingId === c.clientId}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
-                          title="Deactivate"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                          <span className="sr-only sm:not-sr-only">Deactivate</span>
-                        </button>
+                        {c.isActive ? (
+                          <>
+                            <Link
+                              href={`/office/clients/${c.clientId}/edit`}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0070ba]"
+                              title="Edit"
+                            >
+                              <Pencil className="h-4 w-4" />
+                              <span className="sr-only sm:not-sr-only">Edit</span>
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(c)}
+                              disabled={deletingId === c.clientId}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                              title="Deactivate"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                              <span className="sr-only sm:not-sr-only">Deactivate</span>
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleActivate(c)}
+                            disabled={activatingId === c.clientId}
+                            className="rounded-md px-2 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                          >
+                            {activatingId === c.clientId ? "…" : "Activate"}
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

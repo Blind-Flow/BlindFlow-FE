@@ -12,6 +12,7 @@ export interface UserListResponse {
   phone?: string;
   role: Role;
   clientId?: number;
+  clientName?: string;
   isMaster: boolean;
   isActive: boolean;
   address?: string;

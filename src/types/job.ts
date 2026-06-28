@@ -481,8 +481,7 @@ export interface JobInvoiceSendMailRequest {
   items: JobInvoiceSendMailItem[];
   subject: string;
   bodyHtml: string;
-  recipientUserId?: number;
-  recipientEmail?: string;
+  recipientUserId: number;
 }
 
 /** POST /office/jobs/invoice/send-mail — BaseResponse.result */

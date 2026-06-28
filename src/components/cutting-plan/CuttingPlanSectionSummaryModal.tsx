@@ -182,7 +182,7 @@ export function CuttingPlanSectionSummaryModal({
 
   if (!open) return null;
 
-  const title = `${section.sectionName?.trim() || `Section #${section.sectionId}`} · Cutting plan`;
+  const title = `${section.sectionName?.trim() || "Section"} · Cutting plan`;
 
   return (
     <div

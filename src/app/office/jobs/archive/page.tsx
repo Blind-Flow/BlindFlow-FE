@@ -219,7 +219,7 @@ function OfficeJobsArchivePageContent() {
   }, [deleteFeedback]);
 
   useEffect(() => {
-    getCategoryList()
+    getCategoryList({ active: true })
       .then((list) => setCategoryOptions(activeCategoriesSorted(list)))
       .catch(() => setCategoryOptions([]));
   }, []);

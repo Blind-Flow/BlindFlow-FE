@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -15,14 +15,19 @@ import {
   ChevronDown,
   ChevronsUpDown,
 } from "lucide-react";
-import { getUsers, deleteUser, resetPassword } from "@/lib/api/users";
-import { getClients } from "@/lib/api/clients";
+import { getUsers, deleteUser, resetPassword, activateUser } from "@/lib/api/users";
+import { getOfficeUserIdFromToken } from "@/lib/auth/jwtPayload";
+import {
+  USERS_PAGE_SIZE,
+  buildUsersSortParam,
+  type UsersSortField,
+  type UsersSortDir,
+} from "@/lib/users/listQuery";
+import {
+  activateUserErrorMessage,
+  usersListErrorMessage,
+} from "@/lib/users/userAccountErrors";
 import type { UserListResponse, Role } from "@/types/user";
-import type { ClientResponse } from "@/types/client";
-
-const PAGE_SIZE = 20;
-const CLIENT_LIST_SIZE = 500;
-type SortDir = "asc" | "desc";
 
 const ROLE_LABEL: Record<Role, string> = {
   OFFICE: "Office",
@@ -39,10 +44,13 @@ const ROLE_FILTER_OPTIONS: { value: "" | Role; label: string }[] = [
 
 export default function UsersListPage() {
   const [page, setPage] = useState(0);
-  const [sortField, setSortField] = useState<"role" | "fullName" | "email">("role");
-  const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const [sortField, setSortField] = useState<UsersSortField>("fullName");
+  const [sortDir, setSortDir] = useState<UsersSortDir>("asc");
   const [roleFilter, setRoleFilter] = useState<Role | "">("");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [fullNameQuery, setFullNameQuery] = useState("");
+  const [clientNameQuery, setClientNameQuery] = useState("");
+  const [debouncedFullName, setDebouncedFullName] = useState("");
+  const [debouncedClientName, setDebouncedClientName] = useState("");
   const [data, setData] = useState<{
     content: UserListResponse[];
     totalPages: number;
@@ -52,28 +60,51 @@ export default function UsersListPage() {
     first: boolean;
     last: boolean;
   } | null>(null);
-  const [clientMap, setClientMap] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [activatingId, setActivatingId] = useState<number | null>(null);
   const [resettingId, setResettingId] = useState<number | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const sortParam = `${sortField},${sortDir}`;
-  const fetchList = () => {
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const next = fullNameQuery.trim();
+      setDebouncedFullName((prev) => {
+        if (prev !== next) setPage(0);
+        return next;
+      });
+    }, 350);
+    return () => clearTimeout(t);
+  }, [fullNameQuery]);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const next = clientNameQuery.trim();
+      setDebouncedClientName((prev) => {
+        if (prev !== next) setPage(0);
+        return next;
+      });
+    }, 350);
+    return () => clearTimeout(t);
+  }, [clientNameQuery]);
+
+  const sortParam = buildUsersSortParam(sortField, sortDir);
+  const hasActiveFilters =
+    debouncedFullName !== "" || debouncedClientName !== "" || roleFilter !== "";
+
+  const fetchList = useCallback(() => {
     setLoading(true);
     setError(null);
-    Promise.all([
-      getUsers({ page, size: PAGE_SIZE, sort: sortParam, role: roleFilter || undefined }),
-      getClients({ page: 0, size: CLIENT_LIST_SIZE }).then((res) => {
-        const map: Record<number, string> = {};
-        res.content.forEach((c: ClientResponse) => {
-          map[c.clientId] = c.name;
-        });
-        setClientMap(map);
-      }),
-    ])
-      .then(([usersRes]) => {
+    getUsers({
+      page,
+      size: USERS_PAGE_SIZE,
+      sort: sortParam,
+      role: roleFilter || undefined,
+      fullName: debouncedFullName || undefined,
+      clientName: debouncedClientName || undefined,
+    })
+      .then((usersRes) => {
         setData({
           content: usersRes.content,
           totalPages: usersRes.totalPages,
@@ -85,26 +116,22 @@ export default function UsersListPage() {
         });
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : "Failed to load list.");
+        setError(usersListErrorMessage(err));
       })
       .finally(() => setLoading(false));
-  };
+  }, [page, sortParam, roleFilter, debouncedFullName, debouncedClientName]);
 
   useEffect(() => {
     fetchList();
-  }, [page, sortParam, roleFilter]);
-
-  // Frontend filter: by staff name (fullName)
-  const filteredContent = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return data?.content ?? [];
-    return (data?.content ?? []).filter((u) =>
-      u.fullName.toLowerCase().includes(q)
-    );
-  }, [data?.content, searchQuery]);
+  }, [fetchList]);
 
   const handleDelete = (user: UserListResponse) => {
-    if (!confirm(`Deactivate (delete) user "${user.fullName}"?`)) return;
+    const currentUserId = getOfficeUserIdFromToken();
+    const isSelf = currentUserId != null && currentUserId === user.userId;
+    const message = isSelf
+      ? `Deactivate user "${user.fullName}"? This will deactivate your account. You will be signed out on your next action and will not be able to sign in again until reactivated.`
+      : `Deactivate user "${user.fullName}"?`;
+    if (!confirm(message)) return;
     setDeletingId(user.userId);
     deleteUser(user.userId)
       .then(() => {
@@ -114,6 +141,24 @@ export default function UsersListPage() {
         alert(err instanceof Error ? err.message : "Delete failed.");
       })
       .finally(() => setDeletingId(null));
+  };
+
+  const handleActivate = (user: UserListResponse) => {
+    if (!confirm(`Activate user "${user.fullName}"?`)) return;
+    setActivatingId(user.userId);
+    setSuccessMessage(null);
+    activateUser(user.userId)
+      .then(() => {
+        setSuccessMessage(
+          "Account activated. User can sign in with their existing password, or reset it from the list."
+        );
+        setTimeout(() => setSuccessMessage(null), 5000);
+        fetchList();
+      })
+      .catch((err) => {
+        alert(activateUserErrorMessage(err));
+      })
+      .finally(() => setActivatingId(null));
   };
 
   const handleResetPassword = (user: UserListResponse) => {
@@ -129,6 +174,23 @@ export default function UsersListPage() {
         alert(err instanceof Error ? err.message : "Password reset failed.");
       })
       .finally(() => setResettingId(null));
+  };
+
+  const handleSort = (field: UsersSortField) => {
+    if (sortField === field) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortField(field);
+      setSortDir("asc");
+    }
+    setPage(0);
+  };
+
+  const clearFilters = () => {
+    setFullNameQuery("");
+    setClientNameQuery("");
+    setRoleFilter("");
+    setPage(0);
   };
 
   if (loading && !data) {
@@ -154,21 +216,11 @@ export default function UsersListPage() {
   const start = data ? data.number * data.size + 1 : 0;
   const end = data ? Math.min((data.number + 1) * data.size, data.totalElements) : 0;
 
-  const handleSort = (field: "role" | "fullName" | "email") => {
-    if (sortField === field) {
-      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    } else {
-      setSortField(field);
-      setSortDir("asc");
-    }
-    setPage(0);
-  };
-
   const SortableTh = ({
     field,
     label,
   }: {
-    field: "role" | "fullName" | "email";
+    field: UsersSortField;
     label: string;
   }) => (
     <th className="px-4 py-3 font-medium text-slate-700">
@@ -203,16 +255,27 @@ export default function UsersListPage() {
             Total {totalElements}
           </p>
         </div>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-end">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
             <input
               type="search"
               placeholder="Search by name..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full min-w-[200px] rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba] sm:w-56"
+              value={fullNameQuery}
+              onChange={(e) => setFullNameQuery(e.target.value)}
+              className="w-full min-w-[160px] rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba] sm:w-44"
               aria-label="Search staff by name"
+            />
+          </div>
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
+            <input
+              type="search"
+              placeholder="Search by client..."
+              value={clientNameQuery}
+              onChange={(e) => setClientNameQuery(e.target.value)}
+              className="w-full min-w-[160px] rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba] sm:w-44"
+              aria-label="Search staff by client name"
             />
           </div>
           <select
@@ -246,7 +309,7 @@ export default function UsersListPage() {
         </div>
       )}
 
-      {content.length === 0 ? (
+      {!loading && content.length === 0 && !hasActiveFilters ? (
         <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-12 text-center">
           <Users className="mx-auto h-12 w-12 text-slate-400" />
           <p className="mt-3 font-medium text-slate-700">No staff yet</p>
@@ -259,17 +322,19 @@ export default function UsersListPage() {
             Add staff
           </Link>
         </div>
-      ) : filteredContent.length === 0 ? (
+      ) : !loading && content.length === 0 && hasActiveFilters ? (
         <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-12 text-center">
           <Search className="mx-auto h-12 w-12 text-slate-400" />
-          <p className="mt-3 font-medium text-slate-700">No staff match your search</p>
-          <p className="mt-1 text-sm text-slate-500">Try a different name or clear the search.</p>
+          <p className="mt-3 font-medium text-slate-700">No staff match your filters</p>
+          <p className="mt-1 text-sm text-slate-500">
+            Try different name, client, or role filters.
+          </p>
           <button
             type="button"
-            onClick={() => setSearchQuery("")}
+            onClick={clearFilters}
             className="mt-4 text-sm font-medium text-[#0070ba] hover:underline"
           >
-            Clear search
+            Clear filters
           </button>
         </div>
       ) : (
@@ -279,24 +344,26 @@ export default function UsersListPage() {
               <thead className="bg-slate-50/80">
                 <tr className="border-b border-slate-300">
                   <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">#</th>
-                  <SortableTh field="email" label="Email" />
+                  <th className="px-4 py-3 font-medium text-slate-700">Email</th>
                   <SortableTh field="fullName" label="Name" />
                   <th className="px-4 py-3 font-medium text-slate-700">Phone</th>
                   <SortableTh field="role" label="Role" />
-                  <th className="px-4 py-3 font-medium text-slate-700">Client</th>
+                  <SortableTh field="clientName" label="Client" />
                   <th className="px-4 py-3 font-medium text-slate-700">Master</th>
                   <th className="px-4 py-3 font-medium text-slate-700">Status</th>
                   <th className="w-0 px-4 py-3" aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
-                {filteredContent.map((u, i) => (
+                {content.map((u, i) => (
                   <tr
                     key={u.userId}
-                    className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50"
+                    className={`border-b border-slate-200 last:border-b-0 hover:bg-slate-50 ${
+                      !u.isActive ? "bg-slate-50/80 text-slate-600" : ""
+                    }`}
                   >
                     <td className="w-10 px-2 py-3 text-center text-xs text-slate-500">
-                      {page * PAGE_SIZE + i + 1}
+                      {(data?.number ?? 0) * (data?.size ?? USERS_PAGE_SIZE) + i + 1}
                     </td>
                     <td className="px-4 py-3 font-medium text-slate-900">{u.email}</td>
                     <td className="px-4 py-3 text-slate-900">{u.fullName}</td>
@@ -305,7 +372,7 @@ export default function UsersListPage() {
                       {ROLE_LABEL[u.role]}
                     </td>
                     <td className="px-4 py-3 text-slate-600">
-                      {u.clientId != null ? (clientMap[u.clientId] ?? `#${u.clientId}`) : "—"}
+                      {u.clientName ?? (u.clientId != null ? `#${u.clientId}` : "—")}
                     </td>
                     <td className="px-4 py-3">
                       {u.isMaster ? (
@@ -327,34 +394,47 @@ export default function UsersListPage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">
-                        <Link
-                          href={`/office/users/${u.userId}/edit`}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0070ba]"
-                          title="Edit"
-                        >
-                          <Pencil className="h-4 w-4" />
-                          <span className="sr-only sm:not-sr-only">Edit</span>
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => handleResetPassword(u)}
-                          disabled={resettingId === u.userId}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0070ba] disabled:opacity-50"
-                          title="Reset PW"
-                        >
-                          <KeyRound className="h-4 w-4" />
-                          <span className="sr-only sm:not-sr-only">Reset PW</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(u)}
-                          disabled={deletingId === u.userId}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
-                          title="Deactivate"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                          <span className="sr-only sm:not-sr-only">Deactivate</span>
-                        </button>
+                        {u.isActive ? (
+                          <>
+                            <Link
+                              href={`/office/users/${u.userId}/edit`}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0070ba]"
+                              title="Edit"
+                            >
+                              <Pencil className="h-4 w-4" />
+                              <span className="sr-only sm:not-sr-only">Edit</span>
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => handleResetPassword(u)}
+                              disabled={resettingId === u.userId}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0070ba] disabled:opacity-50"
+                              title="Reset PW"
+                            >
+                              <KeyRound className="h-4 w-4" />
+                              <span className="sr-only sm:not-sr-only">Reset PW</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(u)}
+                              disabled={deletingId === u.userId}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                              title="Deactivate"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                              <span className="sr-only sm:not-sr-only">Deactivate</span>
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleActivate(u)}
+                            disabled={activatingId === u.userId}
+                            className="rounded-md px-2 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                          >
+                            {activatingId === u.userId ? "…" : "Activate"}
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

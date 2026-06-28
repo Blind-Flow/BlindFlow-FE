@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { parseSafeClientReturnUrl } from "@/lib/client/clientPortalUrl";
 import { getClientAccessToken } from "@/lib/auth/clientTokens";
 
 type GuardState = "checking" | "authed";
@@ -11,15 +12,23 @@ type GuardState = "checking" | "authed";
  */
 export function ClientAuthGuard({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [state, setState] = useState<GuardState>("checking");
 
   useEffect(() => {
     if (!getClientAccessToken()) {
-      router.replace("/client/login");
+      const query = searchParams.toString();
+      const returnPath = `${pathname}${query ? `?${query}` : ""}`;
+      const safeReturn = parseSafeClientReturnUrl(returnPath);
+      const loginUrl = safeReturn
+        ? `/client/login?returnUrl=${encodeURIComponent(safeReturn)}`
+        : "/client/login";
+      router.replace(loginUrl);
       return;
     }
     setState("authed");
-  }, [router]);
+  }, [pathname, router, searchParams]);
 
   if (state !== "authed") {
     return (

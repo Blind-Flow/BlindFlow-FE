@@ -1,3 +1,4 @@
+import { handleClientDeactivatedSession } from "@/lib/auth/deactivatedAccount";
 import { getClientAccessToken, getClientRefreshToken } from "@/lib/auth/clientTokens";
 import { tryRefreshClientSession } from "@/lib/auth/refreshClientSession";
 import type { FetchWithHttpStatusResult } from "@/lib/api";
@@ -102,6 +103,8 @@ async function fetchClientInternal(
     await runSingleFlightClientRefresh();
     return fetchClientInternal(endpoint, options, true);
   }
+
+  handleClientDeactivatedSession(endpoint, body);
 
   return { status: response.status, body };
 }

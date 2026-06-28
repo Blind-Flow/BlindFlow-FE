@@ -80,7 +80,7 @@ export function JobStepsSectionTabBar({
                 : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
             }`}
           >
-            {s.sectionName?.trim() ? s.sectionName.trim() : "Section"} (#{s.sectionId})
+            {s.sectionName?.trim() ? s.sectionName.trim() : "Section"}
           </button>
         );
       })}

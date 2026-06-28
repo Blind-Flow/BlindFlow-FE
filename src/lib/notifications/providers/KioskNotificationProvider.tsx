@@ -41,7 +41,6 @@ import {
 import { useKioskBlocking } from "@/lib/notifications/kioskBlockingContext";
 import {
   useKioskStepWork,
-  type KioskStepWorkSnapshot,
 } from "@/lib/notifications/kioskStepWorkContext";
 import {
   blockingStepIdForEvent,
@@ -76,7 +75,7 @@ export function useKioskNotifications(): KioskNotificationContextValue {
 export function KioskNotificationProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "";
   const { pushToast } = useToast();
-  const { snapshot: workSnapshot, closeWorkModals } = useKioskStepWork();
+  const { snapshotRef: workSnapshotRef, closeWorkModals } = useKioskStepWork();
   const { setBlocking, clearBlocking } = useKioskBlocking();
   const [unreadCount, setUnreadCount] = useState(0);
   const [unreadLoading, setUnreadLoading] = useState(false);
@@ -92,7 +91,6 @@ export function KioskNotificationProvider({ children }: { children: ReactNode })
   const pushToastRef = useRef(pushToast);
   const pathnameRef = useRef(pathname);
   const workstationIdRef = useRef(workstationId);
-  const workSnapshotRef = useRef<KioskStepWorkSnapshot | null>(workSnapshot);
   const setBlockingRef = useRef(setBlocking);
   const clearBlockingRef = useRef(clearBlocking);
   const closeWorkModalsRef = useRef(closeWorkModals);
@@ -103,7 +101,6 @@ export function KioskNotificationProvider({ children }: { children: ReactNode })
   closeWorkModalsRef.current = closeWorkModals;
   pathnameRef.current = pathname;
   workstationIdRef.current = workstationId;
-  workSnapshotRef.current = workSnapshot;
 
   const refreshUnread = useCallback(async () => {
     if (!hasKioskCredentials()) {

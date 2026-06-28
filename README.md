@@ -126,11 +126,13 @@ Create a `.env.local` file at the project root:
 
 ```env
 NEXT_PUBLIC_API_URL=http://localhost:8080
+NEXT_PUBLIC_CLIENT_PORTAL_URL=http://localhost:3000/client
 ```
 
 | Variable | Description |
 |----------|-------------|
 | `NEXT_PUBLIC_API_URL` | Backend REST API base URL (WebSocket URL is derived from this value) |
+| `NEXT_PUBLIC_CLIENT_PORTAL_URL` | Client portal base URL for invoice email deep links and CTA (match backend `app.portals.client`) |
 
 ### Install & Run
 

@@ -45,9 +45,9 @@ export function ClientJobListRow({
     <>
       <div className="flex items-center justify-between gap-2">
         <p className="min-w-0 truncate text-sm font-semibold text-slate-900">
-          <span>{job.jobNo}</span>
+          <span>{job.orderNo}</span>
           <span className="font-normal text-slate-400"> · </span>
-          <span className="font-medium text-slate-600">{job.orderNo}</span>
+          <span className="font-medium text-slate-600">{job.jobNo}</span>
         </p>
         <div className="flex shrink-0 items-center gap-1">
           <span

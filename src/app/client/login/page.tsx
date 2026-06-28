@@ -1,19 +1,26 @@
 "use client";
 
-import { useEffect, useState, FormEvent } from "react";
-import { useRouter } from "next/navigation";
-import { postAuthLogin } from "@/lib/api/auth";
+import { Suspense, useEffect, useState, FormEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";import { postAuthLogin } from "@/lib/api/auth";
+import { parseSafeClientReturnUrl } from "@/lib/client/clientPortalUrl";
+import { LOGIN_DEACTIVATED_QUERY } from "@/lib/auth/deactivatedAccount";
 import { getClientAccessToken, persistClientAuthTokens } from "@/lib/auth/clientTokens";
 import { LoginExitOverlay } from "@/components/auth/LoginExitOverlay";
 import { LoginSplash } from "@/components/auth/LoginSplash";
 
 const CLIENT_SPLASH_KEY = "blindflow-client-login-intro-dismissed";
 const EXIT_TRANSITION_MS = 650;
+const DEACTIVATED_BANNER =
+  "Your account has been deactivated. Contact an administrator to reactivate it.";
 
 type LoginPhase = "splash" | "login" | "exiting";
 
-export default function ClientLoginPage() {
+function ClientLoginPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const deactivatedRedirect =
+    searchParams.get("reason") === LOGIN_DEACTIVATED_QUERY;
+  const returnUrl = parseSafeClientReturnUrl(searchParams.get("returnUrl"));
   const [phase, setPhase] = useState<LoginPhase | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -23,15 +30,15 @@ export default function ClientLoginPage() {
 
   useEffect(() => {
     if (getClientAccessToken()) {
-      router.replace("/client/jobs");
+      router.replace(returnUrl ?? "/client/jobs");
       return;
     }
-    if (sessionStorage.getItem(CLIENT_SPLASH_KEY)) {
+    if (deactivatedRedirect || sessionStorage.getItem(CLIENT_SPLASH_KEY)) {
       setPhase("login");
     } else {
       setPhase("splash");
     }
-  }, [router]);
+  }, [router, deactivatedRedirect, returnUrl]);
 
   const handleSplashContinue = () => {
     sessionStorage.setItem(CLIENT_SPLASH_KEY, "1");
@@ -50,7 +57,7 @@ export default function ClientLoginPage() {
       persistClientAuthTokens(result);
       setPhase("exiting");
       window.setTimeout(() => {
-        router.replace("/client/jobs");
+        router.replace(returnUrl ?? "/client/jobs");
       }, EXIT_TRANSITION_MS);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sign-in failed.");
@@ -105,6 +112,15 @@ export default function ClientLoginPage() {
           className="flex flex-col gap-4"
           autoComplete="on"
         >
+          {deactivatedRedirect ? (
+            <p
+              className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+              role="status"
+            >
+              {DEACTIVATED_BANNER}
+            </p>
+          ) : null}
+
           <input
             id="client-login-email"
             type="text"
@@ -152,5 +168,17 @@ export default function ClientLoginPage() {
         </p>
       </div>
     </main>
+  );
+}
+
+export default function ClientLoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-dvh min-h-screen bg-[#FFFFFF]" aria-busy="true" />
+      }
+    >
+      <ClientLoginPageContent />
+    </Suspense>
   );
 }

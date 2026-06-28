@@ -26,6 +26,7 @@ import {
   Upload,
   X,
   Check,
+  Mail,
 } from "lucide-react";
 import {
   BtnBold,
@@ -49,7 +50,6 @@ import {
   markJobsInvoiceBatch,
   rejectJobReview,
   sendJobInvoicesMail,
-  skipJobInvoice,
   uploadJobInvoiceDocuments,
 } from "@/lib/api/jobs";
 import { OfficeApiError } from "@/lib/api/office";
@@ -65,6 +65,7 @@ import {
   INVOICE_MAIL_SUBJECT_MAX,
   buildInvoiceMailBodyHtml,
   buildInvoiceMailSubject,
+  type InvoiceMailJobDraft,
   validateInvoiceMailBodyHtml,
   validateInvoiceMailSubject,
 } from "@/lib/office/invoiceMailTemplate";
@@ -125,7 +126,6 @@ import {
 } from "@/app/office/pickup-requests/_components/officePickupBulkReviewTypes";
 import {
   PICKUP_BATCH_MAX_ITEMS,
-  isPickupBatchSelectionAtLimit,
 } from "@/lib/pickup/pickupBatchError";
 
 const PAGE_SIZE = 20;
@@ -137,6 +137,8 @@ const INVOICE_MARK_CONFLICT_CODE = "JOB409_BATCH_INVOICE_MARK";
 /** 인보이스 메일: 선택 Job이 서로 다른 고객사일 때(백엔드 JOB403_INVOICE_MAIL_CLIENT 대응) */
 const INVOICE_MAIL_CLIENT_MISMATCH_MESSAGE =
   "Invoice email can only be sent for jobs belonging to the same client. Select jobs for one client only.";
+const INVOICE_MAIL_NO_DOCUMENTS_MESSAGE =
+  "Upload at least one invoice document before sending email.";
 
 type PendingInvoiceMailGroup = {
   clientId: number;
@@ -144,6 +146,10 @@ type PendingInvoiceMailGroup = {
   jobs: JobSummaryResponse[];
   expectedUpdatedAtByJobId: Record<number, string>;
 };
+
+function invoiceMailOrderNo(job: JobSummaryResponse): string {
+  return (job.orderNo ?? "").trim();
+}
 
 function buildPendingInvoiceMailGroups(
   jobs: JobSummaryResponse[],
@@ -224,8 +230,9 @@ function sanitizeInvoiceBodyHtml(html: string): string {
         "a",
         "span",
         "div",
+        "img",
       ],
-      ALLOWED_ATTR: ["href", "target", "rel"],
+      ALLOWED_ATTR: ["href", "target", "rel", "src", "alt", "width", "style"],
     })
     .trim();
 }
@@ -278,10 +285,6 @@ function OfficeJobsListPageContent() {
   const [selectedJobIds, setSelectedJobIds] = useState<number[]>([]);
   const [isBatchApproving, setIsBatchApproving] = useState(false);
   const [isBatchMarkingInvoiced, setIsBatchMarkingInvoiced] = useState(false);
-  const [skipTargetJob, setSkipTargetJob] = useState<JobSummaryResponse | null>(null);
-  const [skipReasonType, setSkipReasonType] = useState("");
-  const [skipReasonDetail, setSkipReasonDetail] = useState("");
-  const [isSkipSubmitting, setIsSkipSubmitting] = useState(false);
   const [sendTargetJobs, setSendTargetJobs] = useState<JobSummaryResponse[]>([]);
   const [sendInvoiceByJobId, setSendInvoiceByJobId] = useState<
     Record<number, { documents: JobInvoiceDocumentItem[]; updatedAt: string }>
@@ -289,7 +292,6 @@ function OfficeJobsListPageContent() {
   /** mark-batch 직후 등 send-mail의 expectedUpdatedAt을 문서 API보다 우선할 때 */
   const [sendMailExpectedUpdatedAtOverrideByJobId, setSendMailExpectedUpdatedAtOverrideByJobId] =
     useState<Record<number, string> | null>(null);
-  const [sendInvoiceDocsLoading, setSendInvoiceDocsLoading] = useState(false);
   /** mark-batch 성공 후 고객사별로 메일 compose 배너를 표시 */
   const [pendingInvoiceMailGroups, setPendingInvoiceMailGroups] = useState<
     PendingInvoiceMailGroup[]
@@ -298,17 +300,13 @@ function OfficeJobsListPageContent() {
   const [pendingMailComposeClientId, setPendingMailComposeClientId] = useState<
     number | null
   >(null);
-  const [sendRecipientMode, setSendRecipientMode] = useState<"user" | "email">("user");
   const [sendRecipientUserId, setSendRecipientUserId] = useState("");
-  const [sendRecipientEmail, setSendRecipientEmail] = useState("");
   const [sendSubject, setSendSubject] = useState("");
   const [sendBodyHtml, setSendBodyHtml] = useState("");
-  const [uploadingInvoiceDocs, setUploadingInvoiceDocs] = useState(false);
-  const [deletingInvoiceDocumentId, setDeletingInvoiceDocumentId] = useState<number | null>(null);
   const [sendRecipientOptions, setSendRecipientOptions] = useState<UserListResponse[]>([]);
   const [sendRecipientLoading, setSendRecipientLoading] = useState(false);
   const [isSendSubmitting, setIsSendSubmitting] = useState(false);
-  const sendFilesInputRef = useRef<HTMLInputElement>(null);
+  const [isSendModalOpening, setIsSendModalOpening] = useState(false);
   const [invoiceUploadModalJob, setInvoiceUploadModalJob] =
     useState<JobSummaryResponse | null>(null);
   const [invoiceUploadDocuments, setInvoiceUploadDocuments] = useState<
@@ -333,9 +331,6 @@ function OfficeJobsListPageContent() {
   const [pickupPanelInitialRequestId, setPickupPanelInitialRequestId] = useState<
     number | null
   >(null);
-  const [selectedBulkPickupItems, setSelectedBulkPickupItems] = useState<
-    Map<number, OfficePickupBulkReviewItemSnapshot>
-  >(() => new Map());
   const [pickupBulkReviewOpen, setPickupBulkReviewOpen] = useState(false);
   const [feedback, setFeedback] = useState<{
     tone: "success" | "error";
@@ -368,7 +363,9 @@ function OfficeJobsListPageContent() {
   const isPickupQueue = activeQueue === "pickup";
   const isReviewQueue = activeQueue === "review";
   const isInvoiceQueue = activeQueue === "invoice";
-  const isSelectableQueue = isReviewQueue || isInvoiceQueue;
+  const isInvoiceMailSelectableQueue = isPickupQueue;
+  const isSelectableQueue =
+    isReviewQueue || isInvoiceQueue || isInvoiceMailSelectableQueue;
   const isAllActiveQueue = activeQueue === "all_active";
   const isHandoffQueue = activeQueue === "handoff";
   const { pickupJobId, pickupRequestId } = useMemo(
@@ -439,7 +436,7 @@ function OfficeJobsListPageContent() {
   }, [invoiceUploadModalJob]);
 
   useEffect(() => {
-    getCategoryList()
+    getCategoryList({ active: true })
       .then((list) => setCategoryOptions(activeCategoriesSorted(list)))
       .catch(() => setCategoryOptions([]));
   }, []);
@@ -707,7 +704,6 @@ function OfficeJobsListPageContent() {
 
   useEffect(() => {
     if (!isPickupQueue) {
-      setSelectedBulkPickupItems(new Map());
       setPickupBulkReviewOpen(false);
     }
   }, [isPickupQueue]);
@@ -725,64 +721,22 @@ function OfficeJobsListPageContent() {
     ? isBatchApproving
     : isInvoiceQueue
       ? isBatchMarkingInvoiced
-      : false;
+      : isInvoiceMailSelectableQueue
+        ? isSendModalOpening || isSendSubmitting
+        : false;
 
-  const selectedBulkPickupList = useMemo(
-    () => Array.from(selectedBulkPickupItems.values()),
-    [selectedBulkPickupItems]
-  );
+  const selectedBulkPickupList = useMemo(() => {
+    if (!isPickupQueue) return [];
+    const items: OfficePickupBulkReviewItemSnapshot[] = [];
+    for (const job of selectedJobsOnPage) {
+      const snapshot = officePickupBulkSnapshotFromJobSummary(job);
+      if (snapshot) items.push(snapshot);
+    }
+    return items;
+  }, [isPickupQueue, selectedJobsOnPage]);
   const selectedBulkPickupCount = selectedBulkPickupList.length;
-  const pickupBulkSelectableOnPage = useMemo(
-    () => content.filter((job) => job.pendingPickupRequest != null),
-    [content]
-  );
-  const isAllPickupBulkSelectedOnPage =
-    isPickupQueue &&
-    pickupBulkSelectableOnPage.length > 0 &&
-    pickupBulkSelectableOnPage.every((job) =>
-      selectedBulkPickupItems.has(job.jobId)
-    );
-
-  const togglePickupBulkSelectOne = useCallback((job: JobSummaryResponse) => {
-    const snapshot = officePickupBulkSnapshotFromJobSummary(job);
-    if (!snapshot) return;
-    setSelectedBulkPickupItems((prev) => {
-      const next = new Map(prev);
-      if (next.has(job.jobId)) {
-        next.delete(job.jobId);
-        return next;
-      }
-      if (isPickupBatchSelectionAtLimit(next.size)) {
-        return prev;
-      }
-      next.set(job.jobId, snapshot);
-      return next;
-    });
-  }, []);
-
-  const togglePickupBulkSelectAllOnPage = useCallback(() => {
-    if (!isPickupQueue || pickupBulkSelectableOnPage.length === 0) return;
-    setSelectedBulkPickupItems((prev) => {
-      if (
-        pickupBulkSelectableOnPage.every((job) => prev.has(job.jobId))
-      ) {
-        const next = new Map(prev);
-        for (const job of pickupBulkSelectableOnPage) {
-          next.delete(job.jobId);
-        }
-        return next;
-      }
-      const next = new Map(prev);
-      for (const job of pickupBulkSelectableOnPage) {
-        if (next.size >= PICKUP_BATCH_MAX_ITEMS) break;
-        const snapshot = officePickupBulkSnapshotFromJobSummary(job);
-        if (snapshot && !next.has(job.jobId)) {
-          next.set(job.jobId, snapshot);
-        }
-      }
-      return next;
-    });
-  }, [isPickupQueue, pickupBulkSelectableOnPage]);
+  const pickupBulkReviewOverLimit =
+    selectedBulkPickupCount > PICKUP_BATCH_MAX_ITEMS;
 
   const parseFailedJobIds = (value: unknown): number[] => {
     if (!value || typeof value !== "object") return [];
@@ -963,14 +917,7 @@ function OfficeJobsListPageContent() {
     setFeedback(null);
   };
 
-  const openSkipModal = (job: JobSummaryResponse) => {
-    setSkipTargetJob(job);
-    setSkipReasonType("");
-    setSkipReasonDetail("");
-    setFeedback(null);
-  };
-
-  const openSendModalForJobs = (
+  const openSendModalForJobs = async (
     jobs: JobSummaryResponse[],
     options?: { expectedUpdatedAtByJobId?: Record<number, string> }
   ) => {
@@ -984,19 +931,69 @@ function OfficeJobsListPageContent() {
       });
       return;
     }
+
     const overrides = options?.expectedUpdatedAtByJobId;
     const overrideMap =
       overrides && Object.keys(overrides).length > 0 ? { ...overrides } : null;
-    setSendMailExpectedUpdatedAtOverrideByJobId(overrideMap);
-    setSendTargetJobs(unique);
-    setSendInvoiceByJobId({});
-    setSendRecipientMode("user");
-    setSendRecipientUserId("");
-    setSendRecipientEmail("");
-    const jobNos = unique.map((j) => j.jobNo);
-    setSendSubject(buildInvoiceMailSubject(jobNos));
-    setSendBodyHtml(buildInvoiceMailBodyHtml(jobNos));
+
+    setIsSendModalOpening(true);
     setFeedback(null);
+    try {
+      const rows = await Promise.all(
+        unique.map((job) =>
+          getJobInvoiceDocuments(job.jobId).then((res) => ({
+            jobId: job.jobId,
+            orderNo: invoiceMailOrderNo(job),
+            documents: res.documents ?? [],
+            updatedAt:
+              overrideMap?.[job.jobId]?.trim() || res.updatedAt?.trim() || "",
+          }))
+        )
+      );
+      const missingDocs = rows.filter((row) => row.documents.length === 0);
+      if (missingDocs.length > 0) {
+        setFeedback({
+          tone: "error",
+          message: `${INVOICE_MAIL_NO_DOCUMENTS_MESSAGE} (${missingDocs.map((r) => r.orderNo).join(", ")})`,
+        });
+        return;
+      }
+
+      const byJob: Record<
+        number,
+        { documents: JobInvoiceDocumentItem[]; updatedAt: string }
+      > = {};
+      for (const row of rows) {
+        byJob[row.jobId] = {
+          documents: row.documents,
+          updatedAt: row.updatedAt,
+        };
+      }
+
+      const mailJobs: InvoiceMailJobDraft[] = unique.map((job) => ({
+        jobId: job.jobId,
+        orderNo: invoiceMailOrderNo(job),
+        documents: byJob[job.jobId]?.documents ?? [],
+      }));
+
+      setSendMailExpectedUpdatedAtOverrideByJobId(overrideMap);
+      setSendInvoiceByJobId(byJob);
+      setSendTargetJobs(unique);
+      setSendRecipientUserId("");
+      setSendRecipientOptions([]);
+      setSendSubject(buildInvoiceMailSubject(unique.map((j) => invoiceMailOrderNo(j))));
+      setSendBodyHtml(buildInvoiceMailBodyHtml(mailJobs));
+    } catch (err) {
+      setFeedback({
+        tone: "error",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Failed to load invoice documents for email.",
+      });
+    } finally {
+      setIsSendModalOpening(false);
+    }
   };
 
   const dismissPendingInvoiceMailGroup = (clientId: number) => {
@@ -1007,9 +1004,32 @@ function OfficeJobsListPageContent() {
 
   const openPendingInvoiceMailModal = (group: PendingInvoiceMailGroup) => {
     setPendingMailComposeClientId(group.clientId);
-    openSendModalForJobs(group.jobs, {
+    void openSendModalForJobs(group.jobs, {
       expectedUpdatedAtByJobId: group.expectedUpdatedAtByJobId,
     });
+  };
+
+  const handleSendInvoiceEmailSelected = () => {
+    if (
+      !isInvoiceMailSelectableQueue ||
+      selectedJobsOnPage.length === 0 ||
+      isSendModalOpening ||
+      isSendSubmitting
+    ) {
+      return;
+    }
+    const uniqueJobs = Array.from(
+      new Map(selectedJobsOnPage.map((job) => [job.jobId, job])).values()
+    );
+    const clientIds = new Set(uniqueJobs.map((j) => j.clientId));
+    if (clientIds.size > 1) {
+      setFeedback({
+        tone: "error",
+        message: INVOICE_MAIL_CLIENT_MISMATCH_MESSAGE,
+      });
+      return;
+    }
+    void openSendModalForJobs(uniqueJobs);
   };
 
   const closeSendModal = () => {
@@ -1018,9 +1038,7 @@ function OfficeJobsListPageContent() {
     setSendTargetJobs([]);
     setSendInvoiceByJobId({});
     setSendMailExpectedUpdatedAtOverrideByJobId(null);
-    setSendRecipientMode("user");
     setSendRecipientUserId("");
-    setSendRecipientEmail("");
     setSendSubject("");
     setSendBodyHtml("");
     setSendRecipientOptions([]);
@@ -1031,13 +1049,6 @@ function OfficeJobsListPageContent() {
         prev.filter((group) => group.clientId !== composedClientId)
       );
     }
-  };
-
-  const closeSkipModal = () => {
-    if (isSkipSubmitting) return;
-    setSkipTargetJob(null);
-    setSkipReasonType("");
-    setSkipReasonDetail("");
   };
 
   const closeRejectModal = () => {
@@ -1078,54 +1089,6 @@ function OfficeJobsListPageContent() {
     }
   };
 
-  const handleSkipSubmit = async () => {
-    const target = skipTargetJob;
-    const reasonDetail = skipReasonDetail.trim();
-    const reasonType = skipReasonType.trim();
-    if (!target || !reasonDetail || isSkipSubmitting) return;
-    if (reasonDetail.length > 2000) {
-      setFeedback({
-        tone: "error",
-        message: "Reason detail must be at most 2000 characters.",
-      });
-      return;
-    }
-    if (reasonType.length > 20) {
-      setFeedback({
-        tone: "error",
-        message: "Reason type must be at most 20 characters.",
-      });
-      return;
-    }
-    setIsSkipSubmitting(true);
-    setFeedback(null);
-    try {
-      const expectedUpdatedAt = await resolveExpectedUpdatedAt(target);
-      await skipJobInvoice(target.jobId, {
-        reasonDetail,
-        reasonType: reasonType || undefined,
-        expectedUpdatedAt,
-      });
-      setFeedback({
-        tone: "success",
-        message: `Job #${target.jobId} skipped from invoice flow.`,
-      });
-      setSkipTargetJob(null);
-      setSkipReasonType("");
-      setSkipReasonDetail("");
-      setSelectedJobIds((prev) => prev.filter((id) => id !== target.jobId));
-      triggerReload();
-    } catch (err) {
-      setFeedback({
-        tone: "error",
-        message: err instanceof Error ? err.message : "Failed to skip invoice.",
-      });
-      triggerReload();
-    } finally {
-      setIsSkipSubmitting(false);
-    }
-  };
-
   useEffect(() => {
     const first = sendTargetJobs[0];
     if (!first) return;
@@ -1134,55 +1097,16 @@ function OfficeJobsListPageContent() {
       .then((res) => {
         const users = (res.content ?? []).filter((u) => u.isActive);
         setSendRecipientOptions(users);
-      })
-      .catch(() => setSendRecipientOptions([]))
-      .finally(() => setSendRecipientLoading(false));
-  }, [sendTargetJobs]);
-
-  useEffect(() => {
-    if (sendTargetJobs.length === 0) {
-      setSendInvoiceByJobId({});
-      setSendInvoiceDocsLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setSendInvoiceDocsLoading(true);
-    Promise.all(
-      sendTargetJobs.map((j) =>
-        getJobInvoiceDocuments(j.jobId).then((res) => ({
-          jobId: j.jobId,
-          documents: res.documents ?? [],
-          updatedAt: res.updatedAt?.trim() ?? "",
-        }))
-      )
-    )
-      .then((rows) => {
-        if (cancelled) return;
-        const byJob: Record<
-          number,
-          { documents: JobInvoiceDocumentItem[]; updatedAt: string }
-        > = {};
-        for (const r of rows) {
-          const override = sendMailExpectedUpdatedAtOverrideByJobId?.[r.jobId]?.trim();
-          byJob[r.jobId] = {
-            documents: r.documents,
-            updatedAt: override || r.updatedAt,
-          };
+        if (users.length > 0) {
+          setSendRecipientUserId(String(users[0].userId));
         }
-        setSendInvoiceByJobId(byJob);
       })
       .catch(() => {
-        if (cancelled) return;
-        setSendInvoiceByJobId({});
+        setSendRecipientOptions([]);
+        setSendRecipientUserId("");
       })
-      .finally(() => {
-        if (!cancelled) setSendInvoiceDocsLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [sendTargetJobs, sendMailExpectedUpdatedAtOverrideByJobId]);
+      .finally(() => setSendRecipientLoading(false));
+  }, [sendTargetJobs]);
 
   const clearSendMailExpectedOverrideForJob = (jobId: number) => {
     setSendMailExpectedUpdatedAtOverrideByJobId((prev) => {
@@ -1329,120 +1253,11 @@ function OfficeJobsListPageContent() {
     }
   };
 
-  const handleUploadSendDocuments = async (files: FileList | null) => {
-    const soleJob = sendTargetJobs.length === 1 ? sendTargetJobs[0] : null;
-    if (!soleJob || !files || uploadingInvoiceDocs) return;
-    const fileRows = Array.from(files);
-    const validationError = validateInvoiceUploadFiles(fileRows);
-    if (validationError) {
-      setFeedback({ tone: "error", message: validationError });
-      return;
-    }
-    setUploadingInvoiceDocs(true);
-    setFeedback(null);
-    try {
-      const jobId = soleJob.jobId;
-      const expectedUpdatedAt = await ensureSendExpectedUpdatedAtForJob(jobId);
-      const result = await uploadJobInvoiceDocuments(jobId, fileRows, expectedUpdatedAt);
-      let nextDocs = result.documents ?? [];
-      if (nextDocs.length === 0) {
-        try {
-          const listed = await getJobInvoiceDocuments(jobId);
-          nextDocs = listed.documents ?? [];
-        } catch {
-          /* keep [] */
-        }
-      }
-      setSendInvoiceByJobId((prev) => ({
-        ...prev,
-        [jobId]: { documents: nextDocs, updatedAt: result.updatedAt },
-      }));
-      clearSendMailExpectedOverrideForJob(jobId);
-    } catch (err) {
-      const synced = tryApplyInvoiceVersionConflict(err, soleJob.jobId, (p) => {
-        clearSendMailExpectedOverrideForJob(soleJob.jobId);
-        setSendInvoiceByJobId((prev) => ({
-          ...prev,
-          [soleJob.jobId]: {
-            documents: p.documents ?? prev[soleJob.jobId]?.documents ?? [],
-            updatedAt: p.updatedAt,
-          },
-        }));
-      });
-      if (synced) {
-        setFeedback({
-          tone: "error",
-          message: JOB409_INVOICE_DOCUMENTS_SYNC_MESSAGE,
-        });
-      } else {
-        const message =
-          err instanceof Error ? err.message : "Failed to upload invoice documents.";
-        setFeedback({ tone: "error", message });
-      }
-    } finally {
-      setUploadingInvoiceDocs(false);
-      if (sendFilesInputRef.current) sendFilesInputRef.current.value = "";
-    }
-  };
-
-  const handleDeleteSendDocument = async (jobId: number, invoiceDocumentId: number) => {
-    const sole = sendTargetJobs.length === 1 ? sendTargetJobs[0] : null;
-    if (!sole || sole.jobId !== jobId || deletingInvoiceDocumentId != null) return;
-    setDeletingInvoiceDocumentId(invoiceDocumentId);
-    setFeedback(null);
-    try {
-      const expectedUpdatedAt = await ensureSendExpectedUpdatedAtForJob(jobId);
-      const result = await deleteJobInvoiceDocument(jobId, invoiceDocumentId, {
-        expectedUpdatedAt,
-      });
-      let nextDocs = result.documents ?? [];
-      if (nextDocs.length === 0) {
-        try {
-          const listed = await getJobInvoiceDocuments(jobId);
-          nextDocs = listed.documents ?? [];
-        } catch {
-          /* keep mutation payload */
-        }
-      }
-      setSendInvoiceByJobId((prev) => ({
-        ...prev,
-        [jobId]: { documents: nextDocs, updatedAt: result.updatedAt },
-      }));
-      clearSendMailExpectedOverrideForJob(jobId);
-    } catch (err) {
-      const synced = tryApplyInvoiceVersionConflict(err, jobId, (p) => {
-        clearSendMailExpectedOverrideForJob(jobId);
-        setSendInvoiceByJobId((prev) => ({
-          ...prev,
-          [jobId]: {
-            documents: p.documents ?? prev[jobId]?.documents ?? [],
-            updatedAt: p.updatedAt,
-          },
-        }));
-      });
-      if (synced) {
-        setFeedback({
-          tone: "error",
-          message: JOB409_INVOICE_DOCUMENTS_SYNC_MESSAGE,
-        });
-      } else {
-        const message =
-          err instanceof Error ? err.message : "Failed to delete invoice document.";
-        setFeedback({ tone: "error", message });
-      }
-    } finally {
-      setDeletingInvoiceDocumentId(null);
-    }
-  };
-
   const handleSendSubmit = async () => {
     if (sendTargetJobs.length === 0 || isSendSubmitting) return;
     const subject = sendSubject.trim();
     const sanitizedBodyHtml = sanitizeInvoiceBodyHtml(sendBodyHtml);
-    const recipientUserId =
-      sendRecipientMode === "user" ? Number(sendRecipientUserId) : undefined;
-    const recipientEmail =
-      sendRecipientMode === "email" ? sendRecipientEmail.trim() : "";
+    const recipientUserId = Number(sendRecipientUserId);
 
     for (const job of sendTargetJobs) {
       const ids = (sendInvoiceByJobId[job.jobId]?.documents ?? []).map(
@@ -1451,7 +1266,7 @@ function OfficeJobsListPageContent() {
       if (ids.length === 0) {
         setFeedback({
           tone: "error",
-          message: `Add at least one invoice document for job ${job.jobNo} before sending.`,
+          message: `${INVOICE_MAIL_NO_DOCUMENTS_MESSAGE} (${invoiceMailOrderNo(job)})`,
         });
         return;
       }
@@ -1463,19 +1278,14 @@ function OfficeJobsListPageContent() {
     }
     const bodyErr = validateInvoiceMailBodyHtml(
       sanitizedBodyHtml,
-      sendTargetJobs.map((j) => j.jobNo)
+      sendTargetJobs.map((j) => invoiceMailOrderNo(j))
     );
     if (bodyErr) {
       setFeedback({ tone: "error", message: bodyErr });
       return;
     }
-    if (sendRecipientMode === "user") {
-      if (!Number.isInteger(recipientUserId) || (recipientUserId ?? 0) <= 0) {
-        setFeedback({ tone: "error", message: "Select one recipient user." });
-        return;
-      }
-    } else if (!recipientEmail) {
-      setFeedback({ tone: "error", message: "Recipient email is required." });
+    if (!Number.isInteger(recipientUserId) || recipientUserId <= 0) {
+      setFeedback({ tone: "error", message: "Select one recipient user." });
       return;
     }
 
@@ -1505,9 +1315,7 @@ function OfficeJobsListPageContent() {
       const mailRequestBase = {
         subject,
         bodyHtml: sanitizedBodyHtml,
-        ...(sendRecipientMode === "user"
-          ? { recipientUserId: recipientUserId as number }
-          : { recipientEmail }),
+        recipientUserId,
       };
 
       const items = await buildSendMailItems();
@@ -1552,8 +1360,8 @@ function OfficeJobsListPageContent() {
         tone: "success",
         message:
           sentCount === 1
-            ? `Invoice email sent for job ${sendTargetJobs[0].jobNo} to ${sendResult.recipientEmail}.`
-            : `Invoice email sent for ${sentCount} jobs to ${sendResult.recipientEmail}.`,
+            ? `Invoice email sent for order ${invoiceMailOrderNo(sendTargetJobs[0])} to ${sendResult.recipientEmail}.`
+            : `Invoice email sent for ${sentCount} orders to ${sendResult.recipientEmail}.`,
       });
       const sentJobIds = new Set(sendTargetJobs.map((j) => j.jobId));
       closeSendModal();
@@ -2034,7 +1842,7 @@ function OfficeJobsListPageContent() {
                 <div className="min-w-0">
                   <p className="font-medium text-sky-950">{group.clientName}</p>
                   <p className="text-xs text-sky-900/90">
-                    {group.jobs.map((j) => j.jobNo).join(", ")}
+                    {group.jobs.map((j) => invoiceMailOrderNo(j)).join(", ")}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -2059,33 +1867,59 @@ function OfficeJobsListPageContent() {
         </div>
       ) : null}
 
-      {isPickupQueue ? (
+      {isPickupQueue && !loading && content.length > 0 ? (
         <div className="mb-4 flex w-full flex-wrap items-center justify-between gap-2">
-          {!loading && content.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
-              <label className="inline-flex items-center gap-2 text-sm text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={isAllPickupBulkSelectedOnPage}
-                  onChange={togglePickupBulkSelectAllOnPage}
-                  className="h-4 w-4 rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba]"
-                  aria-label="Select all reviewable jobs on page"
-                />
-                Select all on page
-              </label>
-              <span className="text-sm tabular-nums text-slate-500">
-                {selectedBulkPickupCount} / {PICKUP_BATCH_MAX_ITEMS}
-              </span>
-              <button
-                type="button"
-                onClick={() => setPickupBulkReviewOpen(true)}
-                disabled={selectedBulkPickupCount === 0}
-                className="inline-flex items-center gap-2 rounded-md bg-[#0070ba] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#005ea6] disabled:pointer-events-none disabled:opacity-60"
-              >
-                Bulk pickup review
-              </button>
-            </div>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={isAllSelectedOnPage}
+                onChange={toggleSelectAllOnPage}
+                className="h-4 w-4 rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba]"
+                disabled={isSelectionBusy}
+                aria-label="Select all jobs on page"
+              />
+              Select all on page
+            </label>
+            <span className="text-sm tabular-nums text-slate-500">
+              {selectedJobsOnPage.length} selected
+              {selectedBulkPickupCount > 0
+                ? ` · ${selectedBulkPickupCount} with pickup proposals`
+                : null}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPickupBulkReviewOpen(true)}
+              disabled={
+                selectedBulkPickupCount === 0 || pickupBulkReviewOverLimit
+              }
+              title={
+                pickupBulkReviewOverLimit
+                  ? `Select at most ${PICKUP_BATCH_MAX_ITEMS} jobs with pickup proposals`
+                  : undefined
+              }
+              className="inline-flex items-center gap-2 rounded-md border border-[#0070ba] bg-white px-3 py-1.5 text-sm font-medium text-[#0070ba] hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-60"
+            >
+              Bulk pickup review ({selectedBulkPickupCount})
+            </button>
+            <button
+              type="button"
+              onClick={handleSendInvoiceEmailSelected}
+              disabled={
+                selectedJobsOnPage.length === 0 ||
+                isSendModalOpening ||
+                isSendSubmitting
+              }
+              className="inline-flex items-center gap-2 rounded-md bg-[#0070ba] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#005ea6] disabled:pointer-events-none disabled:opacity-60"
+            >
+              {isSendModalOpening ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Mail className="h-4 w-4" />
+              )}
+              Send invoice email ({selectedJobsOnPage.length})
+            </button>
+          </div>
           <Link
             href="/office/pickup-requests"
             className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#0070ba] bg-white px-3 py-2 text-sm font-medium text-[#0070ba] transition-colors hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
@@ -2096,7 +1930,7 @@ function OfficeJobsListPageContent() {
         </div>
       ) : null}
 
-      {isSelectableQueue ? (
+      {isSelectableQueue && !isPickupQueue ? (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
           <label className="inline-flex items-center gap-2 text-sm text-slate-700">
             <input
@@ -2186,7 +2020,7 @@ function OfficeJobsListPageContent() {
                   <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">
                     #
                   </th>
-                  {isSelectableQueue || isPickupQueue ? (
+                  {isSelectableQueue ? (
                     <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">
                       <span className="sr-only">Select</span>
                     </th>
@@ -2229,10 +2063,7 @@ function OfficeJobsListPageContent() {
                   <tr
                     key={job.jobId}
                     className={`border-b border-slate-200 last:border-b-0 hover:bg-slate-50 ${
-                      selectedIdSet.has(job.jobId) ||
-                      selectedBulkPickupItems.has(job.jobId)
-                        ? "bg-blue-50/60"
-                        : ""
+                      selectedIdSet.has(job.jobId) ? "bg-blue-50/60" : ""
                     } ${isPickupPanelOpen ? "bg-sky-50/70" : ""} ${getJobListPriorityRowClass(job.priority)}`}
                   >
                     <td className="w-10 px-2 py-3 text-center text-xs text-slate-500">
@@ -2248,23 +2079,6 @@ function OfficeJobsListPageContent() {
                           disabled={isSelectionBusy}
                           aria-label={`Select job ${job.jobNo}`}
                         />
-                      </td>
-                    ) : null}
-                    {isPickupQueue ? (
-                      <td className="w-10 px-2 py-3 text-center">
-                        {job.pendingPickupRequest != null ? (
-                          <input
-                            type="checkbox"
-                            checked={selectedBulkPickupItems.has(job.jobId)}
-                            onChange={() => togglePickupBulkSelectOne(job)}
-                            disabled={
-                              !selectedBulkPickupItems.has(job.jobId) &&
-                              isPickupBatchSelectionAtLimit(selectedBulkPickupCount)
-                            }
-                            className="h-4 w-4 rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba] disabled:opacity-40"
-                            aria-label={`Select ${job.jobNo} for bulk pickup review`}
-                          />
-                        ) : null}
                       </td>
                     ) : null}
                     <td className="px-4 py-3">
@@ -2365,16 +2179,6 @@ function OfficeJobsListPageContent() {
                             <span className="sr-only sm:not-sr-only">Invoices</span>
                           </button>
                         ) : null}
-                        {isInvoiceQueue ? (
-                          <button
-                            type="button"
-                            onClick={() => openSkipModal(job)}
-                            className="inline-flex items-center rounded-md border border-amber-200 px-2 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-50"
-                            disabled={isSkipSubmitting}
-                          >
-                            Skip
-                          </button>
-                        ) : null}
                         {!isPickupQueue ? (
                           <Link
                             href={`/office/jobs/${job.jobId}`}
@@ -2449,7 +2253,12 @@ function OfficeJobsListPageContent() {
         onClose={() => setPickupBulkReviewOpen(false)}
         onSuccess={(message) => {
           setFeedback({ tone: "success", message });
-          setSelectedBulkPickupItems(new Map());
+          const bulkJobIds = new Set(
+            selectedBulkPickupList.map((item) => item.jobId)
+          );
+          setSelectedJobIds((prev) =>
+            prev.filter((id) => !bulkJobIds.has(id))
+          );
           setPickupBulkReviewOpen(false);
           triggerReload();
         }}
@@ -2572,66 +2381,6 @@ function OfficeJobsListPageContent() {
           </div>
         </div>
       ) : null}
-      {skipTargetJob ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-xl">
-            <h2 className="text-lg font-semibold text-slate-900">Skip invoice</h2>
-            <p className="mt-1 text-sm text-slate-600">
-              Job <span className="font-medium">{skipTargetJob.jobNo}</span> will be
-              marked as skipped in invoice flow.
-            </p>
-            <label className="mt-4 block text-sm font-medium text-slate-700">
-              Reason type (optional)
-            </label>
-            <input
-              type="text"
-              value={skipReasonType}
-              onChange={(e) => setSkipReasonType(e.target.value)}
-              maxLength={20}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-              placeholder="Enter reason type"
-            />
-            <p className="mt-1 text-right text-xs text-slate-500">
-              {skipReasonType.length}/20
-            </p>
-            <label className="mt-3 block text-sm font-medium text-slate-700">
-              Reason detail
-            </label>
-            <textarea
-              value={skipReasonDetail}
-              onChange={(e) => setSkipReasonDetail(e.target.value)}
-              rows={5}
-              maxLength={2000}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-              placeholder="Enter skip reason"
-            />
-            <p className="mt-1 text-right text-xs text-slate-500">
-              {skipReasonDetail.length}/2000
-            </p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={closeSkipModal}
-                className="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
-                disabled={isSkipSubmitting}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSkipSubmit}
-                disabled={!skipReasonDetail.trim() || isSkipSubmitting}
-                className="inline-flex items-center gap-2 rounded-md bg-amber-600 px-3 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:pointer-events-none disabled:opacity-60"
-              >
-                {isSkipSubmitting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : null}
-                Submit skip
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
       {sendTargetJobs.length > 0 ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-xl bg-white shadow-xl">
@@ -2640,14 +2389,17 @@ function OfficeJobsListPageContent() {
               <p className="mt-1 text-sm text-slate-600">
                 {sendTargetJobs.length === 1 ? (
                   <>
-                    Job <span className="font-medium">{sendTargetJobs[0].jobNo}</span>
+                    Order{" "}
+                    <span className="font-medium">
+                      {invoiceMailOrderNo(sendTargetJobs[0])}
+                    </span>
                   </>
                 ) : (
                   <>
-                    <span className="font-medium">{sendTargetJobs.length} jobs</span>
+                    <span className="font-medium">{sendTargetJobs.length} orders</span>
                     <span className="text-slate-500">
                       {" "}
-                      ({sendTargetJobs.map((j) => j.jobNo).join(", ")})
+                      ({sendTargetJobs.map((j) => invoiceMailOrderNo(j)).join(", ")})
                     </span>
                   </>
                 )}
@@ -2659,83 +2411,26 @@ function OfficeJobsListPageContent() {
                 Invoice documents
               </label>
               <p className="mt-1 text-xs text-slate-500">
-                All listed files are attached to the email (per job). Limits apply when uploading
-                files ({INVOICE_UPLOAD_LIMITS_HINT.toLowerCase()}).
+                These files will be listed in the email. Clients can view and download them in the
+                client portal.
               </p>
               <div className="mt-2 rounded-lg border border-slate-200 p-3">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs text-slate-500">
-                    {INVOICE_UPLOAD_LIMITS_HINT}
-                  </p>
-                  {sendTargetJobs.length === 1 ? (
-                    <button
-                      type="button"
-                      onClick={() => sendFilesInputRef.current?.click()}
-                      disabled={uploadingInvoiceDocs}
-                      className="inline-flex items-center rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-60"
-                    >
-                      {uploadingInvoiceDocs ? "Uploading..." : "Upload files"}
-                    </button>
-                  ) : (
-                    <p className="text-xs text-slate-500">
-                      Upload/delete files from the list when only one job is open.
-                    </p>
-                  )}
-                </div>
-                <input
-                  ref={sendFilesInputRef}
-                  type="file"
-                  multiple
-                  accept=".pdf,.xlsx"
-                  className="hidden"
-                  onChange={(e) => void handleUploadSendDocuments(e.target.files)}
-                />
-                {sendInvoiceDocsLoading ? (
-                  <p className="text-sm text-slate-500">Loading invoice documents...</p>
-                ) : sendTargetJobs.length === 1 ? (
+                {sendTargetJobs.length === 1 ? (
                   <div>
                     {sendTargetJobs.map((job) => {
                       const docs = sendInvoiceByJobId[job.jobId]?.documents ?? [];
                       return (
                         <div key={job.jobId}>
-                          {docs.length === 0 ? (
-                            <p className="text-sm text-slate-500">
-                              No invoice documents uploaded.
-                            </p>
-                          ) : (
-                            <ul className="space-y-2">
-                              {docs.map((doc) => (
-                                <li
-                                  key={doc.invoiceDocumentId}
-                                  className="flex items-center justify-between gap-2 rounded-md border border-slate-200 px-2 py-1.5"
-                                >
-                                  <span className="min-w-0 flex-1 truncate text-sm text-slate-700">
-                                    {doc.fileName}{" "}
-                                    <span className="text-slate-400">
-                                      (#{doc.invoiceDocumentId})
-                                    </span>
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void handleDeleteSendDocument(
-                                        job.jobId,
-                                        doc.invoiceDocumentId
-                                      )
-                                    }
-                                    disabled={
-                                      deletingInvoiceDocumentId === doc.invoiceDocumentId
-                                    }
-                                    className="inline-flex shrink-0 items-center rounded-md border border-red-200 px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:pointer-events-none disabled:opacity-60"
-                                  >
-                                    {deletingInvoiceDocumentId === doc.invoiceDocumentId
-                                      ? "Deleting..."
-                                      : "Delete"}
-                                  </button>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
+                          <ul className="space-y-2">
+                            {docs.map((doc) => (
+                              <li
+                                key={doc.invoiceDocumentId}
+                                className="rounded-md border border-slate-200 px-2 py-1.5 text-sm text-slate-700"
+                              >
+                                <span className="min-w-0 truncate">{doc.fileName}</span>
+                              </li>
+                            ))}
+                          </ul>
                         </div>
                       );
                     })}
@@ -2749,36 +2444,26 @@ function OfficeJobsListPageContent() {
                         <details
                           key={job.jobId}
                           className="group rounded-md border border-slate-200 bg-white"
+                          open
                         >
                           <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm font-medium text-slate-800 [&::-webkit-details-marker]:hidden">
                             <ChevronDown className="h-4 w-4 shrink-0 text-slate-500 transition-transform group-open:rotate-180" />
-                            <span className="min-w-0 truncate">{job.jobNo}</span>
+                            <span className="min-w-0 truncate">{invoiceMailOrderNo(job)}</span>
                             <span className="shrink-0 font-normal text-slate-500">
                               · {docs.length} {fileLabel}
                             </span>
                           </summary>
                           <div className="border-t border-slate-100 px-3 py-2">
-                            {docs.length === 0 ? (
-                              <p className="text-sm text-slate-500">
-                                No invoice documents uploaded.
-                              </p>
-                            ) : (
-                              <ul className="space-y-2">
-                                {docs.map((doc) => (
-                                  <li
-                                    key={doc.invoiceDocumentId}
-                                    className="flex items-center justify-between gap-2 rounded-md border border-slate-200 px-2 py-1.5"
-                                  >
-                                    <span className="min-w-0 flex-1 truncate text-sm text-slate-700">
-                                      {doc.fileName}{" "}
-                                      <span className="text-slate-400">
-                                        (#{doc.invoiceDocumentId})
-                                      </span>
-                                    </span>
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
+                            <ul className="space-y-2">
+                              {docs.map((doc) => (
+                                <li
+                                  key={doc.invoiceDocumentId}
+                                  className="rounded-md border border-slate-200 px-2 py-1.5 text-sm text-slate-700"
+                                >
+                                  <span className="min-w-0 truncate">{doc.fileName}</span>
+                                </li>
+                              ))}
+                            </ul>
                           </div>
                         </details>
                       );
@@ -2786,58 +2471,28 @@ function OfficeJobsListPageContent() {
                   </div>
                 )}
                 <p className="mt-2 text-xs text-slate-500">
-                  {totalSendInvoiceDocuments} file(s) will be attached in total.
+                  {totalSendInvoiceDocuments} file(s) included in this notification.
                 </p>
               </div>
 
-              <div className="mt-4">
-                <p className="text-sm font-medium text-slate-700">Recipient</p>
-                <div className="mt-2 flex items-center gap-4 text-sm">
-                  <label className="inline-flex items-center gap-2">
-                    <input
-                      type="radio"
-                      name="send-recipient-mode"
-                      checked={sendRecipientMode === "user"}
-                      onChange={() => setSendRecipientMode("user")}
-                    />
-                    Client user
-                  </label>
-                  <label className="inline-flex items-center gap-2">
-                    <input
-                      type="radio"
-                      name="send-recipient-mode"
-                      checked={sendRecipientMode === "email"}
-                      onChange={() => setSendRecipientMode("email")}
-                    />
-                    Direct email
-                  </label>
-                </div>
-                {sendRecipientMode === "user" ? (
-                  <select
-                    value={sendRecipientUserId}
-                    onChange={(e) => setSendRecipientUserId(e.target.value)}
-                    className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-                    disabled={sendRecipientLoading}
-                  >
-                    <option value="">
-                      {sendRecipientLoading ? "Loading users..." : "Select recipient user"}
-                    </option>
-                    {sendRecipientOptions.map((user) => (
-                      <option key={user.userId} value={user.userId}>
-                        {user.fullName} ({user.email})
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type="email"
-                    value={sendRecipientEmail}
-                    onChange={(e) => setSendRecipientEmail(e.target.value)}
-                    className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-                    placeholder="recipient@example.com"
-                  />
-                )}
-              </div>
+              <label className="mt-4 block text-sm font-medium text-slate-700">
+                Recipient
+              </label>
+              <select
+                value={sendRecipientUserId}
+                onChange={(e) => setSendRecipientUserId(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+                disabled={sendRecipientLoading}
+              >
+                <option value="">
+                  {sendRecipientLoading ? "Loading users..." : "Select recipient user"}
+                </option>
+                {sendRecipientOptions.map((user) => (
+                  <option key={user.userId} value={user.userId}>
+                    {user.fullName} ({user.email})
+                  </option>
+                ))}
+              </select>
 
               <label className="mt-4 block text-sm font-medium text-slate-700">
                 Subject

@@ -20,5 +20,5 @@ export function formatKioskIssueStepScopeLabel(
   if (stepId == null) return "Entire job";
   const name = stepName?.trim();
   if (name) return name;
-  return `Step #${stepId}`;
+  return "—";
 }

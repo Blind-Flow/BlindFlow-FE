@@ -20,11 +20,13 @@ export function KioskCuttingPlanSectionSummaryModal({
   open,
   onClose,
   sectionId,
+  sectionName,
   sectionItems,
 }: {
   open: boolean;
   onClose: () => void;
   sectionId: number;
+  sectionName?: string | null;
   sectionItems: { itemId: number }[];
 }) {
   const [loading, setLoading] = useState(false);
@@ -35,6 +37,8 @@ export function KioskCuttingPlanSectionSummaryModal({
     () => buildSectionItemDisplayIndex(sectionItems),
     [sectionItems]
   );
+
+  const sectionLabel = sectionName?.trim() ? sectionName.trim() : "Section";
 
   useEffect(() => {
     if (!open) return;
@@ -198,7 +202,7 @@ export function KioskCuttingPlanSectionSummaryModal({
             id="kiosk-cutting-plan-section-summary-title"
             className="text-sm font-semibold uppercase tracking-wide text-slate-600"
           >
-            Section #{sectionId} · Cutting plan
+            {sectionLabel} · Cutting plan
           </h2>
           <button
             type="button"

@@ -21,4 +21,10 @@ export interface CategoryUpdateRequest {
   code?: string;
   name?: string;
   sortOrder?: number;
+  isActive?: boolean;
+}
+
+export interface CategoryListParams {
+  /** omit = all; true = active only; false = inactive only */
+  active?: boolean;
 }

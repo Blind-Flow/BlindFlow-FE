@@ -30,3 +30,11 @@ export function normalizeWsStatusSlug(
   const s = value.trim().toLowerCase();
   return s === "" ? undefined : s;
 }
+
+/** Job status that must block kiosk item/cutting work-list sessions. */
+export function isKioskJobStatusWorkBlocking(
+  jobStatus: string | null | undefined
+): boolean {
+  const slug = normalizeWsStatusSlug(jobStatus ?? undefined);
+  return slug != null && KIOSK_WS_JOB_BLOCKING_TO_STATUS.has(slug);
+}

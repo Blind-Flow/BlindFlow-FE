@@ -17,9 +17,11 @@ import type { ItemDetailDto } from "@/types/job";
 
 export function KioskCuttingMapEntry({
   sectionId,
+  sectionName,
   sectionItems,
 }: {
   sectionId: number;
+  sectionName?: string | null;
   sectionItems: ItemDetailDto[];
 }) {
   const [modalOpen, setModalOpen] = useState(false);
@@ -33,6 +35,8 @@ export function KioskCuttingMapEntry({
     () => buildSectionItemDisplayIndex(sectionItems),
     [sectionItems]
   );
+
+  const sectionLabel = sectionName?.trim() ? sectionName.trim() : "Section";
 
   const openMap = useCallback(async () => {
     setModalOpen(true);
@@ -87,7 +91,7 @@ export function KioskCuttingMapEntry({
           >
             Cutting map
           </h2>
-          <p className="text-sm text-slate-500">Section #{sectionId}</p>
+          <p className="text-sm text-slate-500">{sectionLabel}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -113,7 +117,7 @@ export function KioskCuttingMapEntry({
 
       <CuttingMapFullscreenModal
         open={modalOpen}
-        title={`Cutting map · section #${sectionId}`}
+        title={`Cutting map · ${sectionLabel}`}
         onClose={closeModal}
         loading={loading}
         error={error}
@@ -137,6 +141,7 @@ export function KioskCuttingMapEntry({
         open={summaryOpen}
         onClose={() => setSummaryOpen(false)}
         sectionId={sectionId}
+        sectionName={sectionName}
         sectionItems={sectionItems}
       />
     </>

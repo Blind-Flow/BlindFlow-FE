@@ -22,6 +22,7 @@ import type {
   TemplateFieldOption,
 } from "@/types/template";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
+import { TemplateFieldsEditor } from "@/app/office/templates/_components/TemplateFieldsEditor";
 
 function defaultFieldOption(order: number): TemplateFieldOption {
   return { required: false, order, defaultValue: undefined };
@@ -95,10 +96,10 @@ export default function NewTemplatePage() {
     setFields((prev) => prev.filter((_, i) => i !== fieldIndex));
   }, []);
 
-  const moveField = useCallback((fieldIndex: number, direction: "up" | "down") => {
+  const moveField = useCallback((fieldIndex: number, direction: "left" | "right") => {
     setFields((prev) => {
       const next = [...prev];
-      const target = direction === "up" ? fieldIndex - 1 : fieldIndex + 1;
+      const target = direction === "left" ? fieldIndex - 1 : fieldIndex + 1;
       if (target < 0 || target >= next.length) return prev;
       [next[fieldIndex], next[target]] = [next[target], next[fieldIndex]];
       return next;
@@ -296,57 +297,14 @@ export default function NewTemplatePage() {
               Add fields to define inputs for this template.
             </div>
           ) : (
-            <ul className="max-h-[480px] space-y-2 overflow-y-auto pr-1">
-              {fields.map((field, fieldIndex) => (
-                <li
-                  key={fieldIndex}
-                  className="rounded-xl border border-slate-300 bg-white p-3 shadow-sm"
-                >
-                  <div className="mb-2 flex items-center justify-end gap-1">
-                    <button
-                      type="button"
-                      onClick={() => moveField(fieldIndex, "up")}
-                      disabled={fieldIndex === 0}
-                      className="rounded p-1 text-slate-400 hover:text-slate-600 disabled:opacity-40"
-                      aria-label="Move field up"
-                    >
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => moveField(fieldIndex, "down")}
-                      disabled={fieldIndex === fields.length - 1}
-                      className="rounded p-1 text-slate-400 hover:text-slate-600 disabled:opacity-40"
-                      aria-label="Move field down"
-                    >
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeField(fieldIndex)}
-                      className="rounded p-1 text-slate-400 hover:text-red-600"
-                      aria-label="Remove field"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <div className="flex flex-col gap-2 md:flex-row md:items-center md:gap-3">
-                    <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-slate-200 px-1 text-[11px] font-medium text-slate-700 md:self-start">
-                      {fieldIndex + 1}
-                    </span>
-                    <input
-                      type="text"
-                      value={field.label}
-                      onChange={(e) =>
-                        updateField(fieldIndex, { label: e.target.value })
-                      }
-                      placeholder="Label"
-                      className="w-full flex-1 rounded border border-slate-300 px-2 py-1.5 text-sm"
-                    />
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <TemplateFieldsEditor
+              fields={fields}
+              onRemoveField={removeField}
+              onMoveField={moveField}
+              onUpdateLabel={(fieldIndex, label) =>
+                updateField(fieldIndex, { label })
+              }
+            />
           )}
         </section>
 

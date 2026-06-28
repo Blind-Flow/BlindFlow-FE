@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MutableRefObject,
   type ReactNode,
 } from "react";
 
@@ -19,6 +20,8 @@ export type KioskStepWorkSnapshot = {
 
 export type KioskStepWorkContextValue = {
   snapshot: KioskStepWorkSnapshot | null;
+  /** Updated synchronously in setWorkSnapshot — safe for WS handlers mid-render. */
+  snapshotRef: MutableRefObject<KioskStepWorkSnapshot | null>;
   setWorkSnapshot: (snapshot: KioskStepWorkSnapshot | null) => void;
   registerCloseWorkModals: (fn: (() => void) | null) => void;
   closeWorkModals: () => void;
@@ -30,9 +33,11 @@ const KioskStepWorkContext = createContext<KioskStepWorkContextValue | null>(
 
 export function KioskStepWorkProvider({ children }: { children: ReactNode }) {
   const [snapshot, setSnapshot] = useState<KioskStepWorkSnapshot | null>(null);
+  const snapshotRef = useRef<KioskStepWorkSnapshot | null>(null);
   const closeWorkModalsRef = useRef<(() => void) | null>(null);
 
   const setWorkSnapshot = useCallback((next: KioskStepWorkSnapshot | null) => {
+    snapshotRef.current = next;
     setSnapshot(next);
   }, []);
 
@@ -47,6 +52,7 @@ export function KioskStepWorkProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       snapshot,
+      snapshotRef,
       setWorkSnapshot,
       registerCloseWorkModals,
       closeWorkModals,
@@ -80,17 +86,21 @@ export function stepIdFromKioskPathname(pathname: string): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+/** Item work list or cutting work mode modal is open. */
+export function isKioskWorkSessionOpen(
+  snapshot: KioskStepWorkSnapshot | null | undefined
+): boolean {
+  return (
+    snapshot != null &&
+    (snapshot.itemWorkListOpen || snapshot.cuttingWorkModeOpen)
+  );
+}
+
 /** Step detail route or item/cutting work modal open. */
 export function isKioskActivelyWorking(
   pathname: string,
   snapshot: KioskStepWorkSnapshot | null
 ): boolean {
   if (stepIdFromKioskPathname(pathname) != null) return true;
-  if (
-    snapshot != null &&
-    (snapshot.itemWorkListOpen || snapshot.cuttingWorkModeOpen)
-  ) {
-    return true;
-  }
-  return false;
+  return isKioskWorkSessionOpen(snapshot);
 }

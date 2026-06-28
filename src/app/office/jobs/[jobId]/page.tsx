@@ -99,7 +99,10 @@ export default function JobDetailPage() {
   const [job, setJob] = useState<JobDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [clientLabel, setClientLabel] = useState<string | null>(null);
+  const [jobClient, setJobClient] = useState<{
+    code: string;
+    name: string;
+  } | null>(null);
   const [categoryList, setCategoryList] = useState<CategoryResponse[]>([]);
   const [detailView, setDetailView] = useState<JobDetailView>("section");
   const [jobStepsSections, setJobStepsSections] = useState<JobStepsSectionDto[] | null>(null);
@@ -250,8 +253,8 @@ export default function JobDetailPage() {
       .then((res) => {
         setJob(res);
         getClient(res.clientId)
-          .then((c) => setClientLabel(`${c.code} — ${c.name}`))
-          .catch(() => setClientLabel(null));
+          .then((c) => setJobClient({ code: c.code, name: c.name }))
+          .catch(() => setJobClient(null));
       })
       .catch((err) => {
         setError(
@@ -413,6 +416,10 @@ export default function JobDetailPage() {
         ? referencedJobLinks
         : referencedJobIdList.map((id) => ({ jobId: id, jobNo: `#${id}` }));
 
+  const clientLabel = jobClient
+    ? `${jobClient.code} — ${jobClient.name}`
+    : null;
+
   const readOnlyBox = (children: ReactNode) => (
     <div className={ORDER_INFO_READONLY_BOX_CLASS}>{children}</div>
   );
@@ -500,7 +507,18 @@ export default function JobDetailPage() {
                     </div>
                     <div className="flex min-w-0 flex-col gap-0.5">
                       <p className="text-xs text-slate-600">Client</p>
-                      {readOnlyBox(clientLabel ?? `#${job.clientId}`)}
+                      {readOnlyBox(
+                        jobClient ? (
+                          <span
+                            className="block truncate"
+                            title={jobClient.name}
+                          >
+                            {jobClient.code}
+                          </span>
+                        ) : (
+                          `#${job.clientId}`
+                        )
+                      )}
                     </div>
                     <div className="flex min-w-0 flex-col gap-0.5">
                       <p className="text-xs text-slate-600">By</p>
@@ -685,8 +703,7 @@ export default function JobDetailPage() {
                       >
                         <div className="mb-2 flex items-start justify-between gap-3">
                           <p className="text-xs font-medium text-slate-700">
-                            Section: {section.sectionName} (#
-                            {section.sectionId})
+                            Section: {section.sectionName?.trim() || "Section"}
                           </p>
                           {cuttingSectionIdSet.has(section.sectionId) &&
                           cuttingPlanExistenceBySectionId[section.sectionId] ? (
@@ -768,8 +785,7 @@ export default function JobDetailPage() {
                         />
                         {jobStepsSections.length === 1 && (
                           <p className="text-sm font-medium text-slate-700">
-                            {jobStepsSections[0].sectionName} (#
-                            {jobStepsSections[0].sectionId})
+                            {jobStepsSections[0].sectionName?.trim() || "Section"}
                           </p>
                         )}
                         {steps.length === 0 ? (

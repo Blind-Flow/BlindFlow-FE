@@ -1,16 +1,22 @@
 "use client";
 
 import { useState, FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Bell, MessageCircle, CheckCircle2 } from "lucide-react";
 import { login } from "@/lib/api/auth";
+import { LOGIN_DEACTIVATED_QUERY } from "@/lib/auth/deactivatedAccount";
 import { persistAuthTokens } from "@/lib/auth/tokens";
 import { LoginExitOverlay } from "@/components/auth/LoginExitOverlay";
 
 const EXIT_TRANSITION_MS = 650;
+const DEACTIVATED_BANNER =
+  "Your account has been deactivated. Contact an administrator to reactivate it.";
 
 export default function LoginPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const deactivatedNotice =
+    searchParams.get("reason") === LOGIN_DEACTIVATED_QUERY ? DEACTIVATED_BANNER : null;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [logoError, setLogoError] = useState(false);
@@ -71,6 +77,15 @@ export default function LoginPage() {
               onSubmit={handleSubmit}
               className="flex w-full flex-col items-stretch gap-4"
             >
+              {deactivatedNotice ? (
+                <p
+                  className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+                  role="status"
+                >
+                  {deactivatedNotice}
+                </p>
+              ) : null}
+
               {/* Email or mobile number input — blue focus ring */}
               <input
                 id="email"

@@ -23,6 +23,7 @@ import { KioskCuttingMapEntry } from "./KioskCuttingMapEntry";
 import { KioskCuttingWorkModeModal } from "./KioskCuttingWorkModeModal";
 import { KioskItemWorkListModal } from "./KioskItemWorkListModal";
 import { JOB_SECTION_STEP_STATUS } from "@/constants/jobSectionStepOffice";
+import { isKioskJobStatusWorkBlocking } from "@/constants/kioskWsUx";
 import { getKioskCuttingPlan } from "@/lib/api/cuttingPlan";
 import {
   getKioskStepDetail,
@@ -38,6 +39,7 @@ import { useKioskWorker } from "@/lib/kiosk/KioskWorkerContext";
 import { useKioskResumeRefetch } from "@/lib/kiosk/useKioskResumeRefetch";
 import { KioskStepBlockingBanner } from "@/components/notifications/KioskStepBlockingBanner";
 import { useKioskBlocking } from "@/lib/notifications/kioskBlockingContext";
+import { formatKioskWsNotificationCopy } from "@/lib/notifications/kioskWsNotificationCopy";
 import { useKioskStepWork } from "@/lib/notifications/kioskStepWorkContext";
 import { useKioskWsReload } from "@/lib/notifications/useKioskWsReload";
 import {
@@ -116,6 +118,30 @@ function normalizeItemData(
     return raw as Record<string, unknown>;
   }
   return {};
+}
+
+function kioskSectionLabel(sectionName: string | null | undefined): string {
+  return sectionName?.trim() ? sectionName.trim() : "Section";
+}
+
+function kioskJobStatusBlockState(
+  detail: KioskStepDetail,
+  fromStatus?: string | null
+) {
+  const { title, body } = formatKioskWsNotificationCopy({
+    eventType: "JOB_STATUS_CHANGED",
+    occurredAt: new Date().toISOString(),
+    jobId: detail.jobId,
+    jobNo: detail.jobNo,
+    fromStatus: fromStatus ?? undefined,
+    toStatus: detail.jobStatus,
+  });
+  return {
+    level: "C" as const,
+    title,
+    body,
+    stepId: detail.stepId,
+  };
 }
 
 function getKioskStepActionErrorMessage(): string {
@@ -229,7 +255,7 @@ export function KioskStepDetailPanel({
     selectedWorkerUserId,
   } = useKioskWorker();
   const { setWorkSnapshot, registerCloseWorkModals } = useKioskStepWork();
-  const { blocking, isStepBannerActive, isStepActionBlocked } =
+  const { blocking, isStepBannerActive, isStepActionBlocked, setBlocking } =
     useKioskBlocking();
 
   const stepId = useMemo(() => {
@@ -263,6 +289,7 @@ export function KioskStepDetailPanel({
 
   const pendingAutoOpenWorkListRef = useRef(false);
   const completeInFlightRef = useRef(false);
+  const prevJobStatusRef = useRef<string | null>(null);
   const runStepActionRef = useRef<
     (
       phase: "start" | "complete",
@@ -509,7 +536,7 @@ export function KioskStepDetailPanel({
     return [
       {
         sectionId: detail.sectionId,
-        sectionName: null,
+        sectionName: detail.sectionName ?? null,
         fieldsSchema: detail.fieldsSchema ?? null,
         items: (detail.items ?? []).map((item) => ({
           ...item,
@@ -614,6 +641,79 @@ export function KioskStepDetailPanel({
       items: activeItemSection.items,
     };
   }, [activeItemSection]);
+
+  const syncWorkSessionSnapshot = useCallback(
+    (modal: { itemWorkListOpen: boolean; cuttingWorkModeOpen: boolean }) => {
+      if (!detail) return;
+      setWorkSnapshot({
+        stepId: detail.stepId,
+        jobId: detail.jobId,
+        itemWorkListOpen: modal.itemWorkListOpen,
+        cuttingWorkModeOpen: modal.cuttingWorkModeOpen,
+      });
+    },
+    [detail, setWorkSnapshot]
+  );
+
+  const blockJobStatusDuringWorkSession = useCallback(
+    (fromStatus?: string | null) => {
+      if (!detail) return;
+      setItemWorkListOpen(false);
+      setCuttingWorkModeOpen(false);
+      syncWorkSessionSnapshot({
+        itemWorkListOpen: false,
+        cuttingWorkModeOpen: false,
+      });
+      setBlocking(kioskJobStatusBlockState(detail, fromStatus));
+    },
+    [detail, setBlocking, syncWorkSessionSnapshot]
+  );
+
+  const openWorkList = useCallback(() => {
+    if (!detail) return;
+    if (isKioskJobStatusWorkBlocking(detail.jobStatus)) {
+      blockJobStatusDuringWorkSession(null);
+      return;
+    }
+    if (hasCuttingPlan && cuttingPlan) {
+      setCuttingWorkModeOpen(true);
+      syncWorkSessionSnapshot({
+        itemWorkListOpen: false,
+        cuttingWorkModeOpen: true,
+      });
+      return;
+    }
+    setItemWorkListOpen(true);
+    syncWorkSessionSnapshot({
+      itemWorkListOpen: true,
+      cuttingWorkModeOpen: false,
+    });
+  }, [
+    blockJobStatusDuringWorkSession,
+    cuttingPlan,
+    detail,
+    hasCuttingPlan,
+    syncWorkSessionSnapshot,
+  ]);
+
+  useEffect(() => {
+    if (!detail) return;
+    if (!(itemWorkListOpen || cuttingWorkModeOpen)) return;
+    if (!isKioskJobStatusWorkBlocking(detail.jobStatus)) return;
+    blockJobStatusDuringWorkSession(prevJobStatusRef.current);
+  }, [
+    blockJobStatusDuringWorkSession,
+    cuttingWorkModeOpen,
+    detail,
+    detail?.jobStatus,
+    itemWorkListOpen,
+  ]);
+
+  useEffect(() => {
+    if (detail) {
+      prevJobStatusRef.current = detail.jobStatus;
+    }
+  }, [detail?.jobId, detail?.jobStatus]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -727,12 +827,8 @@ export function KioskStepDetailPanel({
     }
 
     pendingAutoOpenWorkListRef.current = false;
-    if (isCuttingPlanWorkable(cuttingPlan)) {
-      setCuttingWorkModeOpen(true);
-      return;
-    }
-    setItemWorkListOpen(true);
-  }, [cuttingPlan, cuttingPlanFetchSettled, detail]);
+    openWorkList();
+  }, [cuttingPlan, cuttingPlanFetchSettled, detail, openWorkList]);
 
   useEffect(() => {
     if (!cuttingPlan?.planId || !isCuttingPlanWorkable(cuttingPlan)) {
@@ -884,14 +980,6 @@ export function KioskStepDetailPanel({
       maybeNudgeComplete,
     ]
   );
-
-  const openWorkList = useCallback(() => {
-    if (hasCuttingPlan && cuttingPlan) {
-      setCuttingWorkModeOpen(true);
-      return;
-    }
-    setItemWorkListOpen(true);
-  }, [cuttingPlan, hasCuttingPlan]);
 
   const summaryPreview = useMemo(() => {
     if (!detail) return "";
@@ -1084,6 +1172,11 @@ export function KioskStepDetailPanel({
 
           <header className="flex flex-col gap-2">
             <p className="text-xl text-slate-800 md:text-2xl">{detail.stepName}</p>
+            {detail.sectionName?.trim() ? (
+              <p className="text-base text-slate-600 md:text-lg">
+                {detail.sectionName.trim()}
+              </p>
+            ) : null}
             {workersError ? <p className="text-sm text-red-700">{workersError}</p> : null}
             {actionError ? (
               <p className="text-sm text-red-700 md:text-base">{actionError}</p>
@@ -1130,9 +1223,7 @@ export function KioskStepDetailPanel({
                   <div className="flex flex-wrap gap-2" role="tablist" aria-label="Sections">
                     {itemSections.map((section) => {
                       const selected = section.sectionId === activeItemSection.sectionId;
-                      const sectionName = section.sectionName?.trim()
-                        ? section.sectionName.trim()
-                        : "Section";
+                      const sectionName = kioskSectionLabel(section.sectionName);
                       return (
                         <button
                           key={section.sectionId}
@@ -1146,7 +1237,7 @@ export function KioskStepDetailPanel({
                               : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                           }`}
                         >
-                          {sectionName} (#{section.sectionId})
+                          {sectionName}
                         </button>
                       );
                     })}
@@ -1156,10 +1247,7 @@ export function KioskStepDetailPanel({
                 <div className="rounded-lg border border-slate-200">
                   <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2">
                     <p className="text-sm text-slate-600">
-                      {activeItemSection.sectionName?.trim()
-                        ? activeItemSection.sectionName.trim()
-                        : "Section"}{" "}
-                      (#{activeItemSection.sectionId})
+                      {kioskSectionLabel(activeItemSection.sectionName)}
                     </p>
                     <button
                       type="button"
@@ -1282,6 +1370,7 @@ export function KioskStepDetailPanel({
           <div className="flex flex-col gap-3">
             <KioskCuttingMapEntry
               sectionId={detail.sectionId}
+              sectionName={detail.sectionName}
               sectionItems={detail.items ?? []}
             />
 

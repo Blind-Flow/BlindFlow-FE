@@ -43,6 +43,6 @@ export function formatIssueStepDetailLabel(
 ): string {
   if (stepId == null) return "Entire job";
   const name = stepName?.trim();
-  if (name) return `${name} (#${stepId})`;
-  return `Step #${stepId}`;
+  if (name) return name;
+  return "—";
 }

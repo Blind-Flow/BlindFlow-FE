@@ -3,6 +3,7 @@
 // =============================================================================
 
 import { officeFetcher } from './office';
+import { normalizeGetClientsParams } from '@/lib/clients/listQuery';
 import type {
   ClientResponse,
   ClientCreateRequest,
@@ -39,21 +40,18 @@ export interface GetClientUsersParams {
 export function getClients(
   params?: GetClientsParams
 ): Promise<PageResponse<ClientResponse>> {
+  const normalized = normalizeGetClientsParams(params);
   const searchParams = new URLSearchParams();
-  if (params?.page != null) searchParams.set('page', String(params.page));
-  if (params?.size != null) searchParams.set('size', String(params.size));
-  if (params?.sort != null) searchParams.set('sort', params.sort);
-  const keywordTrim = params?.keyword?.trim() ?? '';
-  if (keywordTrim !== '') {
-    searchParams.set('keyword', keywordTrim);
+  searchParams.set('page', String(normalized.page));
+  searchParams.set('size', String(normalized.size));
+  searchParams.set('sort', normalized.sort);
+  if (normalized.keyword != null) {
+    searchParams.set('keyword', normalized.keyword);
   } else {
-    if (params?.code != null && params.code.trim() !== '')
-      searchParams.set('code', params.code.trim());
-    if (params?.name != null && params.name.trim() !== '')
-      searchParams.set('name', params.name.trim());
+    if (normalized.code != null) searchParams.set('code', normalized.code);
+    if (normalized.name != null) searchParams.set('name', normalized.name);
   }
-  const query = searchParams.toString();
-  const url = query ? `${BASE}?${query}` : BASE;
+  const url = `${BASE}?${searchParams.toString()}`;
   return officeFetcher<PageResponse<ClientResponse>>(url);
 }
 
@@ -109,4 +107,10 @@ export function updateClient(
 
 export function deleteClient(clientId: number): Promise<void> {
   return officeFetcher<void>(`${BASE}/${clientId}`, { method: 'DELETE' });
+}
+
+export function activateClient(clientId: number): Promise<ClientResponse> {
+  return officeFetcher<ClientResponse>(`${BASE}/${clientId}/activate`, {
+    method: 'PATCH',
+  });
 }

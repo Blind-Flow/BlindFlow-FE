@@ -1,6 +1,7 @@
 // =============================================================================
 // Auth API — POST /auth/login, POST /auth/reissue, POST /auth/logout,
 //            POST /auth/change-password
+// Public (no token): forgot/reset — see @/lib/api/publicAuth
 // =============================================================================
 
 import {

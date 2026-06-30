@@ -12,7 +12,6 @@ import type {
 const BASE = "/office/job-bay-assignments";
 
 export interface GetOfficeJobBayAssignmentJobsParams {
-  jobNoPrefix?: string;
   jobNo?: string;
   statuses?: string[];
   /** default 0 */
@@ -23,9 +22,6 @@ export interface GetOfficeJobBayAssignmentJobsParams {
 
 function buildJobsQuery(params?: GetOfficeJobBayAssignmentJobsParams): string {
   const q = new URLSearchParams();
-  if (params?.jobNoPrefix != null && params.jobNoPrefix !== "") {
-    q.set("jobNoPrefix", params.jobNoPrefix);
-  }
   if (params?.jobNo != null && params.jobNo !== "") {
     q.set("jobNo", params.jobNo);
   }

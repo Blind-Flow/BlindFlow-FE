@@ -6,11 +6,13 @@ import {
   deleteOfficeIssueImage,
   postOfficeIssueImageComplete,
   postOfficeIssueImagePresign,
+  presignOfficeIssueImageDownload,
 } from "@/lib/api/officeIssues";
 import {
   deleteKioskIssueImage,
   postKioskIssueImageComplete,
   postKioskIssueImagePresign,
+  presignKioskIssueImageDownload,
 } from "@/lib/api/kioskIssues";
 import { getOfficeUserIdFromToken } from "@/lib/auth/jwtPayload";
 import { formatKioskIssueError } from "@/lib/kiosk/issueErrors";
@@ -41,6 +43,7 @@ export function IssueImagesSection({
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [openingId, setOpeningId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const formatError = isKiosk ? formatKioskIssueError : formatOfficeIssueError;
@@ -84,6 +87,26 @@ export function IssueImagesSection({
     } finally {
       setUploading(false);
       if (inputRef.current) inputRef.current.value = "";
+    }
+  };
+
+  const handleOpenImage = async (attachmentId: number) => {
+    setOpeningId(attachmentId);
+    setError(null);
+    try {
+      const { downloadUrl } = isKiosk
+        ? await presignKioskIssueImageDownload(issueId, attachmentId)
+        : await presignOfficeIssueImageDownload(issueId, attachmentId);
+      const opened = window.open(downloadUrl, "_blank", "noopener,noreferrer");
+      if (isKiosk && opened == null) {
+        setError(
+          "The browser blocked the download window. Allow popups for this page or try again."
+        );
+      }
+    } catch (err) {
+      setError(formatError(err, "Failed to open image."));
+    } finally {
+      setOpeningId(null);
     }
   };
 
@@ -175,13 +198,29 @@ export function IssueImagesSection({
               key={img.attachmentId}
               className="group relative overflow-hidden rounded-lg border border-slate-200 bg-slate-50"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={img.url}
-                alt={img.originalFilename}
-                className="aspect-square w-full object-cover"
-                onError={() => onChanged()}
-              />
+              <button
+                type="button"
+                onClick={() => void handleOpenImage(img.attachmentId)}
+                disabled={openingId === img.attachmentId}
+                className="relative block w-full cursor-pointer disabled:cursor-wait"
+                aria-label={`Open ${img.originalFilename}`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={img.url}
+                  alt={img.originalFilename}
+                  className="aspect-square w-full object-cover transition group-hover:opacity-90"
+                  onError={() => onChanged()}
+                />
+                {openingId === img.attachmentId ? (
+                  <span className="absolute inset-0 flex items-center justify-center bg-white/60">
+                    <Loader2
+                      className={`animate-spin text-slate-600 ${isKiosk ? "size-6" : "h-5 w-5"}`}
+                      aria-hidden
+                    />
+                  </span>
+                ) : null}
+              </button>
               <p
                 className={`truncate px-2 py-1 text-slate-600 ${isKiosk ? "text-xs md:text-sm" : "text-xs"}`}
               >

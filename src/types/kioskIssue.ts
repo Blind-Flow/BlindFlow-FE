@@ -1,6 +1,7 @@
 import type { OffsetPageResponse, PageResponse } from "@/types/api";
 import type { IssuePriorityNumber, IssueStatus } from "@/constants/officeIssue";
 import type {
+  IssueImageDownloadPresignResponse,
   IssueWorkstationItem,
   OfficeIssueCommentCreateResponse,
   OfficeIssueCommentResponse,
@@ -115,6 +116,7 @@ export type {
   OfficeIssueImagePresignRequest as KioskIssueImagePresignRequest,
   OfficeIssueImagePresignResponse as KioskIssueImagePresignResponse,
   OfficeIssueImageResponse as KioskIssueImageResponse,
+  IssueImageDownloadPresignResponse as KioskIssueImageDownloadPresignResponse,
 };
 
 /** Offset list — next page when (page + 1) * size < totalElements */

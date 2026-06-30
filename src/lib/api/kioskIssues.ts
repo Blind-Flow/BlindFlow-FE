@@ -14,6 +14,7 @@ import type {
   KioskIssueDetailResponse,
   KioskIssueImageCompleteRequest,
   KioskIssueImageCompleteResponse,
+  KioskIssueImageDownloadPresignResponse,
   KioskIssueImagePresignRequest,
   KioskIssueImagePresignResponse,
   KioskIssuesPageResponse,
@@ -97,6 +98,16 @@ export function postKioskIssueImageComplete(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }
+  );
+}
+
+export function presignKioskIssueImageDownload(
+  issueId: number,
+  attachmentId: number
+): Promise<KioskIssueImageDownloadPresignResponse> {
+  return kioskFetcher<KioskIssueImageDownloadPresignResponse>(
+    `${BASE}/${encodeURIComponent(String(issueId))}/images/${encodeURIComponent(String(attachmentId))}/presign`,
+    { method: "POST" }
   );
 }
 

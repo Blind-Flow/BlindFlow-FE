@@ -7,7 +7,6 @@ import {
   postOfficeJobPickupSignaturePresignUpload,
   postOfficeJobPickupSign,
 } from "@/lib/api/officeJobPickups";
-import { getJob } from "@/lib/api/jobs";
 import { postOfficePickupHandoffDockets } from "@/lib/api/officePickupHandoffDockets";
 import { OfficeApiError } from "@/lib/api/office";
 import { OFFICE_PICKUP_SIGNATURE_ERROR_CODES } from "@/constants/officePickupSignature";
@@ -41,8 +40,6 @@ export type OfficePickupHandoffModalProps = {
   jobId: number;
   pickupId: number;
   jobNo?: string | null;
-  /** 큐 행의 pickupType (표시용; 확정은 서버 라운드 기준) */
-  pickupTypeHint?: string | null;
   onSuccess?: () => void;
 };
 
@@ -52,7 +49,6 @@ export function OfficePickupHandoffModal({
   jobId,
   pickupId,
   jobNo,
-  pickupTypeHint,
   onSuccess,
 }: OfficePickupHandoffModalProps) {
   const [rounds, setRounds] = useState<OfficeJobPickupRoundItem[]>([]);
@@ -79,21 +75,13 @@ export function OfficePickupHandoffModal({
     setDocketRows([]);
     setRounds([]);
     try {
-      const [docketResult, pickupsList, jobDetail] = await Promise.all([
+      const [docketResult, pickupsList] = await Promise.all([
         postOfficePickupHandoffDockets({
           items: [{ jobId, pickupId }],
         }),
         getOfficeJobPickups(jobId),
-        getJob(jobId),
       ]);
-      const latestPickupType = jobDetail.pickupType?.trim() || null;
-      const normalizedDocketRows = Array.isArray(docketResult)
-        ? docketResult.map((row) => ({
-            ...row,
-            pickupType: latestPickupType ?? row.pickupType,
-          }))
-        : [];
-      setDocketRows(normalizedDocketRows);
+      setDocketRows(Array.isArray(docketResult) ? docketResult : []);
       setRounds(Array.isArray(pickupsList) ? pickupsList : []);
     } catch (e) {
       setLoadError(formatOfficePickupSignatureError(e));
@@ -324,11 +312,6 @@ export function OfficePickupHandoffModal({
               Pickup/Delivery Docket
             </h2>
             <p className="mt-1 truncate text-sm text-slate-600">{titleJob}</p>
-            {pickupTypeHint?.trim() && !docketReady ? (
-              <p className="mt-1 text-xs text-slate-500">
-                {pickupTypeHint.trim()}
-              </p>
-            ) : null}
           </div>
           <button
             type="button"

@@ -1,7 +1,9 @@
 "use client";
 
 import { Suspense, useEffect, useState, FormEvent } from "react";
-import { useRouter, useSearchParams } from "next/navigation";import { postAuthLogin } from "@/lib/api/auth";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { postAuthLogin } from "@/lib/api/auth";
 import { parseSafeClientReturnUrl } from "@/lib/client/clientPortalUrl";
 import { LOGIN_DEACTIVATED_QUERY } from "@/lib/auth/deactivatedAccount";
 import { getClientAccessToken, persistClientAuthTokens } from "@/lib/auth/clientTokens";
@@ -162,6 +164,19 @@ function ClientLoginPageContent() {
             {loading ? "Signing in…" : "Sign in"}
           </button>
         </form>
+
+        <div className="mt-4 text-center text-sm">
+          <Link
+            href={
+              email.trim()
+                ? `/client/login/forgot-password?email=${encodeURIComponent(email.trim())}`
+                : "/client/login/forgot-password"
+            }
+            className="text-[#0070ba] hover:underline focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 rounded"
+          >
+            Forgot password?
+          </Link>
+        </div>
 
         <p className="mt-6 text-center text-[13px] whitespace-nowrap text-slate-500 sm:text-sm">
           Track your orders from registration to pickup.

@@ -24,7 +24,6 @@ function kioskJsonBody(obj: object): string {
 }
 
 export interface GetKioskJobBayAssignmentJobsParams {
-  jobNoPrefix?: string;
   jobNo?: string;
   statuses?: string[];
   /** default 0 */
@@ -35,9 +34,6 @@ export interface GetKioskJobBayAssignmentJobsParams {
 
 function buildJobsQuery(params?: GetKioskJobBayAssignmentJobsParams): string {
   const q = new URLSearchParams();
-  if (params?.jobNoPrefix != null && params.jobNoPrefix !== "") {
-    q.set("jobNoPrefix", params.jobNoPrefix);
-  }
   if (params?.jobNo != null && params.jobNo !== "") {
     q.set("jobNo", params.jobNo);
   }

@@ -14,6 +14,7 @@ import type {
   OfficeIssueDetailResponse,
   OfficeIssueImageCompleteRequest,
   OfficeIssueImageCompleteResponse,
+  IssueImageDownloadPresignResponse,
   OfficeIssueImagePresignRequest,
   OfficeIssueImagePresignResponse,
   OfficeIssuePatchRequest,
@@ -151,6 +152,16 @@ export function postOfficeIssueImageComplete(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }
+  );
+}
+
+export function presignOfficeIssueImageDownload(
+  issueId: number,
+  attachmentId: number
+): Promise<IssueImageDownloadPresignResponse> {
+  return officeFetcher<IssueImageDownloadPresignResponse>(
+    `${BASE}/${encodeURIComponent(String(issueId))}/images/${encodeURIComponent(String(attachmentId))}/presign`,
+    { method: "POST" }
   );
 }
 

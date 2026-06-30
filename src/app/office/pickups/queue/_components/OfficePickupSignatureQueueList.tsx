@@ -1067,7 +1067,6 @@ export function OfficePickupSignatureQueueList({
           jobId={handoffRow.jobId}
           pickupId={handoffRow.pickupId}
           jobNo={handoffRow.jobNo}
-          pickupTypeHint={handoffRow.pickupType}
           onSuccess={() => {
             void load("refresh");
             onQueueMutation?.();

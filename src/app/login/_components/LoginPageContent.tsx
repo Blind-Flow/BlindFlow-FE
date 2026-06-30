@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, FormEvent } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Bell, MessageCircle, CheckCircle2 } from "lucide-react";
 import { login } from "@/lib/api/auth";
@@ -132,12 +133,16 @@ export function LoginPageContent() {
 
             {/* Link — Forgot password? */}
             <div className="mt-4 flex flex-wrap items-center justify-center text-sm">
-              <a
-                href="#"
+              <Link
+                href={
+                  email.trim()
+                    ? `/login/forgot-password?email=${encodeURIComponent(email.trim())}`
+                    : "/login/forgot-password"
+                }
                 className="text-[#0070ba] hover:underline focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 rounded"
               >
                 Forgot password?
-              </a>
+              </Link>
             </div>
             </div>
           </div>

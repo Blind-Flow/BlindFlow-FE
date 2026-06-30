@@ -7,7 +7,6 @@ import {
   postOfficePickupBatchSign,
 } from "@/lib/api/officePickupBatch";
 import { getOfficeJobPickups } from "@/lib/api/officeJobPickups";
-import { getJob } from "@/lib/api/jobs";
 import { postOfficePickupHandoffDockets } from "@/lib/api/officePickupHandoffDockets";
 import { OfficeApiError } from "@/lib/api/office";
 import { OFFICE_PICKUP_SIGNATURE_ERROR_CODES } from "@/constants/officePickupSignature";
@@ -110,10 +109,6 @@ export function OfficePickupBatchHandoffModal({
         postOfficePickupHandoffDockets({ items: docketItems }),
         ...jobIds.map((jobId) => getOfficeJobPickups(jobId)),
       ]);
-      const jobDetails = await Promise.all(jobIds.map((jobId) => getJob(jobId)));
-      const pickupTypeByJobId = new Map<number, string | null>(
-        jobDetails.map((job) => [job.jobId, job.pickupType?.trim() || null])
-      );
 
       const roundsByJob = new Map<number, OfficeJobPickupRoundItem[]>();
       jobIds.forEach((jobId, index) => {
@@ -127,14 +122,7 @@ export function OfficePickupBatchHandoffModal({
         roundsByJob
       );
       setEligibilityError(eligibilityMessage);
-      const normalizedDocketRows = Array.isArray(docketResult)
-        ? docketResult.map((row) => ({
-            ...row,
-            pickupType:
-              pickupTypeByJobId.get(row.jobId) ?? row.pickupType,
-          }))
-        : [];
-      setDocketRows(normalizedDocketRows);
+      setDocketRows(Array.isArray(docketResult) ? docketResult : []);
     } catch (e) {
       setLoadError(formatOfficePickupSignatureError(e));
       setDocketRows([]);

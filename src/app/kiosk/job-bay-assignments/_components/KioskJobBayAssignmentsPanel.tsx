@@ -49,7 +49,7 @@ function isBayMutationBlockedForJobStatus(jobStatus: string): boolean {
   return u === "SHIPPED" || u === "CANCELLED";
 }
 
-type JobsAssignmentsSearchMode = "JOB_PREFIX" | "JOB_CONTAINS" | "BAY_NUMBER";
+type JobsAssignmentsSearchMode = "JOB_CONTAINS" | "BAY_NUMBER";
 
 function lastPageIndex(totalElements: number, size: number): number {
   if (totalElements <= 0) return 0;
@@ -279,12 +279,9 @@ export function KioskJobBayAssignmentsPanel() {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
   const [searchMode, setSearchMode] =
-    useState<JobsAssignmentsSearchMode>("JOB_PREFIX");
+    useState<JobsAssignmentsSearchMode>("JOB_CONTAINS");
   const [searchInput, setSearchInput] = useState("");
-  const [appliedFilters, setAppliedFilters] = useState({
-    jobNoPrefix: "",
-    jobNo: "",
-  });
+  const [appliedJobNo, setAppliedJobNo] = useState("");
 
   const [gridLoading, setGridLoading] = useState(true);
   const [gridError, setGridError] = useState<string | null>(null);
@@ -316,8 +313,7 @@ export function KioskJobBayAssignmentsPanel() {
     setGridError(null);
     try {
       const res = await getKioskJobBayAssignmentJobs({
-        jobNoPrefix: appliedFilters.jobNoPrefix.trim() || undefined,
-        jobNo: appliedFilters.jobNo.trim() || undefined,
+        jobNo: appliedJobNo.trim() || undefined,
         page,
         size: pageSize,
       });
@@ -350,7 +346,7 @@ export function KioskJobBayAssignmentsPanel() {
     } finally {
       setGridLoading(false);
     }
-  }, [appliedFilters, page, pageSize, resumeTick]);
+  }, [appliedJobNo, page, pageSize, resumeTick]);
 
   useEffect(() => {
     void loadGrid();
@@ -505,10 +501,7 @@ export function KioskJobBayAssignmentsPanel() {
       await handleBaySearch();
       return;
     }
-    setAppliedFilters({
-      jobNoPrefix: searchMode === "JOB_PREFIX" ? searchInput : "",
-      jobNo: searchMode === "JOB_CONTAINS" ? searchInput : "",
-    });
+    setAppliedJobNo(searchInput);
     setPage(0);
   }, [handleBaySearch, searchInput, searchMode]);
 
@@ -607,8 +600,7 @@ export function KioskJobBayAssignmentsPanel() {
                   }
                   className="min-h-9 rounded-md border border-slate-300 bg-white px-2 text-sm"
                 >
-                  <option value="JOB_PREFIX">Job number starts with</option>
-                  <option value="JOB_CONTAINS">Job number contains</option>
+                  <option value="JOB_CONTAINS">Job number</option>
                   <option value="BAY_NUMBER">Bay number</option>
                 </select>
               </label>
@@ -628,11 +620,7 @@ export function KioskJobBayAssignmentsPanel() {
                   }}
                   inputMode={searchMode === "BAY_NUMBER" ? "numeric" : "text"}
                   placeholder={
-                    searchMode === "JOB_PREFIX"
-                      ? "e.g. W05-"
-                      : searchMode === "JOB_CONTAINS"
-                        ? "Partial job number"
-                        : "1–100"
+                    searchMode === "JOB_CONTAINS" ? "Partial job number" : "1–100"
                   }
                   className="min-h-9 w-full rounded-md border border-slate-300 px-2 text-sm outline-none focus:ring-2 focus:ring-slate-900/15"
                 />

@@ -143,6 +143,12 @@ export interface OfficeIssueImagePresignResponse {
   expiresAt: string;
 }
 
+/** POST .../images/{attachmentId}/presign */
+export interface IssueImageDownloadPresignResponse {
+  downloadUrl: string;
+  expiresAt: string;
+}
+
 /** POST .../images/complete */
 export interface OfficeIssueImageCompleteRequest {
   objectKey: string;

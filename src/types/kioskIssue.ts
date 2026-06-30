@@ -115,6 +115,7 @@ export type {
   OfficeIssueImagePresignRequest as KioskIssueImagePresignRequest,
   OfficeIssueImagePresignResponse as KioskIssueImagePresignResponse,
   OfficeIssueImageResponse as KioskIssueImageResponse,
+  IssueImageDownloadPresignResponse as KioskIssueImageDownloadPresignResponse,
 };
 
 /** Offset list — next page when (page + 1) * size < totalElements */

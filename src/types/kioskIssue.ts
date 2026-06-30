@@ -1,6 +1,7 @@
 import type { OffsetPageResponse, PageResponse } from "@/types/api";
 import type { IssuePriorityNumber, IssueStatus } from "@/constants/officeIssue";
 import type {
+  IssueImageDownloadPresignResponse,
   IssueWorkstationItem,
   OfficeIssueCommentCreateResponse,
   OfficeIssueCommentResponse,

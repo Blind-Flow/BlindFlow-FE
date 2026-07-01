@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, Suspense } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { ArrowLeft, Plus } from "lucide-react";
 import { getClient, updateClient } from "@/lib/api/clients";
+import { WORLD_BLINDS_CLIENT_ID } from "@/constants/worldBlindsClient";
+import { ClientMembersSection } from "@/app/office/clients/_components/ClientMembersSection";
 import type { ClientType } from "@/types/client";
 
 const TYPE_OPTIONS: { value: ClientType; label: string }[] = [
@@ -13,8 +15,24 @@ const TYPE_OPTIONS: { value: ClientType; label: string }[] = [
 ];
 
 export default function EditClientPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-[200px] items-center justify-center">
+          <p className="text-slate-500">Loading...</p>
+        </div>
+      }
+    >
+      <EditClientPageContent />
+    </Suspense>
+  );
+}
+
+function EditClientPageContent() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const showAddMemberPrompt = searchParams.get("addMember") === "1";
   const clientId =
     typeof params.clientId === "string"
       ? parseInt(params.clientId, 10)
@@ -23,6 +41,7 @@ export default function EditClientPage() {
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [type, setType] = useState<ClientType>("INTERNAL");
+  const [loadedClientId, setLoadedClientId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +57,7 @@ export default function EditClientPage() {
         setCode(c.code);
         setName(c.name);
         setType(c.type);
+        setLoadedClientId(c.clientId);
       })
       .catch((err) => {
         setError(err instanceof Error ? err.message : "Failed to load client.");
@@ -92,7 +112,7 @@ export default function EditClientPage() {
   }
 
   return (
-    <div className="animate-fade-in mx-auto max-w-xl">
+    <div className="animate-fade-in mx-auto max-w-3xl">
       <div className="mb-6 flex items-center gap-4">
         <Link
           href="/office/clients"
@@ -108,6 +128,20 @@ export default function EditClientPage() {
       </h1>
 
       <form onSubmit={handleSubmit} className="mt-6 space-y-6">
+        {showAddMemberPrompt && clientId !== WORLD_BLINDS_CLIENT_ID && (
+          <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+            <p className="font-medium">Client created.</p>
+            <p className="mt-1">Add the first member for client portal access?</p>
+            <Link
+              href={`/office/clients/${clientId}/members/new`}
+              className="mt-2 inline-flex items-center gap-1 font-medium text-[#0070ba] hover:underline"
+            >
+              <Plus className="h-4 w-4" />
+              Add first member
+            </Link>
+          </div>
+        )}
+
         {error && (
           <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
             {error}
@@ -189,6 +223,12 @@ export default function EditClientPage() {
           </Link>
         </div>
       </form>
+
+      {loadedClientId != null && clientId !== WORLD_BLINDS_CLIENT_ID && (
+        <div className="mt-8">
+          <ClientMembersSection clientId={clientId} clientName={name} />
+        </div>
+      )}
     </div>
   );
 }

@@ -5,38 +5,24 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { registerUser } from "@/lib/api/users";
-import { getClients } from "@/lib/api/clients";
-import { canAssignMasterOffice } from "@/lib/users/userFormRules";
+import { WORLD_BLINDS_CLIENT_ID } from "@/constants/worldBlindsClient";
+import {
+  STAFF_ROLE_OPTIONS,
+  canAssignMasterOffice,
+} from "@/lib/users/userFormRules";
 import { registerUserErrorMessage } from "@/lib/users/userAccountErrors";
 import type { RegisterUserRequest, Role } from "@/types/user";
-import type { ClientResponse } from "@/types/client";
-
-const ROLE_OPTIONS: { value: Role; label: string }[] = [
-  { value: "OFFICE", label: "Office" },
-  { value: "WORKER", label: "Worker" },
-  { value: "CLIENT", label: "Client" },
-];
 
 export default function NewUserPage() {
   const router = useRouter();
-  const [clients, setClients] = useState<ClientResponse[]>([]);
-  const [clientsLoading, setClientsLoading] = useState(true);
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
-  const [clientId, setClientId] = useState<number | "">("");
-  const [role, setRole] = useState<Role>("OFFICE");
+  const [role, setRole] = useState<Extract<Role, "OFFICE" | "WORKER">>("OFFICE");
   const [isMaster, setIsMaster] = useState(false);
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    getClients({ page: 0, size: 500 })
-      .then((res) => setClients(res.content.filter((c) => c.isActive)))
-      .catch(() => setClients([]))
-      .finally(() => setClientsLoading(false));
-  }, []);
 
   const masterOfficeAllowed = canAssignMasterOffice(role);
 
@@ -50,16 +36,10 @@ export default function NewUserPage() {
     (e: React.FormEvent) => {
       e.preventDefault();
       setError(null);
-      const id: number | undefined =
-        clientId === "" ? undefined : clientId;
-      if (id === undefined) {
-        setError("Please select a client.");
-        return;
-      }
       const body: RegisterUserRequest = {
         email: email.trim(),
         fullName: fullName.trim(),
-        clientId: id,
+        clientId: WORLD_BLINDS_CLIENT_ID,
         role,
         isMaster: masterOfficeAllowed ? isMaster : false,
         phone: phone.trim() || undefined,
@@ -77,7 +57,7 @@ export default function NewUserPage() {
         })
         .finally(() => setSubmitting(false));
     },
-    [email, fullName, clientId, role, isMaster, masterOfficeAllowed, phone, address, router]
+    [email, fullName, role, isMaster, masterOfficeAllowed, phone, address, router]
   );
 
   return (
@@ -95,6 +75,7 @@ export default function NewUserPage() {
       <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
         Add staff
       </h1>
+      <p className="mt-1 text-sm text-slate-500">World Blinds office or worker</p>
 
       <form onSubmit={handleSubmit} className="mt-6 space-y-6">
         {error && (
@@ -134,36 +115,18 @@ export default function NewUserPage() {
               />
             </div>
             <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
-              <label htmlFor="user-clientId" className="text-sm text-slate-600 sm:w-28">
-                Client <span className="text-red-500">*</span>
-              </label>
-              <select
-                id="user-clientId"
-                value={clientId}
-                onChange={(e) => setClientId(e.target.value === "" ? "" : Number(e.target.value))}
-                required
-                disabled={clientsLoading}
-                className="w-full flex-1 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20 disabled:opacity-60"
-              >
-                <option value="">Select</option>
-                {clients.map((c) => (
-                  <option key={c.clientId} value={c.clientId}>
-                    {c.name} ({c.code})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
               <label htmlFor="user-role" className="text-sm text-slate-600 sm:w-28">
                 Role <span className="text-red-500">*</span>
               </label>
               <select
                 id="user-role"
                 value={role}
-                onChange={(e) => setRole(e.target.value as Role)}
+                onChange={(e) =>
+                  setRole(e.target.value as Extract<Role, "OFFICE" | "WORKER">)
+                }
                 className="w-full flex-1 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
               >
-                {ROLE_OPTIONS.map((opt) => (
+                {STAFF_ROLE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>

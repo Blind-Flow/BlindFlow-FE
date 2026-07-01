@@ -16,6 +16,7 @@ import {
   ChevronsUpDown,
 } from "lucide-react";
 import { getUsers, deleteUser, resetPassword, activateUser } from "@/lib/api/users";
+import { WORLD_BLINDS_CLIENT_NAME } from "@/constants/worldBlindsClient";
 import { getOfficeUserIdFromToken } from "@/lib/auth/jwtPayload";
 import {
   USERS_PAGE_SIZE,
@@ -27,17 +28,17 @@ import {
   activateUserErrorMessage,
   usersListErrorMessage,
 } from "@/lib/users/userAccountErrors";
-import type { UserListResponse, Role } from "@/types/user";
+import type { UserListResponse } from "@/types/user";
 
-const ROLE_LABEL: Record<Role, string> = {
+type StaffRole = "OFFICE" | "WORKER";
+
+const ROLE_LABEL: Record<StaffRole, string> = {
   OFFICE: "Office",
   WORKER: "Worker",
-  CLIENT: "Client",
 };
 
-const ROLE_FILTER_OPTIONS: { value: "" | Role; label: string }[] = [
+const ROLE_FILTER_OPTIONS: { value: "" | StaffRole; label: string }[] = [
   { value: "", label: "All" },
-  { value: "CLIENT", label: "Client" },
   { value: "OFFICE", label: "Office" },
   { value: "WORKER", label: "Worker" },
 ];
@@ -46,11 +47,9 @@ export default function UsersListPage() {
   const [page, setPage] = useState(0);
   const [sortField, setSortField] = useState<UsersSortField>("fullName");
   const [sortDir, setSortDir] = useState<UsersSortDir>("asc");
-  const [roleFilter, setRoleFilter] = useState<Role | "">("");
+  const [roleFilter, setRoleFilter] = useState<StaffRole | "">("");
   const [fullNameQuery, setFullNameQuery] = useState("");
-  const [clientNameQuery, setClientNameQuery] = useState("");
   const [debouncedFullName, setDebouncedFullName] = useState("");
-  const [debouncedClientName, setDebouncedClientName] = useState("");
   const [data, setData] = useState<{
     content: UserListResponse[];
     totalPages: number;
@@ -78,20 +77,8 @@ export default function UsersListPage() {
     return () => clearTimeout(t);
   }, [fullNameQuery]);
 
-  useEffect(() => {
-    const t = setTimeout(() => {
-      const next = clientNameQuery.trim();
-      setDebouncedClientName((prev) => {
-        if (prev !== next) setPage(0);
-        return next;
-      });
-    }, 350);
-    return () => clearTimeout(t);
-  }, [clientNameQuery]);
-
   const sortParam = buildUsersSortParam(sortField, sortDir);
-  const hasActiveFilters =
-    debouncedFullName !== "" || debouncedClientName !== "" || roleFilter !== "";
+  const hasActiveFilters = debouncedFullName !== "" || roleFilter !== "";
 
   const fetchList = useCallback(() => {
     setLoading(true);
@@ -100,9 +87,9 @@ export default function UsersListPage() {
       page,
       size: USERS_PAGE_SIZE,
       sort: sortParam,
+      clientName: WORLD_BLINDS_CLIENT_NAME,
       role: roleFilter || undefined,
       fullName: debouncedFullName || undefined,
-      clientName: debouncedClientName || undefined,
     })
       .then((usersRes) => {
         setData({
@@ -119,7 +106,7 @@ export default function UsersListPage() {
         setError(usersListErrorMessage(err));
       })
       .finally(() => setLoading(false));
-  }, [page, sortParam, roleFilter, debouncedFullName, debouncedClientName]);
+  }, [page, sortParam, roleFilter, debouncedFullName]);
 
   useEffect(() => {
     fetchList();
@@ -188,7 +175,6 @@ export default function UsersListPage() {
 
   const clearFilters = () => {
     setFullNameQuery("");
-    setClientNameQuery("");
     setRoleFilter("");
     setPage(0);
   };
@@ -252,7 +238,7 @@ export default function UsersListPage() {
             Staff
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Total {totalElements}
+            World Blinds · Total {totalElements}
           </p>
         </div>
         <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-end">
@@ -267,21 +253,10 @@ export default function UsersListPage() {
               aria-label="Search staff by name"
             />
           </div>
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-            <input
-              type="search"
-              placeholder="Search by client..."
-              value={clientNameQuery}
-              onChange={(e) => setClientNameQuery(e.target.value)}
-              className="w-full min-w-[160px] rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba] sm:w-44"
-              aria-label="Search staff by client name"
-            />
-          </div>
           <select
             value={roleFilter}
             onChange={(e) => {
-              setRoleFilter(e.target.value === "" ? "" : (e.target.value as Role));
+              setRoleFilter(e.target.value === "" ? "" : (e.target.value as StaffRole));
               setPage(0);
             }}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
@@ -327,7 +302,7 @@ export default function UsersListPage() {
           <Search className="mx-auto h-12 w-12 text-slate-400" />
           <p className="mt-3 font-medium text-slate-700">No staff match your filters</p>
           <p className="mt-1 text-sm text-slate-500">
-            Try different name, client, or role filters.
+            Try different name or role filters.
           </p>
           <button
             type="button"
@@ -348,7 +323,6 @@ export default function UsersListPage() {
                   <SortableTh field="fullName" label="Name" />
                   <th className="px-4 py-3 font-medium text-slate-700">Phone</th>
                   <SortableTh field="role" label="Role" />
-                  <SortableTh field="clientName" label="Client" />
                   <th className="px-4 py-3 font-medium text-slate-700">Master</th>
                   <th className="px-4 py-3 font-medium text-slate-700">Status</th>
                   <th className="w-0 px-4 py-3" aria-label="Actions" />
@@ -369,10 +343,7 @@ export default function UsersListPage() {
                     <td className="px-4 py-3 text-slate-900">{u.fullName}</td>
                     <td className="px-4 py-3 text-slate-600">{u.phone ?? "—"}</td>
                     <td className="px-4 py-3 text-slate-600">
-                      {ROLE_LABEL[u.role]}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {u.clientName ?? (u.clientId != null ? `#${u.clientId}` : "—")}
+                      {ROLE_LABEL[u.role as StaffRole] ?? u.role}
                     </td>
                     <td className="px-4 py-3">
                       {u.isMaster ? (

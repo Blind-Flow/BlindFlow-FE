@@ -5,18 +5,14 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { getUser, updateUser } from "@/lib/api/users";
-import { getClients } from "@/lib/api/clients";
-import { clientsForUserSelect } from "@/lib/clients/clientSelectOptions";
-import { canAssignMasterOffice } from "@/lib/users/userFormRules";
+import { WORLD_BLINDS_CLIENT_ID } from "@/constants/worldBlindsClient";
+import {
+  STAFF_ROLE_OPTIONS,
+  canAssignMasterOffice,
+  isStaffRole,
+} from "@/lib/users/userFormRules";
 import { updateUserErrorMessage } from "@/lib/users/userAccountErrors";
 import type { Role } from "@/types/user";
-import type { ClientResponse } from "@/types/client";
-
-const ROLE_OPTIONS: { value: Role; label: string }[] = [
-  { value: "OFFICE", label: "Office" },
-  { value: "WORKER", label: "Worker" },
-  { value: "CLIENT", label: "Client" },
-];
 
 export default function EditUserPage() {
   const params = useParams();
@@ -26,17 +22,16 @@ export default function EditUserPage() {
       ? parseInt(params.userId, 10)
       : NaN;
 
-  const [clients, setClients] = useState<ClientResponse[]>([]);
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
-  const [clientId, setClientId] = useState<number | "">("");
-  const [role, setRole] = useState<Role>("OFFICE");
+  const [role, setRole] = useState<Extract<Role, "OFFICE" | "WORKER">>("OFFICE");
   const [isMaster, setIsMaster] = useState(false);
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [redirectClientId, setRedirectClientId] = useState<number | null>(null);
 
   useEffect(() => {
     if (Number.isNaN(userId)) {
@@ -44,25 +39,33 @@ export default function EditUserPage() {
       setError("Invalid user ID.");
       return;
     }
-    Promise.all([
-      getUser(userId),
-      getClients({ page: 0, size: 500 }),
-    ])
-      .then(([user, clientsRes]) => {
+    getUser(userId)
+      .then((user) => {
+        if (user.role === "CLIENT") {
+          setRedirectClientId(user.clientId ?? null);
+          return;
+        }
+        if (!isStaffRole(user.role)) {
+          setError("This account cannot be edited from Staff.");
+          return;
+        }
         setEmail(user.email);
         setFullName(user.fullName);
-        setClientId(user.clientId ?? "");
         setRole(user.role);
         setIsMaster(user.isMaster);
         setPhone(user.phone ?? "");
         setAddress(user.address ?? "");
-        setClients(clientsForUserSelect(clientsRes.content, user.clientId));
       })
       .catch((err) => {
         setError(err instanceof Error ? err.message : "Failed to load user.");
       })
       .finally(() => setLoading(false));
   }, [userId]);
+
+  useEffect(() => {
+    if (redirectClientId == null) return;
+    router.replace(`/office/clients/${redirectClientId}/members/${userId}/edit`);
+  }, [redirectClientId, router, userId]);
 
   const masterOfficeAllowed = canAssignMasterOffice(role);
 
@@ -80,7 +83,7 @@ export default function EditUserPage() {
       const body = {
         email: email.trim(),
         fullName: fullName.trim(),
-        clientId: clientId === "" ? undefined : (clientId as number),
+        clientId: WORLD_BLINDS_CLIENT_ID,
         role,
         isMaster: masterOfficeAllowed ? isMaster : false,
         phone: phone.trim() || undefined,
@@ -102,10 +105,10 @@ export default function EditUserPage() {
         })
         .finally(() => setSubmitting(false));
     },
-    [userId, email, fullName, clientId, role, isMaster, masterOfficeAllowed, phone, address, router]
+    [userId, email, fullName, role, isMaster, masterOfficeAllowed, phone, address, router]
   );
 
-  if (loading) {
+  if (loading || redirectClientId != null) {
     return (
       <div className="flex min-h-[200px] items-center justify-center">
         <p className="text-slate-500">Loading...</p>
@@ -185,34 +188,18 @@ export default function EditUserPage() {
               />
             </div>
             <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
-              <label htmlFor="user-clientId" className="text-sm text-slate-600 sm:w-28">
-                Client
-              </label>
-              <select
-                id="user-clientId"
-                value={clientId}
-                onChange={(e) => setClientId(e.target.value === "" ? "" : Number(e.target.value))}
-                className="w-full flex-1 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-              >
-                <option value="">Select</option>
-                {clients.map((c) => (
-                  <option key={c.clientId} value={c.clientId}>
-                    {c.name} ({c.code})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
               <label htmlFor="user-role" className="text-sm text-slate-600 sm:w-28">
                 Role
               </label>
               <select
                 id="user-role"
                 value={role}
-                onChange={(e) => setRole(e.target.value as Role)}
+                onChange={(e) =>
+                  setRole(e.target.value as Extract<Role, "OFFICE" | "WORKER">)
+                }
                 className="w-full flex-1 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
               >
-                {ROLE_OPTIONS.map((opt) => (
+                {STAFF_ROLE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>

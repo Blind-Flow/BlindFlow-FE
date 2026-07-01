@@ -31,7 +31,9 @@ export default function NewClientPage() {
       }
       setSubmitting(true);
       createClient(body)
-        .then(() => router.push("/office/clients"))
+        .then((created) =>
+          router.push(`/office/clients/${created.clientId}/edit?addMember=1`)
+        )
         .catch((err) => {
           setError(err instanceof Error ? err.message : "Registration failed.");
         })

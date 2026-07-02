@@ -112,32 +112,33 @@ export function filterFabricNameGroupsBySearch(
   return result;
 }
 
-/** Keys to expand for a search query (name + matching colour groups). */
-export function fabricAccordionKeysToExpandForSearch(
-  fabrics: FabricResponse[],
-  searchQuery: string,
+/** Keys to expand for groups visible after search filtering. */
+export function fabricAccordionKeysToExpandForFilteredGroups(
+  groups: FabricNameGroup[],
 ): Set<string> {
-  const q = searchQuery.trim().toLowerCase();
   const keys = new Set<string>();
-  if (!q) return keys;
-
-  for (const ng of groupFabricsByName(fabrics)) {
-    const nameMatches = ng.name.toLowerCase().includes(q);
-    if (nameMatches) {
-      keys.add(ng.key);
-      for (const cg of ng.colours) {
-        keys.add(cg.key);
-      }
-      continue;
-    }
+  for (const ng of groups) {
+    keys.add(ng.key);
     for (const cg of ng.colours) {
-      if (cg.colour.toLowerCase().includes(q)) {
-        keys.add(ng.key);
-        keys.add(cg.key);
-      }
+      keys.add(cg.key);
     }
   }
   return keys;
+}
+
+/** Collapsed keys for fabrics; optionally expand only filtered search results. */
+export function fabricAccordionCollapsedKeys(
+  fabrics: FabricResponse[],
+  filteredGroupsToExpand?: FabricNameGroup[],
+): Set<string> {
+  const collapsed = allFabricAccordionKeys(fabrics);
+  if (!filteredGroupsToExpand) return collapsed;
+  for (const k of fabricAccordionKeysToExpandForFilteredGroups(
+    filteredGroupsToExpand,
+  )) {
+    collapsed.delete(k);
+  }
+  return collapsed;
 }
 
 export { fabricNameColourGroupKey };

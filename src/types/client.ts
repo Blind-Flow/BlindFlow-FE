@@ -2,14 +2,12 @@
 // Office Clients — backend DTO
 // =============================================================================
 
-/** Client type. Labels: INTERNAL, EXTERNAL */
-export type ClientType = 'INTERNAL' | 'EXTERNAL';
-
 export interface ClientResponse {
   clientId: number;
   code: string;
   name: string;
-  type: ClientType;
+  /** Office-shared notes about this client (optional). */
+  remarks?: string | null;
   isActive: boolean;
   createdAt: string; // ISO 8601
 }
@@ -17,11 +15,10 @@ export interface ClientResponse {
 export interface ClientCreateRequest {
   code: string;
   name: string;
-  type: ClientType;
 }
 
 export interface ClientUpdateRequest {
   code?: string;
   name?: string;
-  type?: ClientType;
+  remarks?: string;
 }

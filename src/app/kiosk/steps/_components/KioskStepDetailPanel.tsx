@@ -20,8 +20,7 @@ import { KioskOpenIssueBadge } from "@/app/kiosk/_components/KioskOpenIssueBadge
 import { KioskStepIssuesSection } from "./KioskStepIssuesSection";
 import { KioskStepJobFilesSection } from "./KioskStepJobFilesSection";
 import { KioskCuttingMapEntry } from "./KioskCuttingMapEntry";
-import { KioskCuttingWorkModeModal } from "./KioskCuttingWorkModeModal";
-import { KioskItemWorkListModal } from "./KioskItemWorkListModal";
+import { KioskWorkListModal } from "./KioskWorkListModal";
 import { JOB_SECTION_STEP_STATUS } from "@/constants/jobSectionStepOffice";
 import { isKioskJobStatusWorkBlocking } from "@/constants/kioskWsUx";
 import { getKioskCuttingPlan } from "@/lib/api/cuttingPlan";
@@ -279,8 +278,7 @@ export function KioskStepDetailPanel({
     useState(false);
   const [completedItemIds, setCompletedItemIds] = useState<number[]>([]);
   const [hasHydratedItemProgress, setHasHydratedItemProgress] = useState(false);
-  const [itemWorkListOpen, setItemWorkListOpen] = useState(false);
-  const [cuttingWorkModeOpen, setCuttingWorkModeOpen] = useState(false);
+  const [workListOpen, setWorkListOpen] = useState(false);
   const [cuttingPlan, setCuttingPlan] = useState<CuttingPlanResponse | null>(null);
   const [cuttingPlanFetchSettled, setCuttingPlanFetchSettled] = useState(false);
   const [completedCutKeys, setCompletedCutKeys] = useState<string[]>([]);
@@ -374,22 +372,14 @@ export function KioskStepDetailPanel({
     setWorkSnapshot({
       stepId: detail.stepId,
       jobId: detail.jobId,
-      itemWorkListOpen,
-      cuttingWorkModeOpen,
+      workListOpen,
     });
     return () => setWorkSnapshot(null);
-  }, [
-    stepId,
-    detail,
-    itemWorkListOpen,
-    cuttingWorkModeOpen,
-    setWorkSnapshot,
-  ]);
+  }, [stepId, detail, workListOpen, setWorkSnapshot]);
 
   useEffect(() => {
     registerCloseWorkModals(() => {
-      setItemWorkListOpen(false);
-      setCuttingWorkModeOpen(false);
+      setWorkListOpen(false);
     });
     return () => registerCloseWorkModals(null);
   }, [registerCloseWorkModals]);
@@ -462,8 +452,7 @@ export function KioskStepDetailPanel({
           return next;
         });
         setActionSuccess("Step completed successfully.");
-        setItemWorkListOpen(false);
-        setCuttingWorkModeOpen(false);
+        setWorkListOpen(false);
         await loadRef.current();
       } catch (e) {
         if (isKioskApiError(e)) {
@@ -643,13 +632,12 @@ export function KioskStepDetailPanel({
   }, [activeItemSection]);
 
   const syncWorkSessionSnapshot = useCallback(
-    (modal: { itemWorkListOpen: boolean; cuttingWorkModeOpen: boolean }) => {
+    (nextWorkListOpen: boolean) => {
       if (!detail) return;
       setWorkSnapshot({
         stepId: detail.stepId,
         jobId: detail.jobId,
-        itemWorkListOpen: modal.itemWorkListOpen,
-        cuttingWorkModeOpen: modal.cuttingWorkModeOpen,
+        workListOpen: nextWorkListOpen,
       });
     },
     [detail, setWorkSnapshot]
@@ -658,12 +646,8 @@ export function KioskStepDetailPanel({
   const blockJobStatusDuringWorkSession = useCallback(
     (fromStatus?: string | null) => {
       if (!detail) return;
-      setItemWorkListOpen(false);
-      setCuttingWorkModeOpen(false);
-      syncWorkSessionSnapshot({
-        itemWorkListOpen: false,
-        cuttingWorkModeOpen: false,
-      });
+      setWorkListOpen(false);
+      syncWorkSessionSnapshot(false);
       setBlocking(kioskJobStatusBlockState(detail, fromStatus));
     },
     [detail, setBlocking, syncWorkSessionSnapshot]
@@ -675,38 +659,25 @@ export function KioskStepDetailPanel({
       blockJobStatusDuringWorkSession(null);
       return;
     }
-    if (hasCuttingPlan && cuttingPlan) {
-      setCuttingWorkModeOpen(true);
-      syncWorkSessionSnapshot({
-        itemWorkListOpen: false,
-        cuttingWorkModeOpen: true,
-      });
-      return;
-    }
-    setItemWorkListOpen(true);
-    syncWorkSessionSnapshot({
-      itemWorkListOpen: true,
-      cuttingWorkModeOpen: false,
-    });
-  }, [
-    blockJobStatusDuringWorkSession,
-    cuttingPlan,
-    detail,
-    hasCuttingPlan,
-    syncWorkSessionSnapshot,
-  ]);
+    setWorkListOpen(true);
+    syncWorkSessionSnapshot(true);
+  }, [blockJobStatusDuringWorkSession, detail, syncWorkSessionSnapshot]);
+
+  const closeWorkList = useCallback(() => {
+    setWorkListOpen(false);
+    syncWorkSessionSnapshot(false);
+  }, [syncWorkSessionSnapshot]);
 
   useEffect(() => {
     if (!detail) return;
-    if (!(itemWorkListOpen || cuttingWorkModeOpen)) return;
+    if (!workListOpen) return;
     if (!isKioskJobStatusWorkBlocking(detail.jobStatus)) return;
     blockJobStatusDuringWorkSession(prevJobStatusRef.current);
   }, [
     blockJobStatusDuringWorkSession,
-    cuttingWorkModeOpen,
     detail,
     detail?.jobStatus,
-    itemWorkListOpen,
+    workListOpen,
   ]);
 
   useEffect(() => {
@@ -1340,32 +1311,25 @@ export function KioskStepDetailPanel({
             )}
           </section>
 
-          <KioskItemWorkListModal
-            open={itemWorkListOpen}
-            onClose={() => setItemWorkListOpen(false)}
+          <KioskWorkListModal
+            open={workListOpen}
+            onClose={closeWorkList}
             stepId={detail.stepId}
-            section={itemWorkListSection}
+            hasCuttingPlan={hasCuttingPlan}
+            cuttingPlan={hasCuttingPlan ? cuttingPlan : null}
+            sectionItems={detail.items ?? []}
+            completedCutKeys={completedCutKeys}
+            cutProgressDoneCount={cutProgressDoneCount}
+            cutProgressTotalCount={cutProgressTotalCount}
+            onToggleCutDone={toggleCutDone}
+            itemSection={itemWorkListSection}
             visibleFieldKeys={visibleItemFieldKeys}
             fieldsSchema={activeItemSection?.fieldsSchema}
             completedItemIds={completedItemIds}
-            progressDoneCount={progressDoneCount}
-            progressTotalCount={progressTotalCount}
+            itemProgressDoneCount={progressDoneCount}
+            itemProgressTotalCount={progressTotalCount}
             onToggleItemDone={toggleItemDone}
           />
-
-          {cuttingPlan && hasCuttingPlan ? (
-            <KioskCuttingWorkModeModal
-              open={cuttingWorkModeOpen}
-              onClose={() => setCuttingWorkModeOpen(false)}
-              stepId={detail.stepId}
-              plan={cuttingPlan}
-              sectionItems={detail.items ?? []}
-              completedCutKeys={completedCutKeys}
-              progressDoneCount={cutProgressDoneCount}
-              progressTotalCount={cutProgressTotalCount}
-              onToggleCutDone={toggleCutDone}
-            />
-          ) : null}
 
           <div className="flex flex-col gap-3">
             <KioskCuttingMapEntry

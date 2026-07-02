@@ -14,8 +14,7 @@ import {
 export type KioskStepWorkSnapshot = {
   stepId: number;
   jobId: number;
-  itemWorkListOpen: boolean;
-  cuttingWorkModeOpen: boolean;
+  workListOpen: boolean;
 };
 
 export type KioskStepWorkContextValue = {
@@ -86,14 +85,11 @@ export function stepIdFromKioskPathname(pathname: string): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-/** Item work list or cutting work mode modal is open. */
+/** Item/cutting work list modal is open. */
 export function isKioskWorkSessionOpen(
   snapshot: KioskStepWorkSnapshot | null | undefined
 ): boolean {
-  return (
-    snapshot != null &&
-    (snapshot.itemWorkListOpen || snapshot.cuttingWorkModeOpen)
-  );
+  return snapshot != null && snapshot.workListOpen;
 }
 
 /** Step detail route or item/cutting work modal open. */

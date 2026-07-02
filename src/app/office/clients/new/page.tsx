@@ -5,18 +5,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { createClient } from "@/lib/api/clients";
-import type { ClientCreateRequest, ClientType } from "@/types/client";
-
-const TYPE_OPTIONS: { value: ClientType; label: string }[] = [
-  { value: "INTERNAL", label: "Internal" },
-  { value: "EXTERNAL", label: "External" },
-];
+import type { ClientCreateRequest } from "@/types/client";
 
 export default function NewClientPage() {
   const router = useRouter();
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
-  const [type, setType] = useState<ClientType>("INTERNAL");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,7 +18,7 @@ export default function NewClientPage() {
     (e: React.FormEvent) => {
       e.preventDefault();
       setError(null);
-      const body: ClientCreateRequest = { code: code.trim(), name: name.trim(), type };
+      const body: ClientCreateRequest = { code: code.trim(), name: name.trim() };
       if (!body.code || !body.name) {
         setError("Please enter code and name.");
         return;
@@ -39,7 +33,7 @@ export default function NewClientPage() {
         })
         .finally(() => setSubmitting(false));
     },
-    [code, name, type, router]
+    [code, name, router]
   );
 
   return (
@@ -100,26 +94,6 @@ export default function NewClientPage() {
                 required
                 className="w-full flex-1 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
               />
-            </div>
-            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
-              <label
-                htmlFor="client-type"
-                className="text-sm text-slate-600 sm:w-28"
-              >
-                Type <span className="text-red-500">*</span>
-              </label>
-              <select
-                id="client-type"
-                value={type}
-                onChange={(e) => setType(e.target.value as ClientType)}
-                className="w-full flex-1 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-              >
-                {TYPE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
             </div>
           </div>
         </section>

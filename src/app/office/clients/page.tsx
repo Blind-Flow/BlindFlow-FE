@@ -17,14 +17,9 @@ import {
 import { getClients, deleteClient, activateClient } from "@/lib/api/clients";
 import { CLIENTS_PAGE_SIZE } from "@/lib/clients/listQuery";
 import { activateClientErrorMessage } from "@/lib/users/userAccountErrors";
-import type { ClientResponse, ClientType } from "@/types/client";
+import type { ClientResponse } from "@/types/client";
 
 type SortDir = "asc" | "desc";
-
-const TYPE_LABEL: Record<ClientType, string> = {
-  INTERNAL: "Internal",
-  EXTERNAL: "External",
-};
 
 function formatDate(iso: string) {
   try {
@@ -264,7 +259,6 @@ export default function ClientsListPage() {
                   <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">#</th>
                   <SortableTh field="code" label="Code" />
                   <SortableTh field="name" label="Name" />
-                  <th className="px-4 py-3 font-medium text-slate-700">Type</th>
                   <th className="px-4 py-3 font-medium text-slate-700">Status</th>
                   <SortableTh field="createdAt" label="Created" />
                   <th className="w-0 px-4 py-3" aria-label="Actions" />
@@ -283,9 +277,6 @@ export default function ClientsListPage() {
                     </td>
                     <td className="px-4 py-3 font-medium text-slate-900">{c.code}</td>
                     <td className="px-4 py-3 text-slate-900">{c.name}</td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {TYPE_LABEL[c.type]}
-                    </td>
                     <td className="px-4 py-3">
                       <span
                         className={

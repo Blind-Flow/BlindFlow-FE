@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Plus, Trash2, X } from "lucide-react";
 import { getCategoryList } from "@/lib/api/categories";
 import { getClients } from "@/lib/api/clients";
+import { ClientNotesPin } from "@/app/office/clients/_components/ClientNotesPin";
 import type { CategoryResponse } from "@/types/category";
 import type { ClientResponse } from "@/types/client";
 import type {
@@ -25,6 +26,11 @@ import {
 } from "@/lib/api/jobs";
 import { OfficeApiError } from "@/lib/api/office";
 import { prepareSectionItemsForSubmit } from "@/lib/cuttingPlan/normalizeItemDataForCutting";
+import {
+  autoCalculateCuttingPlansAfterJobSave,
+  formatAutoCalculateCuttingPlanSummary,
+  setJobCuttingPlanFlashMessage,
+} from "@/lib/cuttingPlan/autoCalculateCuttingPlansAfterSave";
 import type { TemplateSummaryDto, TemplateDetailDto } from "@/types/template";
 import { JOB_PICKUP_TYPE } from "@/constants/job";
 import { orderDateInputToApiValue } from "@/lib/office/orderAtField";
@@ -175,6 +181,11 @@ export default function JobNewPage() {
             : (c.code || c.name || "—").trim(),
       })),
     [clients]
+  );
+
+  const selectedClientRecord = useMemo(
+    () => clients.find((c) => c.clientId === jobForm.clientId) ?? null,
+    [clients, jobForm.clientId]
   );
 
   const loadCategories = useCallback(async () => {
@@ -722,6 +733,22 @@ export default function JobNewPage() {
           setUploadingOriginalFile(false);
         }
       }
+      try {
+        const cuttingResults = await autoCalculateCuttingPlansAfterJobSave(
+          res.jobId
+        );
+        const cuttingSummary = formatAutoCalculateCuttingPlanSummary(
+          cuttingResults
+        );
+        if (cuttingSummary) {
+          setJobCuttingPlanFlashMessage(res.jobId, cuttingSummary);
+        }
+      } catch {
+        setJobCuttingPlanFlashMessage(
+          res.jobId,
+          "Cutting plan could not be generated — failed to refresh job data."
+        );
+      }
       router.push(`/office/jobs/${res.jobId}`);
     } catch (err) {
       if (err instanceof OfficeApiError && isJobNoErrorCode(err.code)) {
@@ -917,12 +944,20 @@ export default function JobNewPage() {
                     </div>
                   </div>
                   <div className="flex flex-col gap-0.5">
-                    <p
-                      id="orderinfo-client-caption"
-                      className="text-xs text-slate-600"
-                    >
-                      Client <span className="text-red-500">*</span>
-                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <p
+                        id="orderinfo-client-caption"
+                        className="text-xs text-slate-600"
+                      >
+                        Client <span className="text-red-500">*</span>
+                      </p>
+                      {selectedClientRecord?.remarks?.trim() ? (
+                        <ClientNotesPin
+                          remarks={selectedClientRecord.remarks}
+                          clientId={selectedClientRecord.clientId}
+                        />
+                      ) : null}
+                    </div>
                     <SearchableSelect
                       id="job-clientId"
                       aria-labelledby="orderinfo-client-caption"

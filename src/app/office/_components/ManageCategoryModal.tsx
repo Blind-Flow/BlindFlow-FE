@@ -30,7 +30,6 @@ export function ManageCategoryModal({
   const [addForm, setAddForm] = useState<CategoryCreateRequest>({
     code: "",
     name: "",
-    sortOrder: 0,
   });
   const [adding, setAdding] = useState(false);
   const [reactivatingId, setReactivatingId] = useState<number | null>(null);
@@ -78,10 +77,14 @@ export function ManageCategoryModal({
       setAdding(true);
       setActionError(null);
       try {
+        const nextSortOrder =
+          categories.length === 0
+            ? 0
+            : Math.max(...categories.map((c) => c.sortOrder)) + 1;
         const created = await createCategory({
           code: addForm.code.trim(),
           name: addForm.name.trim(),
-          sortOrder: addForm.sortOrder,
+          sortOrder: nextSortOrder,
         });
         let nextList: CategoryResponse[] = [];
         setCategories((prev) => {
@@ -89,7 +92,7 @@ export function ManageCategoryModal({
           return nextList;
         });
         onCategoriesChange?.(nextList);
-        setAddForm({ code: "", name: "", sortOrder: 0 });
+        setAddForm({ code: "", name: "" });
       } catch (err) {
         setActionError(
           err instanceof Error ? err.message : "Failed to add category."
@@ -98,12 +101,12 @@ export function ManageCategoryModal({
         setAdding(false);
       }
     },
-    [addForm, onCategoriesChange]
+    [addForm, categories, onCategoriesChange]
   );
 
   const startEdit = useCallback((c: CategoryResponse) => {
     setEditingId(c.categoryId);
-    setEditForm({ code: c.code, name: c.name, sortOrder: c.sortOrder });
+    setEditForm({ code: c.code, name: c.name });
   }, []);
 
   const cancelEdit = useCallback(() => {
@@ -267,26 +270,6 @@ export function ManageCategoryModal({
                     className="w-32 rounded-lg border-2 border-slate-200 bg-slate-50 px-2 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
                   />
                 </div>
-                <div className="flex flex-col gap-1">
-                  <label htmlFor="modal-cat-sort" className="text-xs text-slate-600">
-                    Sort order
-                  </label>
-                  <input
-                    id="modal-cat-sort"
-                    type="number"
-                    value={addForm.sortOrder ?? ""}
-                    onChange={(e) =>
-                      setAddForm((prev) => ({
-                        ...prev,
-                        sortOrder:
-                          e.target.value === ""
-                            ? 0
-                            : parseInt(e.target.value, 10),
-                      }))
-                    }
-                    className="w-16 rounded-lg border-2 border-slate-200 bg-slate-50 px-2 py-1.5 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
-                  />
-                </div>
                 <button
                   type="submit"
                   disabled={adding || !addForm.code.trim() || !addForm.name.trim()}
@@ -304,7 +287,6 @@ export function ManageCategoryModal({
                       <th className="py-2 pr-2">ID</th>
                       <th className="py-2 pr-2">Code</th>
                       <th className="py-2 pr-2">Name</th>
-                      <th className="py-2 pr-2">Sort</th>
                       <th className="py-2 pr-2">Status</th>
                       <th className="py-2 text-right">Actions</th>
                     </tr>
@@ -313,7 +295,7 @@ export function ManageCategoryModal({
                     {sortedCategories.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={6}
+                          colSpan={5}
                           className="py-6 text-center text-slate-500"
                         >
                           No categories.
@@ -358,22 +340,6 @@ export function ManageCategoryModal({
                                   className="w-28 rounded-lg border-2 border-slate-200 bg-slate-50 px-1.5 py-0.5 text-sm focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]/20"
                                 />
                               </td>
-                              <td className="py-1 pr-2">
-                                <input
-                                  type="number"
-                                  value={editForm.sortOrder ?? ""}
-                                  onChange={(e) =>
-                                    setEditForm((prev) => ({
-                                      ...prev,
-                                      sortOrder:
-                                        e.target.value === ""
-                                          ? undefined
-                                          : parseInt(e.target.value, 10),
-                                    }))
-                                  }
-                                  className="w-14 rounded-lg border-2 border-slate-200 bg-slate-50 px-1.5 py-0.5 text-sm focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]/20"
-                                />
-                              </td>
                               <td className="py-2 pr-2">—</td>
                               <td className="py-2 text-right">
                                 <button
@@ -396,7 +362,6 @@ export function ManageCategoryModal({
                             <>
                               <td className="py-2 pr-2">{c.code}</td>
                               <td className="py-2 pr-2">{c.name}</td>
-                              <td className="py-2 pr-2">{c.sortOrder}</td>
                               <td className="py-2 pr-2">
                                 {c.isActive ? (
                                   <span className="text-green-600">Active</span>

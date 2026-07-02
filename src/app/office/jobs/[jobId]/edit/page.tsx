@@ -55,6 +55,7 @@ import {
   tryApplyInvoiceVersionConflict,
 } from "@/lib/office/jobInvoiceDocumentsVersionConflict";
 import { getClient, searchClients } from "@/lib/api/clients";
+import { ClientNotesPin } from "@/app/office/clients/_components/ClientNotesPin";
 import { getCategoryList } from "@/lib/api/categories";
 import type {
   FieldSchemaItem,
@@ -247,6 +248,7 @@ export default function JobEditPage() {
     clientId: number;
     code: string;
     name: string;
+    remarks: string | null;
   } | null>(null);
   const [clientSearchQuery, setClientSearchQuery] = useState("");
   const [clientSearchOpen, setClientSearchOpen] = useState(false);
@@ -1000,6 +1002,7 @@ export default function JobEditPage() {
               clientId: c.clientId,
               code: c.code,
               name: c.name,
+              remarks: c.remarks ?? null,
             });
           })
           .catch(() => {
@@ -1318,16 +1321,16 @@ export default function JobEditPage() {
       body.items = itemsPayload;
 
       setSavingContent(true);
-      updateJob(jobId, body)
-        .then(() => {
+      void (async () => {
+        try {
+          await updateJob(jobId, body);
           setSuccessMessage("Job updated.");
           setFabricFieldHighlight(null);
           setJobFabricSaveError(null);
           setUnregisteredFabricDialogOpen(false);
           loadJob();
           setTimeout(() => setSuccessMessage(null), 2500);
-        })
-        .catch((err) => {
+        } catch (err) {
           if (err instanceof OfficeApiError && err.code === JOB409_TERMINAL) {
             setError(JOB409_TERMINAL_MESSAGE);
             return;
@@ -1356,8 +1359,10 @@ export default function JobEditPage() {
               setFabricFieldHighlight(null);
             }
           }
-        })
-        .finally(() => setSavingContent(false));
+        } finally {
+          setSavingContent(false);
+        }
+      })();
     },
     [
       job,
@@ -2015,12 +2020,20 @@ export default function JobEditPage() {
                   </div>
                   <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
                   <div className="relative flex min-w-0 flex-col gap-0.5" ref={clientSelectRef}>
-                    <p
-                      id="orderinfo-edit-client-caption"
-                      className="text-xs text-slate-600"
-                    >
-                      Client
-                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <p
+                        id="orderinfo-edit-client-caption"
+                        className="text-xs text-slate-600"
+                      >
+                        Client
+                      </p>
+                      {selectedClient?.remarks?.trim() ? (
+                        <ClientNotesPin
+                          remarks={selectedClient.remarks}
+                          clientId={selectedClient.clientId}
+                        />
+                      ) : null}
+                    </div>
                     <div className="flex items-stretch gap-2">
                       <button
                         type="button"
@@ -2112,6 +2125,7 @@ export default function JobEditPage() {
                                       clientId: c.clientId,
                                       code: c.code,
                                       name: c.name,
+                                      remarks: c.remarks ?? null,
                                     });
                                     setClientIdValue(String(c.clientId));
                                     setClientSearchQuery("");

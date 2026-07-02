@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
+import { Loader2, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 
 import { CuttingMapCutCanvas } from "@/components/cutting-plan/CuttingMapCutCanvas";
 import { buildSectionItemDisplayIndex } from "@/lib/cuttingPlan/cuttingPlanItemLabel";
@@ -9,15 +9,11 @@ import {
   clampCutSummaryWidthPx,
   CUT_SUMMARY_WIDTH_DEFAULT_PX,
   CUT_SUMMARY_WIDTH_STORAGE_KEY,
-  CUT_WIDTH_FILTER_ALL,
-  CUT_WIDTH_FILTER_STORAGE_KEY,
-  collectRollWidthFilterOptions,
   filterCutWorkEntriesByRollWidth,
   findCurrentCutWorkEntry,
   flattenCuttingPlanCuts,
   formatRollWidthFilterLabel,
   readCutSummaryWidthMap,
-  readCutWidthFilterMap,
   type CutWorkListEntry,
 } from "@/lib/kiosk/cutWorkList";
 import type { CuttingPlanResponse } from "@/types/cuttingPlan";
@@ -38,29 +34,25 @@ function groupCutWorkEntriesByFabric(
   return [...grouped.entries()];
 }
 
-export function KioskCuttingWorkModeModal({
+export function KioskCuttingWorkModePanel({
   open,
-  onClose,
+  visible,
   stepId,
   plan,
   sectionItems,
   completedCutKeys,
-  progressDoneCount,
-  progressTotalCount,
+  widthFilter,
   onToggleCutDone,
 }: {
   open: boolean;
-  onClose: () => void;
+  visible: boolean;
   stepId: number;
   plan: CuttingPlanResponse;
   sectionItems: ItemDetailDto[];
   completedCutKeys: readonly string[];
-  progressDoneCount: number;
-  progressTotalCount: number;
+  widthFilter: string;
   onToggleCutDone: (cutKey: string) => void;
 }) {
-  const [widthFilter, setWidthFilter] = useState(CUT_WIDTH_FILTER_ALL);
-  const [hasHydratedWidthFilter, setHasHydratedWidthFilter] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(true);
   const [summaryWidthPx, setSummaryWidthPx] = useState(CUT_SUMMARY_WIDTH_DEFAULT_PX);
   const [hasHydratedSummaryWidth, setHasHydratedSummaryWidth] = useState(false);
@@ -71,11 +63,6 @@ export function KioskCuttingWorkModeModal({
   const allEntries = useMemo(
     () => (planData ? flattenCuttingPlanCuts(planData) : []),
     [planData]
-  );
-
-  const rollWidthOptions = useMemo(
-    () => collectRollWidthFilterOptions(allEntries),
-    [allEntries]
   );
 
   const filteredEntries = useMemo(
@@ -163,6 +150,7 @@ export function KioskCuttingWorkModeModal({
       setShouldAutoAdvance(false);
       return;
     }
+    if (!visible) return;
     if (filteredEntries.length === 0) {
       setSelectedCutKey(null);
       return;
@@ -180,43 +168,14 @@ export function KioskCuttingWorkModeModal({
     if (!exists) {
       setSelectedCutKey(currentEntry?.cutKey ?? filteredEntries[0].cutKey);
     }
-  }, [currentEntry, filteredEntries, open, selectedCutKey, shouldAutoAdvance]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prev;
-    };
-  }, [open, onClose]);
-
-  useEffect(() => {
-    if (!open || !Number.isFinite(stepId)) return;
-    const map = readCutWidthFilterMap();
-    const saved = map[String(stepId)];
-    if (saved === CUT_WIDTH_FILTER_ALL) {
-      setWidthFilter(CUT_WIDTH_FILTER_ALL);
-    } else if (saved != null) {
-      const target = Number.parseFloat(saved);
-      const valid =
-        Number.isFinite(target) &&
-        rollWidthOptions.some((w) => w === target);
-      setWidthFilter(valid ? saved : CUT_WIDTH_FILTER_ALL);
-    } else {
-      setWidthFilter(CUT_WIDTH_FILTER_ALL);
-    }
-    setHasHydratedWidthFilter(true);
-  }, [open, rollWidthOptions, stepId]);
-
-  useEffect(() => {
-    if (!open) setHasHydratedWidthFilter(false);
-  }, [open]);
+  }, [
+    currentEntry,
+    filteredEntries,
+    open,
+    selectedCutKey,
+    shouldAutoAdvance,
+    visible,
+  ]);
 
   useEffect(() => {
     if (!open || !Number.isFinite(stepId)) return;
@@ -234,21 +193,6 @@ export function KioskCuttingWorkModeModal({
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (!open || !hasHydratedWidthFilter || !Number.isFinite(stepId)) return;
-    try {
-      const map = readCutWidthFilterMap();
-      map[String(stepId)] = widthFilter;
-      window.localStorage.setItem(
-        CUT_WIDTH_FILTER_STORAGE_KEY,
-        JSON.stringify(map)
-      );
-    } catch {
-      // Ignore storage failures.
-    }
-  }, [hasHydratedWidthFilter, open, stepId, widthFilter]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
     if (!open || !hasHydratedSummaryWidth || !Number.isFinite(stepId)) return;
     try {
       const map = readCutSummaryWidthMap();
@@ -262,55 +206,10 @@ export function KioskCuttingWorkModeModal({
     }
   }, [hasHydratedSummaryWidth, open, stepId, summaryWidthPx]);
 
-  if (!open || !planData) return null;
+  if (!planData) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-[160] flex flex-col bg-white"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="kiosk-cutting-work-mode-title"
-    >
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 md:px-6">
-        <div>
-          <h2
-            id="kiosk-cutting-work-mode-title"
-            className="text-lg font-semibold text-slate-900 md:text-xl"
-          >
-            Work list
-          </h2>
-          <p className="text-xs text-slate-600 md:text-sm">
-            {progressDoneCount}/{progressTotalCount} completed
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <span className="font-medium">Width</span>
-            <select
-              value={widthFilter}
-              onChange={(e) => setWidthFilter(e.target.value)}
-              className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900"
-            >
-              <option value={CUT_WIDTH_FILTER_ALL}>All widths</option>
-              {rollWidthOptions.map((widthMm) => (
-                <option key={widthMm} value={String(widthMm)}>
-                  {formatRollWidthFilterLabel(widthMm)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-            aria-label="Close work list"
-          >
-            <X className="size-5" aria-hidden />
-          </button>
-        </div>
-      </header>
-
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4 md:p-6">
         {allEntries.length === 0 ? (
           <p className="text-sm text-slate-500">No cuts in this cutting plan.</p>

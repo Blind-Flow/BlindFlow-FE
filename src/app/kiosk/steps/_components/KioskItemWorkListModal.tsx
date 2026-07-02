@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Circle, X } from "lucide-react";
+import { CheckCircle2, Circle } from "lucide-react";
 
 import { kioskItemTableSticky } from "@/app/kiosk/steps/_constants/kioskItemTableSticky";
 import {
@@ -219,27 +219,21 @@ function GroupedWorkListBody({
   );
 }
 
-export function KioskItemWorkListModal({
+export function KioskItemWorkListPanel({
   open,
-  onClose,
   stepId,
   section,
   visibleFieldKeys,
   fieldsSchema,
   completedItemIds,
-  progressDoneCount,
-  progressTotalCount,
   onToggleItemDone,
 }: {
   open: boolean;
-  onClose: () => void;
   stepId: number;
   section: ItemWorkListSectionInput | null;
   visibleFieldKeys: string[];
   fieldsSchema: KioskFieldSchemaItem[] | null | undefined;
   completedItemIds: readonly number[];
-  progressDoneCount: number;
-  progressTotalCount: number;
   onToggleItemDone: (itemId: number) => void;
 }) {
   const [sortBy, setSortBy] = useState<ItemWorkListSortBy>("plan_order");
@@ -272,20 +266,6 @@ export function KioskItemWorkListModal({
     });
     return groupItemWorkListRows(rows, groupByFieldKey, sortBy);
   }, [allFieldKeys, completedSet, groupByFieldKey, section, sortBy]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prev;
-    };
-  }, [open, onClose]);
 
   useEffect(() => {
     if (!open || !Number.isFinite(stepId)) return;
@@ -322,37 +302,8 @@ export function KioskItemWorkListModal({
     }
   }, [groupByFieldKey, hasHydratedPrefs, open, sortBy, stepId]);
 
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-[160] flex flex-col bg-white"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="kiosk-item-work-list-title"
-    >
-      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 md:px-6 md:py-4">
-        <div>
-          <h2
-            id="kiosk-item-work-list-title"
-            className="text-lg font-semibold text-slate-900 md:text-xl"
-          >
-            Work list
-          </h2>
-          <p className="text-sm text-slate-600">
-            {progressDoneCount}/{progressTotalCount} completed
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-          aria-label="Close work list"
-        >
-          <X className="h-6 w-6" />
-        </button>
-      </header>
-
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-3 md:px-6">
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <span className="font-medium">Sort by</span>

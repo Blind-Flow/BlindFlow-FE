@@ -28,6 +28,7 @@ import {
   presignJobInvoiceDocumentDownload,
 } from "@/lib/api/jobs";
 import { getClient } from "@/lib/api/clients";
+import { ClientNotesPin } from "@/app/office/clients/_components/ClientNotesPin";
 import { getCategoryList } from "@/lib/api/categories";
 import { getOfficeCuttingPlan } from "@/lib/api/cuttingPlan";
 import { isCuttingPlanNotFound } from "@/lib/office/cuttingPlanErrors";
@@ -55,6 +56,7 @@ import { formatOfficeJobPriorityLabel } from "@/constants/job";
 import { ORDER_INFO_READONLY_BOX_CLASS } from "@/app/office/_components/orderInfoAppearance";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 import { useFabricCuttingSections } from "@/hooks/useFabricCuttingSections";
+import { consumeJobCuttingPlanFlashMessage } from "@/lib/cuttingPlan/autoCalculateCuttingPlansAfterSave";
 import { CuttingPlanTabPanel } from "./_components/CuttingPlanTabPanel";
 import { CuttingPlanSectionSummaryModal } from "@/components/cutting-plan/CuttingPlanSectionSummaryModal";
 import { JobIssuesPanel } from "@/app/office/issues/_components/JobIssuesPanel";
@@ -102,6 +104,7 @@ export default function JobDetailPage() {
   const [jobClient, setJobClient] = useState<{
     code: string;
     name: string;
+    remarks: string | null;
   } | null>(null);
   const [categoryList, setCategoryList] = useState<CategoryResponse[]>([]);
   const [detailView, setDetailView] = useState<JobDetailView>("section");
@@ -131,6 +134,9 @@ export default function JobDetailPage() {
     useState<Record<number, boolean>>({});
   const [cuttingPlanExistenceChecked, setCuttingPlanExistenceChecked] =
     useState(false);
+  const [cuttingPlanFlashMessage, setCuttingPlanFlashMessage] = useState<
+    string | null
+  >(null);
   /** Referenced jobs: 표시용 jobNo (href는 jobId 유지) */
   const [referencedJobLinks, setReferencedJobLinks] = useState<
     { jobId: number; jobNo: string }[]
@@ -253,7 +259,13 @@ export default function JobDetailPage() {
       .then((res) => {
         setJob(res);
         getClient(res.clientId)
-          .then((c) => setJobClient({ code: c.code, name: c.name }))
+          .then((c) =>
+            setJobClient({
+              code: c.code,
+              name: c.name,
+              remarks: c.remarks ?? null,
+            })
+          )
           .catch(() => setJobClient(null));
       })
       .catch((err) => {
@@ -313,6 +325,17 @@ export default function JobDetailPage() {
   useEffect(() => {
     loadJob();
   }, [loadJob]);
+
+  useEffect(() => {
+    if (Number.isNaN(jobId)) return;
+    const flash = consumeJobCuttingPlanFlashMessage(jobId);
+    if (flash) {
+      setCuttingPlanFlashMessage(flash);
+      const timer = window.setTimeout(() => setCuttingPlanFlashMessage(null), 5000);
+      return () => window.clearTimeout(timer);
+    }
+    setCuttingPlanFlashMessage(null);
+  }, [jobId]);
 
   useEffect(() => {
     loadAttachments();
@@ -475,6 +498,18 @@ export default function JobDetailPage() {
 
         {isOfficeJobHidden(job) ? <OfficeJobHiddenBanner /> : null}
 
+        {cuttingPlanFlashMessage ? (
+          <div
+            className={`rounded-lg border px-4 py-3 text-sm ${
+              cuttingPlanFlashMessage.includes("could not be generated")
+                ? "border-amber-200 bg-amber-50 text-amber-900"
+                : "border-emerald-200 bg-emerald-50 text-emerald-800"
+            }`}
+          >
+            {cuttingPlanFlashMessage}
+          </div>
+        ) : null}
+
         <div className="space-y-6">
           <section className="w-full rounded-xl border-2 border-slate-300 bg-white p-3 shadow-sm">
             <h2 className="text-xs font-medium uppercase tracking-wide text-slate-500">
@@ -506,7 +541,15 @@ export default function JobDetailPage() {
                       )}
                     </div>
                     <div className="flex min-w-0 flex-col gap-0.5">
-                      <p className="text-xs text-slate-600">Client</p>
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-xs text-slate-600">Client</p>
+                        {jobClient?.remarks?.trim() ? (
+                          <ClientNotesPin
+                            remarks={jobClient.remarks}
+                            clientId={job.clientId}
+                          />
+                        ) : null}
+                      </div>
                       {readOnlyBox(
                         jobClient ? (
                           <span

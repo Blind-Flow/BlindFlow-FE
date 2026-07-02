@@ -23,7 +23,7 @@ import {
 import { parsePositiveIntRollWidthMm } from "@/lib/office/fabricFormUtils";
 import {
   allFabricAccordionKeys,
-  fabricAccordionKeysToExpandForSearch,
+  fabricAccordionCollapsedKeys,
   fabricNameColourGroupKey,
   fabricNameGroupKey,
   filterFabricNameGroupsBySearch,
@@ -512,20 +512,29 @@ export function ManageFabricsModal({
     },
     [loadList],
   );
+  const prevSearchQueryRef = useRef("");
   const fabricNameGroups = useMemo(() => {
     const groups = groupFabricsByName(fabrics);
     return filterFabricNameGroupsBySearch(groups, searchQuery);
   }, [fabrics, searchQuery]);
   useEffect(() => {
+    if (!open) {
+      prevSearchQueryRef.current = "";
+      return;
+    }
     const q = searchQuery.trim();
-    if (!q) return;
-    const toExpand = fabricAccordionKeysToExpandForSearch(fabrics, searchQuery);
-    setCollapsedAccordionKeys((prev) => {
-      const next = new Set(prev);
-      for (const k of toExpand) next.delete(k);
-      return next;
-    });
-  }, [searchQuery, fabrics]);
+    const prevQ = prevSearchQueryRef.current.trim();
+    prevSearchQueryRef.current = searchQuery;
+    if (q) {
+      setCollapsedAccordionKeys(
+        fabricAccordionCollapsedKeys(fabrics, fabricNameGroups),
+      );
+      return;
+    }
+    if (prevQ) {
+      setCollapsedAccordionKeys(allFabricAccordionKeys(fabrics));
+    }
+  }, [open, searchQuery, fabrics, fabricNameGroups]);
   const renderFabricRow = (f: FabricResponse) => (
     <tr
       key={f.fabricId}
@@ -1147,10 +1156,10 @@ export function ManageFabricsModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="manage-fabrics-modal-title"
-        className="max-h-[90vh] w-full max-w-3xl overflow-hidden rounded-xl border-2 border-slate-300 bg-white shadow-xl"
+        className="flex h-[min(90vh,calc(100vh-2rem))] min-h-[min(90vh,calc(100vh-2rem))] w-full max-w-3xl shrink-0 flex-col overflow-hidden rounded-xl border-2 border-slate-300 bg-white shadow-xl"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3">
           <h2
             id="manage-fabrics-modal-title"
             className="text-sm font-semibold uppercase tracking-wide text-slate-600"
@@ -1166,7 +1175,7 @@ export function ManageFabricsModal({
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="max-h-[calc(90vh-3.5rem)] overflow-y-auto p-4">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
           {body}
         </div>
       </div>

@@ -7,12 +7,6 @@ import { ArrowLeft, Plus } from "lucide-react";
 import { getClient, updateClient } from "@/lib/api/clients";
 import { WORLD_BLINDS_CLIENT_ID } from "@/constants/worldBlindsClient";
 import { ClientMembersSection } from "@/app/office/clients/_components/ClientMembersSection";
-import type { ClientType } from "@/types/client";
-
-const TYPE_OPTIONS: { value: ClientType; label: string }[] = [
-  { value: "INTERNAL", label: "Internal" },
-  { value: "EXTERNAL", label: "External" },
-];
 
 export default function EditClientPage() {
   return (
@@ -40,7 +34,7 @@ function EditClientPageContent() {
 
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
-  const [type, setType] = useState<ClientType>("INTERNAL");
+  const [remarks, setRemarks] = useState("");
   const [loadedClientId, setLoadedClientId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -56,7 +50,7 @@ function EditClientPageContent() {
       .then((c) => {
         setCode(c.code);
         setName(c.name);
-        setType(c.type);
+        setRemarks(c.remarks ?? "");
         setLoadedClientId(c.clientId);
       })
       .catch((err) => {
@@ -70,7 +64,16 @@ function EditClientPageContent() {
       e.preventDefault();
       if (Number.isNaN(clientId)) return;
       setError(null);
-      const body = { code: code.trim(), name: name.trim(), type };
+      const trimmedRemarks = remarks.trim();
+      if (trimmedRemarks.length > 5000) {
+        setError("Remarks must be 5000 characters or fewer.");
+        return;
+      }
+      const body = {
+        code: code.trim(),
+        name: name.trim(),
+        remarks: trimmedRemarks || undefined,
+      };
       if (!body.code || !body.name) {
         setError("Please enter code and name.");
         return;
@@ -83,7 +86,7 @@ function EditClientPageContent() {
         })
         .finally(() => setSubmitting(false));
     },
-    [clientId, code, name, type, router]
+    [clientId, code, name, remarks, router]
   );
 
   if (loading) {
@@ -184,26 +187,24 @@ function EditClientPageContent() {
                 className="w-full flex-1 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
               />
             </div>
-            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
-              <label
-                htmlFor="client-type"
-                className="text-sm text-slate-600 sm:w-28"
-              >
-                Type
-              </label>
-              <select
-                id="client-type"
-                value={type}
-                onChange={(e) => setType(e.target.value as ClientType)}
-                className="w-full flex-1 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
-              >
-                {TYPE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-slate-300 bg-white p-4 shadow-sm">
+          <h2 className="text-sm font-medium text-slate-900">Client notes</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Shared across Office — visible when viewing jobs for this client.
+          </p>
+          <div className="mt-3">
+            <textarea
+              id="client-remarks"
+              value={remarks}
+              onChange={(e) => setRemarks(e.target.value)}
+              rows={4}
+              placeholder="Optional — e.g. approval process, delivery preferences"
+              maxLength={5000}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:ring-2 focus:ring-[#0070ba]/20"
+            />
           </div>
         </section>
 

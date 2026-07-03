@@ -17,6 +17,18 @@ const SUCCESS_CODES = new Set(["COMMON200", "COMMON201"]);
 /** Client-side: credentials not set before calling kiosk API */
 export const KIOSK_CLIENT_CODE_NO_CREDENTIALS = "KIOSK_CLIENT_NO_CREDENTIALS";
 
+/** Worker not clocked in on this kiosk (mutations only). */
+export const KIOSK_CODE_WORKER_NOT_CLOCKED_IN = "KIOSK4031";
+
+type Kiosk4031Listener = () => void;
+
+let kiosk4031Listener: Kiosk4031Listener | null = null;
+
+/** Register handler for mutation responses with KIOSK4031 (e.g. transfer on another device). */
+export function setKiosk4031Listener(listener: Kiosk4031Listener | null): void {
+  kiosk4031Listener = listener;
+}
+
 export class KioskApiError extends Error {
   code: string;
 
@@ -103,6 +115,13 @@ export async function kioskFetcher<T>(
   }
 
   if (!SUCCESS_CODES.has(data.code)) {
+    const method = (options?.method ?? "GET").toUpperCase();
+    if (
+      data.code === KIOSK_CODE_WORKER_NOT_CLOCKED_IN &&
+      method !== "GET"
+    ) {
+      kiosk4031Listener?.();
+    }
     throw new KioskApiError(data.code, data.message ?? "Request failed.", {
       httpStatus: status,
     });

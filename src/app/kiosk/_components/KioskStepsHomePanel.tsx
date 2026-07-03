@@ -12,12 +12,13 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
+import { KioskPageHeader } from "@/app/kiosk/_components/KioskPageHeader";
 import { KioskPinnedNoticesBanner } from "@/app/kiosk/_components/KioskPinnedNoticesBanner";
+import { KioskRefreshIconButton } from "@/app/kiosk/_components/KioskRefreshIconButton";
 import { KioskOpenIssueBadge } from "@/app/kiosk/_components/KioskOpenIssueBadge";
 import { KioskJobStatusBadge } from "@/app/kiosk/_components/KioskJobStatusBadge";
 import { KioskStepStatusBadge } from "@/app/kiosk/_components/KioskStepStatusBadge";
 import { getKioskPriorityDisplay } from "@/app/kiosk/_constants/kioskPriority";
-import { getKioskMe } from "@/lib/api/kioskMe";
 import {
   filterKioskQueueJobs,
   getKioskSteps,
@@ -32,7 +33,6 @@ import {
   hasKioskCredentials,
 } from "@/lib/kiosk/kioskCredentials";
 import { useKioskQueue } from "@/lib/kiosk/KioskQueueContext";
-import { useKioskWorker } from "@/lib/kiosk/KioskWorkerContext";
 import { useHasKioskCredentials } from "@/lib/kiosk/useHasKioskCredentials";
 import { useKioskResumeRefetch } from "@/lib/kiosk/useKioskResumeRefetch";
 import { useKioskWsReload } from "@/lib/notifications/useKioskWsReload";
@@ -65,14 +65,6 @@ function lastPageIndex(totalElements: number, size: number): number {
 export function KioskStepsHomePanel() {
   const hasKioskCreds = useHasKioskCredentials();
   const {
-    workers,
-    workersLoading,
-    workersError,
-    selectedWorkerUserId,
-    setSelectedWorkerUserId,
-    reloadWorkers,
-  } = useKioskWorker();
-  const {
     queueHydrated,
     searchQuery,
     setSearchQuery,
@@ -88,7 +80,6 @@ export function KioskStepsHomePanel() {
   const [data, setData] = useState<KioskStepsPageResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [workstationName, setWorkstationName] = useState<string | null>(null);
   const [searchMatches, setSearchMatches] = useState<KioskQueueSearchMatch[]>(
     []
   );
@@ -120,12 +111,8 @@ export function KioskStepsHomePanel() {
     setLoading(true);
     setError(null);
     try {
-      const [res, me] = await Promise.all([
-        getKioskSteps({ page, size: PAGE_SIZE }),
-        getKioskMe().catch(() => null),
-      ]);
+      const res = await getKioskSteps({ page, size: PAGE_SIZE });
       setData(res);
-      setWorkstationName(me?.workstationName?.trim() || null);
     } catch (e) {
       setData(null);
       if (isKioskApiError(e)) {
@@ -308,73 +295,12 @@ export function KioskStepsHomePanel() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 md:text-3xl">
-            Tasks
-          </h1>
-          {workstationName ? (
-            <p className="mt-1 text-base text-slate-600 md:text-lg">
-              Workstation:{" "}
-              <span className="font-medium text-slate-800">{workstationName}</span>
-            </p>
-          ) : null}
-        </div>
-        <div className="flex w-full min-w-0 flex-col items-stretch gap-1.5 sm:w-auto sm:shrink-0 sm:items-end">
-          <div className="flex flex-nowrap items-center justify-end gap-2 sm:gap-3">
-            {hasKioskCreds ? (
-              <>
-                <span className="hidden shrink-0 text-sm font-semibold text-slate-700 sm:inline md:text-base">
-                  Active worker
-                </span>
-                <select
-                  id="kiosk-home-active-worker"
-                  aria-label="Active worker"
-                  title="Active worker"
-                  value={
-                    selectedWorkerUserId != null ? String(selectedWorkerUserId) : ""
-                  }
-                  onChange={(e) => {
-                    const n = Number.parseInt(e.target.value, 10);
-                    setSelectedWorkerUserId(Number.isFinite(n) ? n : null);
-                  }}
-                  disabled={workersLoading || workers.length === 0}
-                  className="min-h-12 min-w-0 shrink rounded-lg border border-slate-300 bg-white px-3 text-base font-medium text-slate-900 shadow-sm outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 sm:w-44 md:min-h-14 md:w-52 md:text-lg"
-                >
-                  {workers.length === 0 ? (
-                    <option value="">
-                      {workersLoading ? "Loading workers..." : "No workers available"}
-                    </option>
-                  ) : null}
-                  {workers.map((w) => (
-                    <option key={w.userId} value={w.userId}>
-                      {w.fullName}
-                    </option>
-                  ))}
-                </select>
-              </>
-            ) : null}
-            <button
-              type="button"
-              disabled={loading || !hasKioskCreds}
-              onClick={() => {
-                void load();
-                void reloadWorkers();
-              }}
-              className="inline-flex h-12 min-h-12 min-w-[7.5rem] shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-base font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 md:h-14 md:min-h-14 md:text-lg"
-            >
-              <RefreshCw
-                className={`size-5 md:size-6 ${loading ? "animate-spin" : ""}`}
-                aria-hidden
-              />
-              Refresh
-            </button>
-          </div>
-          {hasKioskCreds && workersError ? (
-            <p className="text-right text-xs text-red-700 md:text-sm">{workersError}</p>
-          ) : null}
-        </div>
-      </div>
+      <KioskPageHeader
+        title="Tasks"
+        onRefresh={() => void load()}
+        refreshDisabled={loading || !hasKioskCreds}
+        refreshLoading={loading}
+      />
 
       {hasKioskCreds ? <KioskPinnedNoticesBanner /> : null}
 
@@ -560,16 +486,10 @@ export function KioskStepsHomePanel() {
             aria-hidden
           />
           <p className="max-w-lg text-lg text-red-900 md:text-xl">{error}</p>
-          <button
-            type="button"
-            onClick={() => {
-              void load();
-              void reloadWorkers();
-            }}
-            className="inline-flex min-h-14 items-center justify-center rounded-lg bg-slate-900 px-8 text-lg font-semibold text-white hover:bg-slate-800"
-          >
-            Try again
-          </button>
+          <KioskRefreshIconButton
+            onClick={() => void load()}
+            label="Try again"
+          />
         </div>
       ) : null}
 
@@ -584,8 +504,8 @@ export function KioskStepsHomePanel() {
             No tasks assigned
           </p>
           <p className="max-w-md text-lg text-slate-600 md:text-xl">
-            There is nothing on your list right now. Tap Refresh when you expect
-            new work, or return to this tab to reload from page 1.
+            There is nothing on your list right now. Use the refresh button when
+            you expect new work, or return to this tab to reload from page 1.
           </p>
         </div>
       ) : null}

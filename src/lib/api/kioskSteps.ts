@@ -11,12 +11,12 @@ import type {
   KioskStepDetail,
   KioskStepStartRequest,
   KioskStepsPageResult,
-  KioskWorker,
 } from "@/types/kioskSteps";
+
+export { getKioskWorkers } from "./kioskWorkers";
 
 const BASE = "/kiosk/steps";
 const KIOSK_WORKSTATIONS_BASE = "/kiosk/workstations";
-const KIOSK_WORKERS_BASE = "/kiosk/workers";
 
 export interface GetKioskStepsParams {
   /** 0-based; default 0 */
@@ -92,13 +92,6 @@ export function filterKioskQueueJobs({
       body: JSON.stringify({ jobIds }),
     }
   );
-}
-
-/** GET /kiosk/workers */
-export function getKioskWorkers(): Promise<KioskWorker[]> {
-  return kioskFetcher<KioskWorker[]>(KIOSK_WORKERS_BASE, {
-    method: "GET",
-  });
 }
 
 /** POST /kiosk/steps/{stepId}/start — body: `{ workerUserId }` only */

@@ -13,6 +13,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { KioskJobStatusBadge } from "@/app/kiosk/_components/KioskJobStatusBadge";
+import { KioskRefreshIconButton } from "@/app/kiosk/_components/KioskRefreshIconButton";
 import { getKioskPriorityDisplay } from "@/app/kiosk/_constants/kioskPriority";
 import { KioskStepStatusBadge } from "@/app/kiosk/_components/KioskStepStatusBadge";
 import { kioskItemTableSticky } from "@/app/kiosk/steps/_constants/kioskItemTableSticky";
@@ -248,10 +249,9 @@ export function KioskStepDetailPanel({
   stepIdParam: string;
 }) {
   const {
-    workers,
+    sessionWorkerUserId,
+    sessionWorkerName,
     workersLoading,
-    workersError,
-    selectedWorkerUserId,
   } = useKioskWorker();
   const { setWorkSnapshot, registerCloseWorkModals } = useKioskStepWork();
   const { blocking, isStepBannerActive, isStepActionBlocked, setBlocking } =
@@ -389,15 +389,11 @@ export function KioskStepDetailPanel({
   }, [stepId]);
 
   const activeWorkerDisplayName = useMemo(() => {
-    if (selectedWorkerUserId == null) return "—";
-    const w = workers.find((x) => x.userId === selectedWorkerUserId);
-    return w?.fullName ?? `User #${selectedWorkerUserId}`;
-  }, [workers, selectedWorkerUserId]);
+    if (sessionWorkerUserId == null) return "—";
+    return sessionWorkerName ?? `User #${sessionWorkerUserId}`;
+  }, [sessionWorkerName, sessionWorkerUserId]);
 
-  const workerUserIdForComplete =
-    detail != null
-      ? readStepWorkerUserId(detail.stepId) ?? selectedWorkerUserId ?? null
-      : null;
+  const workerUserIdForComplete = sessionWorkerUserId;
 
   const runStepAction = useCallback(async (
     phase: "start" | "complete",
@@ -414,10 +410,9 @@ export function KioskStepDetailPanel({
       }
       if (completeInFlightRef.current) return;
 
-      const workerForComplete =
-        readStepWorkerUserId(detail.stepId) ?? selectedWorkerUserId ?? null;
+      const workerForComplete = sessionWorkerUserId;
       if (workerForComplete == null) {
-        setActionError("Please select a worker first.");
+        setActionError("Please clock in first.");
         return;
       }
 
@@ -467,8 +462,8 @@ export function KioskStepDetailPanel({
       return;
     }
 
-    if (selectedWorkerUserId == null) {
-      setActionError("Please select a worker first.");
+    if (sessionWorkerUserId == null) {
+      setActionError("Please clock in first.");
       return;
     }
 
@@ -480,7 +475,7 @@ export function KioskStepDetailPanel({
     setActionSuccess(null);
     try {
       const startResult = await postKioskStepStart(detail.stepId, {
-        workerUserId: selectedWorkerUserId,
+        workerUserId: sessionWorkerUserId,
       });
       writeStepWorkerUserId(detail.stepId, startResult.userId);
       setActionSuccess("Step started successfully.");
@@ -495,7 +490,7 @@ export function KioskStepDetailPanel({
     } finally {
       setIsSubmittingAction(false);
     }
-  }, [cuttingPlan, detail, selectedWorkerUserId]);
+  }, [cuttingPlan, detail, sessionWorkerUserId]);
 
   runStepActionRef.current = runStepAction;
 
@@ -1048,14 +1043,10 @@ export function KioskStepDetailPanel({
             aria-hidden
           />
           <p className="max-w-lg text-lg text-red-900 md:text-xl">{error}</p>
-          <button
-            type="button"
+          <KioskRefreshIconButton
             onClick={() => void load()}
-            className="inline-flex min-h-14 items-center justify-center gap-2 rounded-lg bg-slate-900 px-8 text-lg font-semibold text-white hover:bg-slate-800"
-          >
-            <RefreshCw className="size-5 md:size-6" aria-hidden />
-            Try again
-          </button>
+            label="Try again"
+          />
           <Link
             href="/kiosk"
             className="text-lg font-medium text-slate-700 underline decoration-slate-400 underline-offset-4 hover:text-slate-900"
@@ -1115,7 +1106,7 @@ export function KioskStepDetailPanel({
                       type="button"
                       onClick={() => void runStepAction("start")}
                       disabled={
-                        isSubmittingAction || selectedWorkerUserId == null
+                        isSubmittingAction || sessionWorkerUserId == null
                       }
                       className="inline-flex min-h-14 min-w-[9.5rem] shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 text-base font-semibold text-slate-800 shadow-sm hover:border-slate-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 md:min-h-16 md:text-lg"
                     >
@@ -1148,7 +1139,6 @@ export function KioskStepDetailPanel({
                 {detail.sectionName.trim()}
               </p>
             ) : null}
-            {workersError ? <p className="text-sm text-red-700">{workersError}</p> : null}
             {actionError ? (
               <p className="text-sm text-red-700 md:text-base">{actionError}</p>
             ) : null}
@@ -1161,8 +1151,8 @@ export function KioskStepDetailPanel({
             jobId={detail.jobId}
             stepId={detail.stepId}
             openIssueCount={detail.openIssueCount}
-            reporterUserId={selectedWorkerUserId}
-            reporterReady={selectedWorkerUserId != null && !workersLoading}
+            reporterUserId={sessionWorkerUserId}
+            reporterReady={sessionWorkerUserId != null && !workersLoading}
             onIssuesChanged={() => void loadRef.current()}
           />
 

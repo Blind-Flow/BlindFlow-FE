@@ -136,4 +136,11 @@ export interface KioskStepActionResult {
 export interface KioskWorker {
   userId: number;
   fullName: string;
+  /** null = not clocked in; same ID space as GET /kiosk/me workstationId */
+  clockedInWorkstationId: number | null;
+}
+
+export interface KioskWorkerClockResult {
+  workerUserId: number;
+  clockedInWorkstationId: number | null;
 }

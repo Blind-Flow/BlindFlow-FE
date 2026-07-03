@@ -5,7 +5,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
-  RefreshCw,
   Search,
 } from "lucide-react";
 import Link from "next/link";
@@ -15,6 +14,7 @@ import {
   JOB_BAY_ASSIGNMENT_PRODUCT_TYPES,
   JOB_BAY_ASSIGNMENT_TYPE_LABEL,
 } from "@/app/kiosk/job-bay-assignments/_constants/jobBayAssignmentType";
+import { KioskPageHeader } from "@/app/kiosk/_components/KioskPageHeader";
 import {
   getKioskJobBayAssignmentJobs,
   patchKioskJobBayAssignment,
@@ -273,7 +273,7 @@ function PaperHalfTable({
 
 export function KioskJobBayAssignmentsPanel() {
   const hasKioskCreds = useHasKioskCredentials();
-  const { selectedWorkerUserId, reloadWorkers } = useKioskWorker();
+  const { sessionWorkerUserId, reloadWorkers } = useKioskWorker();
   const [resumeTick, setResumeTick] = useState(0);
 
   const [page, setPage] = useState(0);
@@ -407,8 +407,8 @@ export function KioskJobBayAssignmentsPanel() {
 
   const handleSaveRow = useCallback(
     async (row: JobTableRow) => {
-      if (selectedWorkerUserId == null) {
-        handleRowFieldChange(row.bundle.jobId, { error: "Select a worker first." });
+      if (sessionWorkerUserId == null) {
+        handleRowFieldChange(row.bundle.jobId, { error: "Please clock in first." });
         return;
       }
       if (isBayMutationBlockedForJobStatus(row.bundle.jobStatus)) {
@@ -437,10 +437,10 @@ export function KioskJobBayAssignmentsPanel() {
             type: draft.type,
             bayNumber: parsed.bayNumber,
             note: parsed.note || undefined,
-            workerUserId: selectedWorkerUserId,
+            workerUserId: sessionWorkerUserId,
           });
         } else {
-          const body = buildPatchBody(selectedWorkerUserId, row.assignment, {
+          const body = buildPatchBody(sessionWorkerUserId, row.assignment, {
             ea: parsed.ea,
             type: draft.type,
             bayNumber: parsed.bayNumber,
@@ -469,7 +469,7 @@ export function KioskJobBayAssignmentsPanel() {
         setSavingJobId(null);
       }
     },
-    [handleRowFieldChange, loadGrid, rowDrafts, selectedWorkerUserId]
+    [handleRowFieldChange, loadGrid, rowDrafts, sessionWorkerUserId]
   );
 
   const handleBaySearch = useCallback(async () => {
@@ -534,28 +534,16 @@ export function KioskJobBayAssignmentsPanel() {
 
   const pageTitle = useMemo(
     () => (
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 md:text-3xl">
-            Bay assignments
-          </h1>
-        </div>
-        <button
-          type="button"
-          disabled={gridLoading || !hasKioskCreds}
-          onClick={() => {
-            void loadGrid();
-            void reloadWorkers();
-          }}
-          className="inline-flex min-h-12 min-w-[7.5rem] items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-base font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 md:min-h-14 md:text-lg"
-        >
-          <RefreshCw
-            className={`size-5 md:size-6 ${gridLoading ? "animate-spin" : ""}`}
-            aria-hidden
-          />
-          Refresh grid
-        </button>
-      </div>
+      <KioskPageHeader
+        title="Bay assignments"
+        onRefresh={() => {
+          void loadGrid();
+          void reloadWorkers();
+        }}
+        refreshDisabled={gridLoading || !hasKioskCreds}
+        refreshLoading={gridLoading}
+        refreshLabel="Refresh grid"
+      />
     ),
     [gridLoading, hasKioskCreds, loadGrid, reloadWorkers]
   );

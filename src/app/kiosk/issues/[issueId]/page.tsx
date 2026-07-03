@@ -37,7 +37,7 @@ function formatDateTime(iso: string | null) {
 
 export default function KioskIssueDetailPage() {
   const params = useParams();
-  const { selectedWorkerUserId } = useKioskWorker();
+  const { sessionWorkerUserId } = useKioskWorker();
   const issueId =
     typeof params.issueId === "string" ? parseInt(params.issueId, 10) : NaN;
 
@@ -223,7 +223,7 @@ export default function KioskIssueDetailPage() {
         issueId={issueId}
         images={issue.images}
         createdByUserId={issue.createdByUserId}
-        deleteUserId={selectedWorkerUserId}
+        deleteUserId={sessionWorkerUserId}
         mutable={!completed}
         onChanged={() => void load()}
       />
@@ -231,7 +231,7 @@ export default function KioskIssueDetailPage() {
       <IssueCommentsSection
         variant="kiosk"
         issueId={issueId}
-        authorUserId={selectedWorkerUserId}
+        authorUserId={sessionWorkerUserId}
         refreshKey={commentsRefresh}
         onChanged={() => {
           setCommentsRefresh((k) => k + 1);

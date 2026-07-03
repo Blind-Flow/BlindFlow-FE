@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight, Loader2, RefreshCw } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { getKioskIssues } from "@/lib/api/kioskIssues";
+import { KioskPageHeader } from "@/app/kiosk/_components/KioskPageHeader";
 import {
   KIOSK_CLIENT_CODE_NO_CREDENTIALS,
   KioskApiError,
@@ -121,15 +122,16 @@ export function KioskIssuesPanel() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900 md:text-3xl">
-          Issues
-        </h1>
-        <p className="mt-2 max-w-2xl text-base text-slate-600 md:text-lg">
-          Issues linked to this workstation. Report new issues from a task step
-          page.
-        </p>
-      </div>
+      <KioskPageHeader
+        title="Issues"
+        onRefresh={() => void load()}
+        refreshDisabled={loading}
+        refreshLoading={loading}
+      />
+      <p className="max-w-2xl text-base text-slate-600 md:text-lg">
+        Issues linked to this workstation. Report new issues from a task step
+        page.
+      </p>
 
       <KioskIssuesListFilters filters={filters} onChange={setFilters} />
 
@@ -185,14 +187,6 @@ export function KioskIssuesPanel() {
                 >
                   Next
                   <ChevronRight className="size-5" aria-hidden />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void load()}
-                  className="inline-flex min-h-12 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-base font-medium text-slate-800 hover:bg-slate-50 md:min-h-14 md:px-5 md:text-lg"
-                >
-                  <RefreshCw className="size-5" aria-hidden />
-                  Refresh
                 </button>
               </div>
             </nav>

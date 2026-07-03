@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import { KioskMenuBar } from "@/app/kiosk/_components/KioskMenuBar";
+import { KioskAppShell } from "@/app/kiosk/_components/KioskAppShell";
 import { KioskNotificationProviderRoot } from "@/app/kiosk/_components/KioskNotificationProviderRoot";
 import { KioskQueueProvider } from "@/lib/kiosk/KioskQueueContext";
 import { KioskWorkerProvider } from "@/lib/kiosk/KioskWorkerContext";
@@ -21,9 +21,10 @@ export default function KioskLayout({
     >
       <div className="flex min-h-0 flex-1 flex-col px-5 py-6 text-lg leading-relaxed sm:px-7 sm:py-7 md:px-10 md:py-8 md:text-xl md:leading-relaxed">
         <KioskNotificationProviderRoot>
-          <KioskMenuBar />
           <KioskWorkerProvider>
-            <KioskQueueProvider>{children}</KioskQueueProvider>
+            <KioskAppShell>
+              <KioskQueueProvider>{children}</KioskQueueProvider>
+            </KioskAppShell>
           </KioskWorkerProvider>
         </KioskNotificationProviderRoot>
       </div>

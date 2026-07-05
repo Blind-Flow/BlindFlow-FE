@@ -19,6 +19,8 @@ export interface OfficeIssueListItemResponse {
   stepId: number | null;
   /** Process name; null when stepId is null (entire job). */
   stepName: string | null;
+  /** Optional item scope within the step; null when step- or job-level. */
+  itemId: number | null;
   title: string;
   status: IssueStatus | string;
   priority: IssuePriorityNumber;
@@ -46,6 +48,8 @@ export interface OfficeIssueDetailResponse {
   stepId: number | null;
   /** Process name; null when stepId is null (entire job). */
   stepName: string | null;
+  /** Optional item scope within the step; null when step- or job-level. */
+  itemId: number | null;
   title: string;
   description: string | null;
   status: IssueStatus | string;
@@ -95,6 +99,8 @@ export interface OfficeIssueCreateRequest {
   workstationIds: number[];
   jobId: number;
   stepId?: number | null;
+  /** Requires stepId; omit/null = step- or job-level. */
+  itemId?: number | null;
   title: string;
   description?: string | null;
   priority: IssuePriorityNumber;
@@ -105,11 +111,15 @@ export interface OfficeIssueCreateResponse {
   createdAt: string;
 }
 
-/** PATCH /office/issues/{issueId} */
+/**
+ * PATCH /office/issues/{issueId}
+ * stepId / itemId are tri-state: omit = keep, number = set, explicit null = clear.
+ */
 export interface OfficeIssuePatchRequest {
   workstationIds?: number[];
   jobId?: number;
   stepId?: number | null;
+  itemId?: number | null;
   title?: string;
   description?: string | null;
   priority?: IssuePriorityNumber;

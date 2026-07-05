@@ -1,13 +1,15 @@
 // =============================================================================
-// Office job bay assignments (read-only) — /office/job-bay-assignments
+// Office job bay assignments — /office/job-bay-assignments
 // =============================================================================
 
 import { officeFetcher } from "./office";
 import type {
-  JobBayAssignmentByBaySearchResponse,
-  JobBayAssignmentJobBundleResponse,
-  JobBayAssignmentJobsPageResponse,
-} from "@/types/kioskJobBayAssignment";
+  BayAssignmentByBaySearchResponse,
+  BayAssignmentJobBundle,
+  BayAssignmentMutationResponse,
+  BayAssignmentOfficePatchRequest,
+} from "@/types/bayAssignment";
+import type { OffsetPageResponse } from "@/types/api";
 
 const BASE = "/office/job-bay-assignments";
 
@@ -51,8 +53,8 @@ function buildSearchByBayQuery(
 /** GET /office/job-bay-assignments/jobs */
 export function getOfficeJobBayAssignmentJobs(
   params?: GetOfficeJobBayAssignmentJobsParams
-): Promise<JobBayAssignmentJobsPageResponse> {
-  return officeFetcher<JobBayAssignmentJobsPageResponse>(
+): Promise<OffsetPageResponse<BayAssignmentJobBundle>> {
+  return officeFetcher<OffsetPageResponse<BayAssignmentJobBundle>>(
     `${BASE}/jobs${buildJobsQuery(params)}`,
     { method: "GET" }
   );
@@ -61,15 +63,36 @@ export function getOfficeJobBayAssignmentJobs(
 /** GET /office/job-bay-assignments/search/by-bay */
 export function searchOfficeJobBayAssignmentsByBay(
   params: SearchOfficeJobBayAssignmentsByBayParams
-): Promise<JobBayAssignmentByBaySearchResponse> {
-  return officeFetcher<JobBayAssignmentByBaySearchResponse>(
+): Promise<BayAssignmentByBaySearchResponse> {
+  return officeFetcher<BayAssignmentByBaySearchResponse>(
     `${BASE}/search/by-bay${buildSearchByBayQuery(params)}`,
     { method: "GET" }
   );
 }
 
+/** PATCH /office/job-bay-assignments/{assignmentId} */
+export function patchOfficeJobBayAssignment(
+  assignmentId: number,
+  body: BayAssignmentOfficePatchRequest
+): Promise<BayAssignmentMutationResponse> {
+  return officeFetcher<BayAssignmentMutationResponse>(
+    `${BASE}/${assignmentId}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }
+  );
+}
+
 export type {
-  JobBayAssignmentJobBundleResponse,
-  JobBayAssignmentJobsPageResponse,
-  JobBayAssignmentByBaySearchResponse,
+  BayAssignmentJobBundle,
+  BayAssignmentByBaySearchResponse,
 };
+
+/** @deprecated Use OffsetPageResponse<BayAssignmentJobBundle> */
+export type JobBayAssignmentJobsPageResponse =
+  OffsetPageResponse<BayAssignmentJobBundle>;
+
+/** @deprecated Use BayAssignmentJobBundle */
+export type JobBayAssignmentJobBundleResponse = BayAssignmentJobBundle;

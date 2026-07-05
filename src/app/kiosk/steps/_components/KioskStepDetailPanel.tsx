@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ClipboardList,
+  Flag,
   Play,
   RefreshCw,
 } from "lucide-react";
@@ -51,8 +52,8 @@ import {
 } from "@/lib/kiosk/cutWorkList";
 import {
   CUT_PROGRESS_STORAGE_KEY,
-  HIDDEN_COLUMNS_STORAGE_KEY,
   ITEM_PROGRESS_STORAGE_KEY,
+  WORK_LIST_EXCLUDED_COLUMNS_STORAGE_KEY,
   pruneKioskStepLocalStorageOnComplete,
 } from "@/lib/kiosk/kioskStepLocalStorage";
 import {
@@ -62,8 +63,13 @@ import {
   getItemCellValueForWorkList,
   type ItemWorkListSectionInput,
 } from "@/lib/kiosk/itemWorkList";
+import {
+  buildItemIssuesMap,
+  pickIssueIdForItemFlag,
+} from "@/lib/issues/itemIssuesMap";
 import type { CuttingPlanResponse } from "@/types/cuttingPlan";
 import type { ItemDetailDto } from "@/types/job";
+import type { KioskIssueListItemResponse } from "@/types/kioskIssue";
 import type {
   KioskFieldSchemaItem,
   KioskStepDetail,
@@ -271,10 +277,10 @@ export function KioskStepDetailPanel({
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [itemSectionTabId, setItemSectionTabId] = useState<number | null>(null);
-  const [hiddenColumnsBySection, setHiddenColumnsBySection] = useState<
-    Record<number, string[]>
-  >({});
-  const [hasHydratedHiddenColumns, setHasHydratedHiddenColumns] =
+  /** templateId -> field keys excluded from work list (missing/empty = all selected). */
+  const [excludedWorkListColumnsByTemplate, setExcludedWorkListColumnsByTemplate] =
+    useState<Record<number, string[]>>({});
+  const [hasHydratedWorkListColumns, setHasHydratedWorkListColumns] =
     useState(false);
   const [completedItemIds, setCompletedItemIds] = useState<number[]>([]);
   const [hasHydratedItemProgress, setHasHydratedItemProgress] = useState(false);
@@ -284,6 +290,9 @@ export function KioskStepDetailPanel({
   const [completedCutKeys, setCompletedCutKeys] = useState<string[]>([]);
   const [hasHydratedCutProgress, setHasHydratedCutProgress] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [stepIssues, setStepIssues] = useState<KioskIssueListItemResponse[]>(
+    []
+  );
 
   const pendingAutoOpenWorkListRef = useRef(false);
   const completeInFlightRef = useRef(false);
@@ -432,7 +441,6 @@ export function KioskStepDetailPanel({
         clearStepWorkerUserId(detail.stepId);
         pruneKioskStepLocalStorageOnComplete({
           stepId: detail.stepId,
-          sectionId: detail.sectionId,
           planId:
             cuttingPlan != null && isCuttingPlanWorkable(cuttingPlan)
               ? cuttingPlan.planId
@@ -440,12 +448,6 @@ export function KioskStepDetailPanel({
         });
         setCompletedItemIds([]);
         setCompletedCutKeys([]);
-        setHiddenColumnsBySection((prev) => {
-          if (!(detail.sectionId in prev)) return prev;
-          const next = { ...prev };
-          delete next[detail.sectionId];
-          return next;
-        });
         setActionSuccess("Step completed successfully.");
         setWorkListOpen(false);
         await loadRef.current();
@@ -562,15 +564,22 @@ export function KioskStepDetailPanel({
     });
   }, [activeItemSection]);
 
-  const visibleItemFieldKeys = useMemo(() => {
-    if (!activeItemSection) return [];
-    const hidden = new Set(hiddenColumnsBySection[activeItemSection.sectionId] ?? []);
-    return activeItemFieldKeys.filter((key) => !hidden.has(key));
-  }, [activeItemFieldKeys, activeItemSection, hiddenColumnsBySection]);
+  const workListFieldKeys = useMemo(() => {
+    if (!detail) return [];
+    const excluded = new Set(
+      excludedWorkListColumnsByTemplate[detail.templateId] ?? []
+    );
+    return activeItemFieldKeys.filter((key) => !excluded.has(key));
+  }, [activeItemFieldKeys, detail, excludedWorkListColumnsByTemplate]);
 
   const activeFieldSchemaByKey = useMemo(
     () => buildFieldSchemaByKey(activeItemSection?.fieldsSchema),
     [activeItemSection]
+  );
+
+  const itemIssuesMap = useMemo(
+    () => buildItemIssuesMap(stepIssues),
+    [stepIssues]
   );
 
   const currentItemIds = useMemo(() => {
@@ -684,40 +693,42 @@ export function KioskStepDetailPanel({
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
-      const raw = window.localStorage.getItem(HIDDEN_COLUMNS_STORAGE_KEY);
+      const raw = window.localStorage.getItem(
+        WORK_LIST_EXCLUDED_COLUMNS_STORAGE_KEY
+      );
       if (!raw) return;
       const parsed: unknown = JSON.parse(raw);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
         const normalized: Record<number, string[]> = {};
-        Object.entries(parsed).forEach(([sectionId, keys]) => {
-          const id = Number(sectionId);
+        Object.entries(parsed).forEach(([templateKey, keys]) => {
+          const id = Number(templateKey);
           if (!Number.isFinite(id) || !Array.isArray(keys)) return;
           const safeKeys = keys.filter(
             (k): k is string => typeof k === "string" && k.trim() !== ""
           );
           normalized[id] = Array.from(new Set(safeKeys));
         });
-        setHiddenColumnsBySection(normalized);
+        setExcludedWorkListColumnsByTemplate(normalized);
       }
     } catch {
-      setHiddenColumnsBySection({});
+      setExcludedWorkListColumnsByTemplate({});
     } finally {
-      setHasHydratedHiddenColumns(true);
+      setHasHydratedWorkListColumns(true);
     }
   }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (!hasHydratedHiddenColumns) return;
+    if (!hasHydratedWorkListColumns) return;
     try {
       window.localStorage.setItem(
-        HIDDEN_COLUMNS_STORAGE_KEY,
-        JSON.stringify(hiddenColumnsBySection)
+        WORK_LIST_EXCLUDED_COLUMNS_STORAGE_KEY,
+        JSON.stringify(excludedWorkListColumnsByTemplate)
       );
     } catch {
       // Ignore storage failures (quota or restricted mode).
     }
-  }, [hiddenColumnsBySection, hasHydratedHiddenColumns]);
+  }, [excludedWorkListColumnsByTemplate, hasHydratedWorkListColumns]);
 
   useEffect(() => {
     if (!detail) {
@@ -839,40 +850,40 @@ export function KioskStepDetailPanel({
   }, [completedCutKeys, cuttingPlan?.planId, hasHydratedCutProgress]);
 
   useEffect(() => {
-    if (itemSections.length === 0) return;
-    setHiddenColumnsBySection((prev) => {
-      let changed = false;
-      const next: Record<number, string[]> = { ...prev };
-      itemSections.forEach((section) => {
-        const allowed = new Set(
-          discoverItemFieldKeys({
-            fieldsSchema: section.fieldsSchema,
-            items: section.items,
-          })
-        );
-        const current = prev[section.sectionId] ?? [];
-        const filtered = current.filter((key) => allowed.has(key));
-        if (filtered.length !== current.length) {
-          changed = true;
-          next[section.sectionId] = filtered;
-        }
-      });
-      return changed ? next : prev;
+    if (!detail) return;
+    const allowed = new Set(activeItemFieldKeys);
+    setExcludedWorkListColumnsByTemplate((prev) => {
+      const current = prev[detail.templateId] ?? [];
+      if (current.length === 0) return prev;
+      const filtered = current.filter((key) => allowed.has(key));
+      if (filtered.length === current.length) return prev;
+      return { ...prev, [detail.templateId]: filtered };
     });
-  }, [itemSections]);
+  }, [activeItemFieldKeys, detail]);
 
-  const hideColumn = useCallback((sectionId: number, key: string) => {
-    setHiddenColumnsBySection((prev) => {
-      const current = prev[sectionId] ?? [];
-      if (current.includes(key)) return prev;
-      return { ...prev, [sectionId]: [...current, key] };
+  const toggleWorkListColumn = useCallback((templateId: number, key: string) => {
+    setExcludedWorkListColumnsByTemplate((prev) => {
+      const current = prev[templateId] ?? [];
+      if (current.includes(key)) {
+        const nextKeys = current.filter((k) => k !== key);
+        if (nextKeys.length === 0) {
+          if (!(templateId in prev)) return prev;
+          const next = { ...prev };
+          delete next[templateId];
+          return next;
+        }
+        return { ...prev, [templateId]: nextKeys };
+      }
+      return { ...prev, [templateId]: [...current, key] };
     });
   }, []);
 
-  const resetHiddenColumns = useCallback((sectionId: number) => {
-    setHiddenColumnsBySection((prev) => {
-      if (!(sectionId in prev) || prev[sectionId].length === 0) return prev;
-      return { ...prev, [sectionId]: [] };
+  const selectAllWorkListColumns = useCallback((templateId: number) => {
+    setExcludedWorkListColumnsByTemplate((prev) => {
+      if (!(templateId in prev) || prev[templateId].length === 0) return prev;
+      const next = { ...prev };
+      delete next[templateId];
+      return next;
     });
   }, []);
 
@@ -1153,7 +1164,10 @@ export function KioskStepDetailPanel({
             openIssueCount={detail.openIssueCount}
             reporterUserId={sessionWorkerUserId}
             reporterReady={sessionWorkerUserId != null && !workersLoading}
+            items={detail.items ?? []}
+            fieldsSchema={detail.fieldsSchema}
             onIssuesChanged={() => void loadRef.current()}
+            onIssuesLoaded={setStepIssues}
           />
 
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:p-6">
@@ -1206,20 +1220,28 @@ export function KioskStepDetailPanel({
                 ) : null}
 
                 <div className="rounded-lg border border-slate-200">
-                  <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2">
-                    <p className="text-sm text-slate-600">
-                      {kioskSectionLabel(activeItemSection.sectionName)}
-                    </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
+                    <div className="min-w-0">
+                      <p className="text-sm text-slate-600">
+                        {kioskSectionLabel(activeItemSection.sectionName)}
+                      </p>
+                      {activeItemFieldKeys.length > 0 ? (
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          Work list columns: {workListFieldKeys.length} of{" "}
+                          {activeItemFieldKeys.length} (check headers to include)
+                        </p>
+                      ) : null}
+                    </div>
                     <button
                       type="button"
-                      onClick={() => resetHiddenColumns(activeItemSection.sectionId)}
+                      onClick={() => selectAllWorkListColumns(detail.templateId)}
                       className="shrink-0 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                       disabled={
-                        (hiddenColumnsBySection[activeItemSection.sectionId] ?? [])
+                        (excludedWorkListColumnsByTemplate[detail.templateId] ?? [])
                           .length === 0
                       }
                     >
-                      Reset hidden columns
+                      Select all
                     </button>
                   </div>
                   <div className="max-h-[min(65vh,800px)] overflow-auto">
@@ -1231,65 +1253,81 @@ export function KioskStepDetailPanel({
                         >
                           #
                         </th>
-                        {visibleItemFieldKeys.map((key) => (
-                          <th
-                            key={key}
-                            className={`border-b border-r border-slate-200 px-3 py-2 font-semibold text-slate-700 last:border-r-0 ${kioskItemTableSticky.headerCell}`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="truncate">
-                                {getFieldLabelForWorkList(key, activeFieldSchemaByKey)}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  hideColumn(activeItemSection.sectionId, key)
-                                }
-                                className="shrink-0 rounded border border-slate-300 bg-white px-1 py-0 text-[10px] font-semibold leading-4 text-slate-600 hover:bg-slate-100"
-                                aria-label={`Hide column ${key}`}
-                                title="Hide this column"
-                              >
-                                X
-                              </button>
-                            </div>
-                          </th>
-                        ))}
+                        {activeItemFieldKeys.map((key) => {
+                          const includedInWorkList = workListFieldKeys.includes(key);
+                          const label = getFieldLabelForWorkList(
+                            key,
+                            activeFieldSchemaByKey
+                          );
+                          return (
+                            <th
+                              key={key}
+                              className={`border-b border-r border-slate-200 px-3 py-2 font-semibold text-slate-700 last:border-r-0 ${kioskItemTableSticky.headerCell}`}
+                            >
+                              <label className="flex cursor-pointer items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={includedInWorkList}
+                                  onChange={() =>
+                                    toggleWorkListColumn(detail.templateId, key)
+                                  }
+                                  className="size-4 shrink-0 rounded border-slate-300 text-slate-900 focus:ring-slate-500"
+                                  aria-label={`Include ${label} in work list`}
+                                />
+                                <span className="truncate">{label}</span>
+                              </label>
+                            </th>
+                          );
+                        })}
                       </tr>
                     </thead>
                     <tbody>
-                      {activeItemSection.items.map((item, index) => (
+                      {activeItemSection.items.map((item, index) => {
+                        const itemIssueId = pickIssueIdForItemFlag(
+                          itemIssuesMap.get(item.itemId) ?? []
+                        );
+                        return (
                           <tr key={`${item.itemId}-${index}`}>
                             <td
                               className={`border-b border-r border-slate-200 px-3 py-2 text-slate-700 ${kioskItemTableSticky.rowIndexCell}`}
                             >
-                              {index + 1}
+                              <div className="flex items-center gap-1.5">
+                                <span className="tabular-nums">{index + 1}</span>
+                                {itemIssueId != null ? (
+                                  <Link
+                                    href={`/kiosk/issues/${itemIssueId}`}
+                                    className="inline-flex shrink-0 rounded p-0.5 text-amber-600 hover:bg-amber-50 hover:text-amber-700"
+                                    title={`View issue for Item ${index + 1}`}
+                                    aria-label={`View issue for Item ${index + 1}`}
+                                  >
+                                    <Flag
+                                      className="size-4 fill-amber-500"
+                                      aria-hidden
+                                    />
+                                  </Link>
+                                ) : null}
+                              </div>
                             </td>
-                            {visibleItemFieldKeys.map((key) => (
+                            {activeItemFieldKeys.map((key) => (
                               <td
                                 key={key}
                                 className="border-b border-r border-slate-200 px-3 py-2 text-slate-900 last:border-r-0"
                               >
-                                {formatItemDataValue(getItemCellValueForWorkList(item, key))}
+                                {formatItemDataValue(
+                                  getItemCellValueForWorkList(item, key)
+                                )}
                               </td>
                             ))}
                           </tr>
-                        ))}
+                        );
+                      })}
                       {activeItemSection.items.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={Math.max(1, 1 + visibleItemFieldKeys.length)}
+                            colSpan={Math.max(1, 1 + activeItemFieldKeys.length)}
                             className="px-3 py-3 text-slate-500"
                           >
                             No items.
-                          </td>
-                        </tr>
-                      ) : null}
-                      {activeItemSection.items.length > 0 &&
-                      visibleItemFieldKeys.length === 0 ? (
-                        <tr>
-                          <td className="px-3 py-3 text-slate-500" colSpan={1}>
-                            All columns are hidden for this section. Use "Reset hidden columns"
-                            to show them again.
                           </td>
                         </tr>
                       ) : null}
@@ -1313,7 +1351,7 @@ export function KioskStepDetailPanel({
             cutProgressTotalCount={cutProgressTotalCount}
             onToggleCutDone={toggleCutDone}
             itemSection={itemWorkListSection}
-            visibleFieldKeys={visibleItemFieldKeys}
+            visibleFieldKeys={workListFieldKeys}
             fieldsSchema={activeItemSection?.fieldsSchema}
             completedItemIds={completedItemIds}
             itemProgressDoneCount={progressDoneCount}

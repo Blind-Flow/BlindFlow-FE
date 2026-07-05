@@ -2,6 +2,7 @@
 // Office — GET /office/pickups/queue
 // =============================================================================
 
+import type { BayAssignment } from "@/types/bayAssignment";
 import type { OfficeJobListSortBy } from "@/types/job";
 
 /** 쿼리 `include` — PickupQueueItemType 열거와 동일(대소문자 무시) */
@@ -59,6 +60,8 @@ export interface OfficePickupQueueItem {
   queueSortAt: string;
   jobId: number;
   jobNo: string;
+  /** Job 소속 거래처 id — 있으면 batch handoff same-client 검증에 우선 사용 */
+  clientId?: number | null;
   clientName: string;
   /** 0–3, Job 우선순위 */
   priority?: number | null;
@@ -244,8 +247,7 @@ export interface OfficePickupHandoffDocketRow {
   orderAt: string | null;
   jobNo: string | null;
   orderNo: string | null;
-  ea: number | null;
-  bayNumber: number | null;
+  assignments?: BayAssignment[];
   deliveryDate: string | null;
   /** pickups.scheduled_at — deliveryDate 없을 때 Delivery date 표시 fallback */
   scheduledAt: string | null;

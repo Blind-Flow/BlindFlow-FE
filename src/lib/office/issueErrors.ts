@@ -8,6 +8,11 @@ const ISSUE_ERROR_MESSAGES: Record<string, string> = {
   ISSUE4003: "This status change is not allowed.",
   ISSUE4004: "Select at least one workstation.",
   ISSUE4005: "Completed issues cannot be modified.",
+  ISSUE4006: "An item requires a step. Choose a process step first.",
+  ISSUE4007: "Item not found or has been removed.",
+  ISSUE4008: "Item does not belong to this job.",
+  ISSUE4009: "Item does not belong to this step's section.",
+
   ISSUE4031: "You can only delete your own comments.",
   ISSUE4032: "You can only delete images you uploaded.",
   ISSUE4042: "Image not found.",

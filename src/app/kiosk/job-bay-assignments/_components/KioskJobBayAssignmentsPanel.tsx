@@ -5,17 +5,25 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
+  Plus,
   Search,
+  Trash2,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
-  JOB_BAY_ASSIGNMENT_PRODUCT_TYPES,
-  JOB_BAY_ASSIGNMENT_TYPE_LABEL,
-} from "@/app/kiosk/job-bay-assignments/_constants/jobBayAssignmentType";
+  BAY_ASSIGNMENT_TYPES,
+  BAY_ASSIGNMENT_TYPE_LABEL,
+  DEFAULT_BAY_ASSIGNMENT_TYPE,
+} from "@/constants/jobBayAssignment";
 import { KioskPageHeader } from "@/app/kiosk/_components/KioskPageHeader";
 import {
+  buildKioskAssignmentPatchBody,
+  parseAssignmentFields,
+} from "@/lib/bayAssignment/parseAssignmentFields";
+import {
+  deleteKioskJobBayAssignment,
   getKioskJobBayAssignmentJobs,
   patchKioskJobBayAssignment,
   postKioskJobBayAssignment,
@@ -32,18 +40,16 @@ import { useHasKioskCredentials } from "@/lib/kiosk/useHasKioskCredentials";
 import { useKioskResumeRefetch } from "@/lib/kiosk/useKioskResumeRefetch";
 import { useKioskWsReload } from "@/lib/notifications/useKioskWsReload";
 import type {
-  JobBayAssignmentJobBundleResponse,
-  JobBayAssignmentMutationResponse,
-  JobBayAssignmentPatchRequest,
-  JobBayAssignmentProductType,
-  JobBayAssignmentSliceResponse,
-} from "@/types/kioskJobBayAssignment";
+  BayAssignment,
+  BayAssignmentJobBundle,
+  BayAssignmentMutationResponse,
+  BayAssignmentType,
+} from "@/types/bayAssignment";
 
 function isKioskApiError(e: unknown): e is KioskApiError {
   return e instanceof KioskApiError;
 }
 
-/** Server sends statuses like `in_progress`; compare uppercase for block list. */
 function isBayMutationBlockedForJobStatus(jobStatus: string): boolean {
   const u = jobStatus.trim().toUpperCase();
   return u === "SHIPPED" || u === "CANCELLED";
@@ -51,107 +57,265 @@ function isBayMutationBlockedForJobStatus(jobStatus: string): boolean {
 
 type JobsAssignmentsSearchMode = "JOB_CONTAINS" | "BAY_NUMBER";
 
+type AssignmentRowKey = string;
+
+function existingRowKey(assignmentId: number): AssignmentRowKey {
+  return `a:${assignmentId}`;
+}
+
+function newRowKey(jobId: number, localId: number): AssignmentRowKey {
+  return `n:${jobId}:${localId}`;
+}
+
 function lastPageIndex(totalElements: number, size: number): number {
   if (totalElements <= 0) return 0;
   return Math.max(0, Math.ceil(totalElements / size) - 1);
 }
 
-function buildPatchBody(
-  workerUserId: number,
-  original: JobBayAssignmentSliceResponse,
-  draft: {
-    ea: number;
-    type: JobBayAssignmentProductType;
-    bayNumber: number;
-    note: string;
-  }
-): JobBayAssignmentPatchRequest | null {
-  const body: JobBayAssignmentPatchRequest = { workerUserId };
-  let changed = false;
-  if (draft.ea !== original.ea) {
-    body.ea = draft.ea;
-    changed = true;
-  }
-  if (draft.type !== original.type) {
-    body.type = draft.type;
-    changed = true;
-  }
-  if (draft.bayNumber !== original.bayNumber) {
-    body.bayNumber = draft.bayNumber;
-    changed = true;
-  }
-  const origNote = original.note ?? "";
-  if (draft.note !== origNote) {
-    body.note = draft.note;
-    changed = true;
-  }
-  if (!changed) return null;
-  return body;
-}
-
-type AssignmentDraftInput = {
-  eaText: string;
-  bayText: string;
-  noteText: string;
-};
-
-type JobTableRow = {
-  bundle: JobBayAssignmentJobBundleResponse;
-  assignment: JobBayAssignmentSliceResponse | null;
-};
-
-type PaperHalfTableProps = {
-  title: string;
-  rows: JobTableRow[];
-  rowDrafts: Record<number, RowDraftState>;
-  savingJobId: number | null;
-  onFieldChange: (jobId: number, patch: Partial<RowDraftState>) => void;
-  onSaveRow: (row: JobTableRow) => void;
-};
-
 type RowDraftState = {
   eaText: string;
-  type: JobBayAssignmentProductType;
+  type: BayAssignmentType;
   bayText: string;
-  noteText: string;
   dirty: boolean;
   error: string | null;
   saved: boolean;
 };
 
-function parseAssignmentDraft(input: AssignmentDraftInput): {
-  ea: number;
-  bayNumber: number;
-  note: string;
-} | {
-  error: string;
-} {
-  const ea = Number.parseInt(input.eaText.trim(), 10);
-  if (!Number.isFinite(ea) || ea < 1) {
-    return { error: "EA must be an integer >= 1." };
-  }
-  const bayNumber = Number.parseInt(input.bayText.trim(), 10);
-  if (!Number.isFinite(bayNumber) || bayNumber < 1 || bayNumber > 100) {
-    return { error: "Bay number must be between 1 and 100." };
-  }
-  if (input.noteText.length > 255) {
-    return { error: "Note must be 255 characters or fewer." };
-  }
-  return {
-    ea,
-    bayNumber,
-    note: input.noteText.trim(),
-  };
+type AssignmentTableRow = {
+  key: AssignmentRowKey;
+  bundle: BayAssignmentJobBundle;
+  assignment: BayAssignment | null;
+  isNew: boolean;
+};
+
+type JobGroup = {
+  bundle: BayAssignmentJobBundle;
+  rows: AssignmentTableRow[];
+};
+
+function buildJobGroups(
+  bundles: BayAssignmentJobBundle[],
+  extraNewLocalIds: Record<number, number[]>
+): JobGroup[] {
+  return bundles.map((bundle) => {
+    const assignments = [...(bundle.assignments ?? [])].sort(
+      (a, b) => a.assignmentId - b.assignmentId
+    );
+    const rows: AssignmentTableRow[] = assignments.map((assignment) => ({
+      key: existingRowKey(assignment.assignmentId),
+      bundle,
+      assignment,
+      isNew: false,
+    }));
+
+    const seenLocalIds = new Set<number>();
+    for (const localId of extraNewLocalIds[bundle.jobId] ?? []) {
+      if (seenLocalIds.has(localId)) continue;
+      seenLocalIds.add(localId);
+      rows.push({
+        key: newRowKey(bundle.jobId, localId),
+        bundle,
+        assignment: null,
+        isNew: true,
+      });
+    }
+
+    return { bundle, rows };
+  });
 }
+
+type PaperHalfTableProps = {
+  title: string;
+  groups: JobGroup[];
+  rowDrafts: Record<AssignmentRowKey, RowDraftState>;
+  editingRowKeys: ReadonlySet<AssignmentRowKey>;
+  savingRowKey: AssignmentRowKey | null;
+  deletingRowKey: AssignmentRowKey | null;
+  onFieldChange: (key: AssignmentRowKey, patch: Partial<RowDraftState>) => void;
+  onSaveRow: (row: AssignmentTableRow) => void;
+  onDeleteRow: (row: AssignmentTableRow) => void;
+  onCancelNewRow: (row: AssignmentTableRow) => void;
+  onStartEditRow: (key: AssignmentRowKey) => void;
+  onCancelEditRow: (key: AssignmentRowKey) => void;
+  onAddBay: (jobId: number) => void;
+};
 
 function PaperHalfTable({
   title,
-  rows,
+  groups,
   rowDrafts,
-  savingJobId,
+  editingRowKeys,
+  savingRowKey,
+  deletingRowKey,
   onFieldChange,
   onSaveRow,
+  onDeleteRow,
+  onCancelNewRow,
+  onStartEditRow,
+  onCancelEditRow,
+  onAddBay,
 }: PaperHalfTableProps) {
+  const renderRowCells = (
+    row: AssignmentTableRow,
+    draft: RowDraftState | undefined,
+    blocked: boolean,
+    isSaving: boolean,
+    isDeleting: boolean,
+    isEditing: boolean
+  ) => {
+    const fieldsDisabled = blocked || isSaving || isDeleting || !isEditing;
+
+    return (
+      <>
+        <td className="px-2 py-2 ps-1 align-top md:ps-2">
+          {isEditing ? (
+            <input
+              value={draft?.eaText ?? ""}
+              onChange={(e) =>
+                onFieldChange(row.key, {
+                  eaText: e.target.value,
+                  dirty: true,
+                  error: null,
+                  saved: false,
+                })
+              }
+              inputMode="numeric"
+              className="min-h-10 w-20 rounded-md border border-slate-300 px-2"
+              disabled={fieldsDisabled}
+            />
+          ) : (
+            <span className="block min-h-10 py-2 text-slate-900">
+              {draft?.eaText ?? "—"}
+            </span>
+          )}
+        </td>
+        <td className="px-3 py-2 align-top">
+          {isEditing ? (
+            <select
+              value={draft?.type ?? DEFAULT_BAY_ASSIGNMENT_TYPE}
+              onChange={(e) =>
+                onFieldChange(row.key, {
+                  type: e.target.value as BayAssignmentType,
+                  dirty: true,
+                  error: null,
+                  saved: false,
+                })
+              }
+              className="min-h-10 rounded-md border border-slate-300 bg-white px-2"
+              disabled={fieldsDisabled}
+            >
+              {BAY_ASSIGNMENT_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {BAY_ASSIGNMENT_TYPE_LABEL[t]}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="block min-h-10 py-2 text-slate-900">
+              {BAY_ASSIGNMENT_TYPE_LABEL[
+                draft?.type ?? DEFAULT_BAY_ASSIGNMENT_TYPE
+              ]}
+            </span>
+          )}
+        </td>
+        <td className="px-3 py-2 align-top">
+          {isEditing ? (
+            <input
+              value={draft?.bayText ?? ""}
+              onChange={(e) =>
+                onFieldChange(row.key, {
+                  bayText: e.target.value,
+                  dirty: true,
+                  error: null,
+                  saved: false,
+                })
+              }
+              inputMode="numeric"
+              className="min-h-10 w-20 rounded-md border border-slate-300 px-2"
+              disabled={fieldsDisabled}
+            />
+          ) : (
+            <span className="block min-h-10 py-2 text-slate-900">
+              {draft?.bayText?.trim() ? draft.bayText : "—"}
+            </span>
+          )}
+        </td>
+        <td className="px-3 py-2 align-top">
+          <div className="flex flex-wrap items-center gap-2">
+            {row.isNew ? (
+              <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-800">
+                New
+              </span>
+            ) : null}
+            {isEditing ? (
+              <>
+                <button
+                  type="button"
+                  disabled={
+                    blocked || isSaving || isDeleting || !draft?.dirty
+                  }
+                  onClick={() => onSaveRow(row)}
+                  className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
+                >
+                  {isSaving ? "Saving..." : "Save"}
+                </button>
+                {row.isNew ? (
+                  <button
+                    type="button"
+                    disabled={blocked || isSaving || isDeleting}
+                    onClick={() => onCancelNewRow(row)}
+                    className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
+                  >
+                    Cancel
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={blocked || isSaving || isDeleting}
+                    onClick={() => onCancelEditRow(row.key)}
+                    className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={blocked || isSaving || isDeleting}
+                onClick={() => onStartEditRow(row.key)}
+                className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
+              >
+                Edit
+              </button>
+            )}
+            {!row.isNew && row.assignment != null ? (
+              <button
+                type="button"
+                disabled={blocked || isSaving || isDeleting}
+                onClick={() => onDeleteRow(row)}
+                className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
+                aria-label="Delete assignment"
+              >
+                {isDeleting ? (
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                ) : (
+                  <Trash2 className="size-3.5" aria-hidden />
+                )}
+                Delete
+              </button>
+            ) : null}
+          </div>
+          {draft?.error ? (
+            <p className="mt-1 max-w-[12rem] text-xs text-red-700">
+              {draft.error}
+            </p>
+          ) : null}
+        </td>
+      </>
+    );
+  };
+
   return (
     <div className="rounded-md border border-slate-200 bg-white">
       <div className="border-b border-slate-200 bg-slate-50 px-3 py-2">
@@ -173,96 +337,113 @@ function PaperHalfTable({
             </tr>
           </thead>
           <tbody>
-            {rows.length === 0 ? (
+            {groups.length === 0 ? (
               <tr>
                 <td colSpan={5} className="px-3 py-4 text-slate-500">
                   No rows.
                 </td>
               </tr>
             ) : (
-              rows.map((row) => {
-                const { bundle, assignment } = row;
-                const draft = rowDrafts[bundle.jobId];
-                const blocked = isBayMutationBlockedForJobStatus(bundle.jobStatus);
-                const isSaving = savingJobId === bundle.jobId;
-                return (
-                <tr
-                  key={bundle.jobId}
-                  className={`border-b border-slate-100 last:border-b-0 ${draft?.saved ? "bg-emerald-50/40" : ""}`}
-                >
-                  <td className="max-w-[9rem] min-w-0 px-2 py-2 font-medium md:max-w-[10rem]">
-                    <span className="block truncate whitespace-nowrap" title={bundle.jobNo}>
-                      {bundle.jobNo}
-                    </span>
-                  </td>
-                  <td className="px-2 py-2 ps-1 md:ps-2">
-                    <input
-                      value={draft?.eaText ?? ""}
-                      onChange={(e) =>
-                        onFieldChange(bundle.jobId, {
-                          eaText: e.target.value,
-                          dirty: true,
-                          error: null,
-                          saved: false,
-                        })
-                      }
-                      inputMode="numeric"
-                      className="min-h-10 w-20 rounded-md border border-slate-300 px-2"
-                      disabled={blocked || isSaving}
-                    />
-                  </td>
-                  <td className="px-3 py-2">
-                    <select
-                      value={draft?.type ?? "BLINDS"}
-                      onChange={(e) =>
-                        onFieldChange(bundle.jobId, {
-                          type: e.target.value as JobBayAssignmentProductType,
-                          dirty: true,
-                          error: null,
-                          saved: false,
-                        })
-                      }
-                      className="min-h-10 rounded-md border border-slate-300 bg-white px-2"
-                      disabled={blocked || isSaving}
+              groups.map((group) => {
+                const blocked = isBayMutationBlockedForJobStatus(
+                  group.bundle.jobStatus
+                );
+                const rows: ReactNode[] = [];
+
+                if (group.rows.length === 0) {
+                  rows.push(
+                    <tr
+                      key={`${group.bundle.jobId}-empty`}
+                      className="border-b border-slate-100"
                     >
-                      {JOB_BAY_ASSIGNMENT_PRODUCT_TYPES.map((t) => (
-                        <option key={t} value={t}>
-                          {JOB_BAY_ASSIGNMENT_TYPE_LABEL[t]}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="px-3 py-2">
-                    <input
-                      value={draft?.bayText ?? ""}
-                      onChange={(e) =>
-                        onFieldChange(bundle.jobId, {
-                          bayText: e.target.value,
-                          dirty: true,
-                          error: null,
-                          saved: false,
-                        })
-                      }
-                      inputMode="numeric"
-                      className="min-h-10 w-20 rounded-md border border-slate-300 px-2"
-                      disabled={blocked || isSaving}
-                    />
-                  </td>
-                  <td className="px-3 py-2 align-top">
-                    <button
-                      type="button"
-                      disabled={blocked || isSaving || !draft?.dirty}
-                      onClick={() => onSaveRow(row)}
-                      className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
+                      <td className="max-w-[9rem] min-w-0 px-2 py-2 align-top md:max-w-[10rem]">
+                        <span
+                          className="block truncate whitespace-nowrap font-medium"
+                          title={group.bundle.jobNo}
+                        >
+                          {group.bundle.jobNo}
+                        </span>
+                        <span className="mt-0.5 block text-xs text-slate-500">
+                          {group.bundle.jobStatus}
+                        </span>
+                      </td>
+                      <td
+                        colSpan={4}
+                        className="px-3 py-2 text-sm italic text-slate-500"
+                      >
+                        No bays assigned yet.
+                      </td>
+                    </tr>
+                  );
+                } else {
+                  group.rows.forEach((row, rowIndex) => {
+                    const draft = rowDrafts[row.key];
+                    const isSaving = savingRowKey === row.key;
+                    const isDeleting = deletingRowKey === row.key;
+                    const isFirstInGroup = rowIndex === 0;
+                    const isEditing =
+                      row.isNew || editingRowKeys.has(row.key);
+                    rows.push(
+                      <tr
+                        key={row.key}
+                        className={`border-b border-slate-100 ${
+                          row.isNew
+                            ? "border-l-4 border-l-sky-400 bg-sky-50/70"
+                            : draft?.saved
+                              ? "bg-emerald-50/40"
+                              : ""
+                        }`}
+                      >
+                        <td className="max-w-[9rem] min-w-0 px-2 py-2 align-top md:max-w-[10rem]">
+                          {isFirstInGroup ? (
+                            <div>
+                              <span
+                                className="block truncate whitespace-nowrap font-medium"
+                                title={group.bundle.jobNo}
+                              >
+                                {group.bundle.jobNo}
+                              </span>
+                              <span className="mt-0.5 block text-xs text-slate-500">
+                                {group.bundle.jobStatus}
+                              </span>
+                            </div>
+                          ) : null}
+                        </td>
+                        {renderRowCells(
+                          row,
+                          draft,
+                          blocked,
+                          isSaving,
+                          isDeleting,
+                          isEditing
+                        )}
+                      </tr>
+                    );
+                  });
+                }
+
+                if (!blocked) {
+                  rows.push(
+                    <tr
+                      key={`${group.bundle.jobId}-add`}
+                      className="border-b border-slate-200 bg-slate-50/60"
                     >
-                      {isSaving ? "Saving..." : "Save"}
-                    </button>
-                    {draft?.error ? (
-                      <p className="mt-1 max-w-[12rem] text-xs text-red-700">{draft.error}</p>
-                    ) : null}
-                  </td>
-                </tr>
-              )})
+                      <td colSpan={5} className="px-3 py-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onAddBay(group.bundle.jobId)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 hover:text-slate-900 md:text-sm"
+                        >
+                          <Plus className="size-3.5" aria-hidden />
+                          Add bay
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                }
+
+                return rows;
+              })
             )}
           </tbody>
         </table>
@@ -285,19 +466,31 @@ export function KioskJobBayAssignmentsPanel() {
 
   const [gridLoading, setGridLoading] = useState(true);
   const [gridError, setGridError] = useState<string | null>(null);
-  const [bundles, setBundles] = useState<JobBayAssignmentJobBundleResponse[]>(
-    []
-  );
+  const [bundles, setBundles] = useState<BayAssignmentJobBundle[]>([]);
   const [totalElements, setTotalElements] = useState(0);
 
-  const [rowDrafts, setRowDrafts] = useState<Record<number, RowDraftState>>({});
-  const [savingJobId, setSavingJobId] = useState<number | null>(null);
+  const [rowDrafts, setRowDrafts] = useState<
+    Record<AssignmentRowKey, RowDraftState>
+  >({});
+  const [extraNewLocalIds, setExtraNewLocalIds] = useState<
+    Record<number, number[]>
+  >({});
+  const nextLocalIdRef = useRef(1);
+  const [savingRowKey, setSavingRowKey] = useState<AssignmentRowKey | null>(
+    null
+  );
+  const [deletingRowKey, setDeletingRowKey] = useState<AssignmentRowKey | null>(
+    null
+  );
+  const [editingRowKeys, setEditingRowKeys] = useState<
+    Set<AssignmentRowKey>
+  >(new Set());
 
   const [bayIncludeInactive, setBayIncludeInactive] = useState(false);
   const [bayLoading, setBayLoading] = useState(false);
   const [bayError, setBayError] = useState<string | null>(null);
   const [bayHeaderNumber, setBayHeaderNumber] = useState<number | null>(null);
-  const [bayItems, setBayItems] = useState<JobBayAssignmentMutationResponse[]>(
+  const [bayItems, setBayItems] = useState<BayAssignmentMutationResponse[]>(
     []
   );
 
@@ -319,6 +512,8 @@ export function KioskJobBayAssignmentsPanel() {
       });
       setBundles(res.content ?? []);
       setTotalElements(res.totalElements ?? 0);
+      setExtraNewLocalIds({});
+      setEditingRowKeys(new Set());
     } catch (e) {
       setBundles([]);
       setTotalElements(0);
@@ -367,87 +562,151 @@ export function KioskJobBayAssignmentsPanel() {
     hasKioskCreds
   );
 
-  const lastIdx = lastPageIndex(totalElements, pageSize);
-  const canPrev = page > 0 && !gridLoading;
-  const canNext = page < lastIdx && totalElements > 0 && !gridLoading;
+  const jobGroups = useMemo(
+    () => buildJobGroups(bundles, extraNewLocalIds),
+    [bundles, extraNewLocalIds]
+  );
 
   useEffect(() => {
     setRowDrafts((prev) => {
-      const next: Record<number, RowDraftState> = {};
-      for (const bundle of bundles) {
-        const assignment = bundle.assignments?.[0] ?? null;
-        const existing = prev[bundle.jobId];
-        next[bundle.jobId] = {
-          eaText: existing?.dirty ? existing.eaText : String(assignment?.ea ?? 1),
-          type: existing?.dirty ? existing.type : (assignment?.type ?? "BLINDS"),
-          bayText: existing?.dirty
-            ? existing.bayText
-            : assignment?.bayNumber != null
-              ? String(assignment.bayNumber)
-              : "",
-          noteText: existing?.dirty ? existing.noteText : (assignment?.note ?? ""),
-          dirty: existing?.dirty ?? false,
-          error: existing?.error ?? null,
-          saved: false,
-        };
+      const next: Record<AssignmentRowKey, RowDraftState> = {};
+      for (const group of jobGroups) {
+        for (const row of group.rows) {
+          const existing = prev[row.key];
+          const assignment = row.assignment;
+          next[row.key] = {
+            eaText: existing?.dirty
+              ? existing.eaText
+              : String(assignment?.ea ?? 1),
+            type: existing?.dirty
+              ? existing.type
+              : (assignment?.type ?? DEFAULT_BAY_ASSIGNMENT_TYPE),
+            bayText: existing?.dirty
+              ? existing.bayText
+              : assignment?.bayNumber != null
+                ? String(assignment.bayNumber)
+                : "",
+            dirty: existing?.dirty ?? false,
+            error: existing?.error ?? null,
+            saved: false,
+          };
+        }
       }
       return next;
     });
-  }, [bundles]);
+  }, [jobGroups]);
 
   const handleRowFieldChange = useCallback(
-    (jobId: number, patch: Partial<RowDraftState>) => {
+    (key: AssignmentRowKey, patch: Partial<RowDraftState>) => {
       setRowDrafts((prev) => ({
         ...prev,
-        [jobId]: { ...prev[jobId], ...patch },
+        [key]: { ...prev[key], ...patch },
       }));
     },
     []
   );
 
+  const handleAddBay = useCallback((jobId: number) => {
+    const localId = nextLocalIdRef.current;
+    nextLocalIdRef.current += 1;
+    setExtraNewLocalIds((prev) => {
+      const existing = prev[jobId] ?? [];
+      if (existing.includes(localId)) return prev;
+      return {
+        ...prev,
+        [jobId]: [...existing, localId],
+      };
+    });
+  }, []);
+
+  const handleStartEditRow = useCallback((key: AssignmentRowKey) => {
+    setEditingRowKeys((prev) => new Set(prev).add(key));
+  }, []);
+
+  const handleCancelEditRow = useCallback(
+    (key: AssignmentRowKey) => {
+      setEditingRowKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+      for (const group of jobGroups) {
+        const row = group.rows.find((r) => r.key === key);
+        if (!row?.assignment) continue;
+        const assignment = row.assignment;
+        setRowDrafts((prev) => ({
+          ...prev,
+          [key]: {
+            eaText: String(assignment.ea),
+            type: assignment.type,
+            bayText: String(assignment.bayNumber),
+            dirty: false,
+            error: null,
+            saved: false,
+          },
+        }));
+        break;
+      }
+    },
+    [jobGroups]
+  );
+
+  const handleCancelNewRow = useCallback((row: AssignmentTableRow) => {
+    const match = /^n:(\d+):(\d+)$/.exec(row.key);
+    if (!match) return;
+    const jobId = Number(match[1]);
+    const localId = Number(match[2]);
+    setExtraNewLocalIds((prev) => ({
+      ...prev,
+      [jobId]: (prev[jobId] ?? []).filter((id) => id !== localId),
+    }));
+    setRowDrafts((prev) => {
+      const next = { ...prev };
+      delete next[row.key];
+      return next;
+    });
+  }, []);
+
   const handleSaveRow = useCallback(
-    async (row: JobTableRow) => {
+    async (row: AssignmentTableRow) => {
       if (sessionWorkerUserId == null) {
-        handleRowFieldChange(row.bundle.jobId, { error: "Please clock in first." });
+        handleRowFieldChange(row.key, { error: "Please clock in first." });
         return;
       }
       if (isBayMutationBlockedForJobStatus(row.bundle.jobStatus)) {
-        handleRowFieldChange(row.bundle.jobId, {
+        handleRowFieldChange(row.key, {
           error: "This job is shipped or cancelled and cannot be changed.",
         });
         return;
       }
-      const draft = rowDrafts[row.bundle.jobId];
+      const draft = rowDrafts[row.key];
       if (!draft) return;
-      const parsed = parseAssignmentDraft({
+      const parsed = parseAssignmentFields({
         eaText: draft.eaText,
         bayText: draft.bayText,
-        noteText: draft.noteText,
       });
       if ("error" in parsed) {
-        handleRowFieldChange(row.bundle.jobId, { error: parsed.error });
+        handleRowFieldChange(row.key, { error: parsed.error });
         return;
       }
-      setSavingJobId(row.bundle.jobId);
+      setSavingRowKey(row.key);
       try {
-        if (row.assignment == null) {
+        if (row.isNew || row.assignment == null) {
           await postKioskJobBayAssignment({
             jobId: row.bundle.jobId,
             ea: parsed.ea,
             type: draft.type,
             bayNumber: parsed.bayNumber,
-            note: parsed.note || undefined,
             workerUserId: sessionWorkerUserId,
           });
         } else {
-          const body = buildPatchBody(sessionWorkerUserId, row.assignment, {
-            ea: parsed.ea,
-            type: draft.type,
-            bayNumber: parsed.bayNumber,
-            note: parsed.note,
-          });
+          const body = buildKioskAssignmentPatchBody(
+            sessionWorkerUserId,
+            row.assignment,
+            { ...parsed, type: draft.type }
+          );
           if (!body) {
-            handleRowFieldChange(row.bundle.jobId, {
+            handleRowFieldChange(row.key, {
               error: "No changes to save.",
               dirty: false,
             });
@@ -455,21 +714,54 @@ export function KioskJobBayAssignmentsPanel() {
           }
           await patchKioskJobBayAssignment(row.assignment.assignmentId, body);
         }
-        handleRowFieldChange(row.bundle.jobId, {
+        handleRowFieldChange(row.key, {
           dirty: false,
           error: null,
           saved: true,
         });
+        setEditingRowKeys((prev) => {
+          const next = new Set(prev);
+          next.delete(row.key);
+          return next;
+        });
         void loadGrid();
       } catch (e) {
-        handleRowFieldChange(row.bundle.jobId, {
+        handleRowFieldChange(row.key, {
           error: formatKioskBayAssignmentApiError(e, "Could not save this row."),
         });
       } finally {
-        setSavingJobId(null);
+        setSavingRowKey(null);
       }
     },
     [handleRowFieldChange, loadGrid, rowDrafts, sessionWorkerUserId]
+  );
+
+  const handleDeleteRow = useCallback(
+    async (row: AssignmentTableRow) => {
+      if (sessionWorkerUserId == null) {
+        handleRowFieldChange(row.key, { error: "Please clock in first." });
+        return;
+      }
+      if (row.assignment == null) return;
+
+      setDeletingRowKey(row.key);
+      try {
+        await deleteKioskJobBayAssignment(row.assignment.assignmentId, {
+          workerUserId: sessionWorkerUserId,
+        });
+        void loadGrid();
+      } catch (e) {
+        handleRowFieldChange(row.key, {
+          error: formatKioskBayAssignmentApiError(
+            e,
+            "Could not delete this assignment."
+          ),
+        });
+      } finally {
+        setDeletingRowKey(null);
+      }
+    },
+    [handleRowFieldChange, loadGrid, sessionWorkerUserId]
   );
 
   const handleBaySearch = useCallback(async () => {
@@ -509,28 +801,15 @@ export function KioskJobBayAssignmentsPanel() {
     searchMode === "BAY_NUMBER" ? bayLoading : gridLoading;
 
   const noCredentials = !hasKioskCreds && !gridLoading;
-  const assignmentRows = useMemo<JobTableRow[]>(
-    () =>
-      bundles.map((bundle) => ({
-        bundle,
-        assignment: bundle.assignments?.[0] ?? null,
-      })),
-    [bundles]
-  );
-  const [leftRows, rightRows] = useMemo(() => {
-    const splitIndex = Math.ceil(bundles.length / 2);
-    const leftBundleIds = new Set(bundles.slice(0, splitIndex).map((bundle) => bundle.jobId));
-    const left: JobTableRow[] = [];
-    const right: JobTableRow[] = [];
-    for (const row of assignmentRows) {
-      if (leftBundleIds.has(row.bundle.jobId)) {
-        left.push(row);
-      } else {
-        right.push(row);
-      }
-    }
-    return [left, right];
-  }, [assignmentRows, bundles]);
+
+  const [leftGroups, rightGroups] = useMemo(() => {
+    const splitIndex = Math.ceil(jobGroups.length / 2);
+    return [jobGroups.slice(0, splitIndex), jobGroups.slice(splitIndex)];
+  }, [jobGroups]);
+
+  const lastIdx = lastPageIndex(totalElements, pageSize);
+  const canPrev = page > 0 && !gridLoading;
+  const canNext = page < lastIdx && totalElements > 0 && !gridLoading;
 
   const pageTitle = useMemo(
     () => (
@@ -573,187 +852,199 @@ export function KioskJobBayAssignmentsPanel() {
       ) : null}
 
       {hasKioskCreds ? (
-        <>
-          <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
-            <h2 className="text-lg font-semibold text-slate-900 md:text-xl">
-              Jobs and assignments
-            </h2>
-            <div className="mt-3 flex min-w-0 flex-wrap items-end gap-2 pb-1">
-              <label className="flex min-w-[10.5rem] flex-col gap-0.5">
-                <span className="text-xs font-medium text-slate-600">Search by</span>
-                <select
-                  value={searchMode}
-                  onChange={(e) =>
-                    setSearchMode(e.target.value as JobsAssignmentsSearchMode)
+        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
+          <h2 className="text-lg font-semibold text-slate-900 md:text-xl">
+            Jobs and assignments
+          </h2>
+          <div className="mt-3 flex min-w-0 flex-wrap items-end gap-2 pb-1">
+            <label className="flex min-w-[10.5rem] flex-col gap-0.5">
+              <span className="text-xs font-medium text-slate-600">Search by</span>
+              <select
+                value={searchMode}
+                onChange={(e) =>
+                  setSearchMode(e.target.value as JobsAssignmentsSearchMode)
+                }
+                className="min-h-9 rounded-md border border-slate-300 bg-white px-2 text-sm"
+              >
+                <option value="JOB_CONTAINS">Job number</option>
+                <option value="BAY_NUMBER">Bay number</option>
+              </select>
+            </label>
+
+            <label className="flex min-w-[8rem] flex-1 flex-col gap-0.5 sm:min-w-[12rem]">
+              <span className="text-xs font-medium text-slate-600">
+                {searchMode === "BAY_NUMBER" ? "Bay number" : "Value"}
+              </span>
+              <input
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleUnifiedSearch();
                   }
-                  className="min-h-9 rounded-md border border-slate-300 bg-white px-2 text-sm"
-                >
-                  <option value="JOB_CONTAINS">Job number</option>
-                  <option value="BAY_NUMBER">Bay number</option>
-                </select>
-              </label>
-
-              <label className="flex min-w-[8rem] flex-1 flex-col gap-0.5 sm:min-w-[12rem]">
-                <span className="text-xs font-medium text-slate-600">
-                  {searchMode === "BAY_NUMBER" ? "Bay number" : "Value"}
-                </span>
-                <input
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      void handleUnifiedSearch();
-                    }
-                  }}
-                  inputMode={searchMode === "BAY_NUMBER" ? "numeric" : "text"}
-                  placeholder={
-                    searchMode === "JOB_CONTAINS" ? "Partial job number" : "1–100"
-                  }
-                  className="min-h-9 w-full rounded-md border border-slate-300 px-2 text-sm outline-none focus:ring-2 focus:ring-slate-900/15"
-                />
-              </label>
-
-              {searchMode === "BAY_NUMBER" ? (
-                <label className="flex cursor-pointer items-center gap-1.5 pb-1 text-xs font-medium text-slate-600">
-                  <input
-                    type="checkbox"
-                    checked={bayIncludeInactive}
-                    onChange={(e) => setBayIncludeInactive(e.target.checked)}
-                    className="size-3.5 rounded border-slate-300"
-                  />
-                  Include inactive
-                </label>
-              ) : null}
-
-              <div
-                className="hidden h-9 w-px shrink-0 self-center bg-slate-200 sm:block"
-                aria-hidden
+                }}
+                inputMode={searchMode === "BAY_NUMBER" ? "numeric" : "text"}
+                placeholder={
+                  searchMode === "JOB_CONTAINS" ? "Partial job number" : "1–100"
+                }
+                className="min-h-9 w-full rounded-md border border-slate-300 px-2 text-sm outline-none focus:ring-2 focus:ring-slate-900/15"
               />
+            </label>
 
-              <label className="flex shrink-0 flex-col gap-0.5">
-                <span className="text-xs font-medium text-slate-600">Page size</span>
-                <select
-                  value={pageSize}
-                  onChange={(e) => {
-                    setPageSize(Number(e.target.value));
-                    setPage(0);
-                  }}
-                  className="min-h-9 rounded-md border border-slate-300 bg-white px-2 text-sm"
-                >
-                  {[25, 50, 100, 200].map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
+            {searchMode === "BAY_NUMBER" ? (
+              <label className="flex cursor-pointer items-center gap-1.5 pb-1 text-xs font-medium text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={bayIncludeInactive}
+                  onChange={(e) => setBayIncludeInactive(e.target.checked)}
+                  className="size-3.5 rounded border-slate-300"
+                />
+                Include inactive
               </label>
+            ) : null}
 
+            <div
+              className="hidden h-9 w-px shrink-0 self-center bg-slate-200 sm:block"
+              aria-hidden
+            />
+
+            <label className="flex shrink-0 flex-col gap-0.5">
+              <span className="text-xs font-medium text-slate-600">Page size</span>
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setPage(0);
+                }}
+                className="min-h-9 rounded-md border border-slate-300 bg-white px-2 text-sm"
+              >
+                {[25, 50, 100, 200].map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <button
+              type="button"
+              disabled={searchButtonBusy}
+              onClick={() => void handleUnifiedSearch()}
+              className="inline-flex min-h-9 shrink-0 items-center justify-center gap-2 rounded-md bg-slate-900 px-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              {searchButtonBusy ? (
+                <Loader2 className="size-4 animate-spin" aria-hidden />
+              ) : (
+                <Search className="size-4" aria-hidden />
+              )}
+              Search
+            </button>
+          </div>
+
+          {gridError ? (
+            <p className="mt-4 text-sm text-red-700 md:text-base">{gridError}</p>
+          ) : null}
+          {bayError ? (
+            <p className="mt-2 text-sm text-red-700 md:text-base">{bayError}</p>
+          ) : null}
+          {bayHeaderNumber != null ? (
+            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+              <p className="text-xs font-semibold text-slate-800 md:text-sm">
+                Bay {bayHeaderNumber}
+                <span className="ml-2 font-normal text-slate-600">
+                  ({bayItems.length} job{bayItems.length === 1 ? "" : "s"})
+                </span>
+              </p>
+              {bayItems.length === 0 ? (
+                <p className="mt-1 text-xs text-slate-600 md:text-sm">
+                  No assignments on this bay.
+                </p>
+              ) : (
+                <ul className="mt-2 max-h-40 divide-y divide-slate-200 overflow-y-auto text-xs md:text-sm">
+                  {bayItems.map((item) => (
+                    <li key={item.assignmentId} className="py-1.5">
+                      <span className="font-semibold text-slate-900">
+                        {item.jobNo}
+                      </span>
+                      <span className="text-slate-600">
+                        {" "}
+                        · {BAY_ASSIGNMENT_TYPE_LABEL[item.type]} × {item.ea}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : null}
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+            <p className="text-sm text-slate-600 md:text-base">
+              Total jobs: {totalElements}. Page {page + 1} of{" "}
+              {Math.max(1, lastIdx + 1)}.
+            </p>
+            <div className="flex gap-2">
               <button
                 type="button"
-                disabled={searchButtonBusy}
-                onClick={() => void handleUnifiedSearch()}
-                className="inline-flex min-h-9 shrink-0 items-center justify-center gap-2 rounded-md bg-slate-900 px-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                disabled={!canPrev}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+                className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold disabled:opacity-40 md:min-h-12 md:text-base"
               >
-                {searchButtonBusy ? (
-                  <Loader2 className="size-4 animate-spin" aria-hidden />
-                ) : (
-                  <Search className="size-4" aria-hidden />
-                )}
-                Search
+                <ChevronLeft className="size-5" aria-hidden />
+                Prev
+              </button>
+              <button
+                type="button"
+                disabled={!canNext}
+                onClick={() => setPage((p) => p + 1)}
+                className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold disabled:opacity-40 md:min-h-12 md:text-base"
+              >
+                Next
+                <ChevronRight className="size-5" aria-hidden />
               </button>
             </div>
+          </div>
 
-            {gridError ? (
-              <p className="mt-4 text-sm text-red-700 md:text-base">{gridError}</p>
-            ) : null}
-            {bayError ? (
-              <p className="mt-2 text-sm text-red-700 md:text-base">{bayError}</p>
-            ) : null}
-            {bayHeaderNumber != null ? (
-              <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-                <p className="text-xs font-semibold text-slate-800 md:text-sm">
-                  Bay {bayHeaderNumber}
-                  <span className="ml-2 font-normal text-slate-600">
-                    ({bayItems.length} job{bayItems.length === 1 ? "" : "s"})
-                  </span>
-                </p>
-                {bayItems.length === 0 ? (
-                  <p className="mt-1 text-xs text-slate-600 md:text-sm">
-                    No assignments on this bay.
-                  </p>
-                ) : (
-                  <ul className="mt-2 max-h-40 divide-y divide-slate-200 overflow-y-auto text-xs md:text-sm">
-                    {bayItems.map((item) => (
-                      <li key={item.assignmentId} className="py-1.5">
-                        <span className="font-semibold text-slate-900">{item.jobNo}</span>
-                        <span className="text-slate-600">
-                          {" "}
-                          · {JOB_BAY_ASSIGNMENT_TYPE_LABEL[item.type]} × {item.ea}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ) : null}
-
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
-              <p className="text-sm text-slate-600 md:text-base">
-                Total jobs: {totalElements}. Page {page + 1} of{" "}
-                {Math.max(1, lastIdx + 1)}.
-              </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={!canPrev}
-                  onClick={() => setPage((p) => Math.max(0, p - 1))}
-                  className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold disabled:opacity-40 md:min-h-12 md:text-base"
-                >
-                  <ChevronLeft className="size-5" aria-hidden />
-                  Prev
-                </button>
-                <button
-                  type="button"
-                  disabled={!canNext}
-                  onClick={() => setPage((p) => p + 1)}
-                  className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold disabled:opacity-40 md:min-h-12 md:text-base"
-                >
-                  Next
-                  <ChevronRight className="size-5" aria-hidden />
-                </button>
-              </div>
+          {gridLoading ? (
+            <p className="mt-4 text-slate-600">Loading...</p>
+          ) : bundles.length === 0 ? (
+            <p className="mt-4 text-slate-600">No jobs in this view.</p>
+          ) : (
+            <div className="mt-4 grid gap-4 lg:grid-cols-2">
+              <PaperHalfTable
+                title="Left sheet"
+                groups={leftGroups}
+                rowDrafts={rowDrafts}
+                editingRowKeys={editingRowKeys}
+                savingRowKey={savingRowKey}
+                deletingRowKey={deletingRowKey}
+                onFieldChange={handleRowFieldChange}
+                onSaveRow={handleSaveRow}
+                onDeleteRow={handleDeleteRow}
+                onCancelNewRow={handleCancelNewRow}
+                onStartEditRow={handleStartEditRow}
+                onCancelEditRow={handleCancelEditRow}
+                onAddBay={handleAddBay}
+              />
+              <PaperHalfTable
+                title="Right sheet"
+                groups={rightGroups}
+                rowDrafts={rowDrafts}
+                editingRowKeys={editingRowKeys}
+                savingRowKey={savingRowKey}
+                deletingRowKey={deletingRowKey}
+                onFieldChange={handleRowFieldChange}
+                onSaveRow={handleSaveRow}
+                onDeleteRow={handleDeleteRow}
+                onCancelNewRow={handleCancelNewRow}
+                onStartEditRow={handleStartEditRow}
+                onCancelEditRow={handleCancelEditRow}
+                onAddBay={handleAddBay}
+              />
             </div>
-
-            {gridLoading ? (
-              <p className="mt-4 text-slate-600">Loading...</p>
-            ) : bundles.length === 0 ? (
-              <p className="mt-4 text-slate-600">No jobs in this view.</p>
-            ) : (
-              <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                <PaperHalfTable
-                  title="Left sheet"
-                  rows={leftRows}
-                  rowDrafts={rowDrafts}
-                  savingJobId={savingJobId}
-                  onFieldChange={handleRowFieldChange}
-                  onSaveRow={handleSaveRow}
-                />
-                <PaperHalfTable
-                  title="Right sheet"
-                  rows={rightRows}
-                  rowDrafts={rowDrafts}
-                  savingJobId={savingJobId}
-                  onFieldChange={handleRowFieldChange}
-                  onSaveRow={handleSaveRow}
-                />
-              </div>
-            )}
-          </section>
-
-        </>
+          )}
+        </section>
       ) : null}
-
     </div>
   );
 }

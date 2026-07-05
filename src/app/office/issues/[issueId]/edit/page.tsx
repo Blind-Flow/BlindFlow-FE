@@ -98,7 +98,7 @@ export default function OfficeIssueEditPage() {
   };
 
   return (
-    <div className="animate-fade-in mx-auto max-w-2xl space-y-4">
+    <div className="animate-fade-in mx-auto max-w-4xl space-y-4">
       <Link
         href={`/office/issues/${issueId}`}
         className="inline-flex items-center gap-1 text-sm text-slate-600 hover:text-[#0070ba]"

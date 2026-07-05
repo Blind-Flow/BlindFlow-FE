@@ -62,6 +62,8 @@ import { CuttingPlanSectionSummaryModal } from "@/components/cutting-plan/Cuttin
 import { JobIssuesPanel } from "@/app/office/issues/_components/JobIssuesPanel";
 import { OfficeJobPickupsPanel } from "./_components/OfficeJobPickupsPanel";
 import { isOfficeTerminalJobStatus } from "@/lib/office/officeTerminalJob";
+import { BayNotesPin } from "@/components/bayAssignment/BayNotesPin";
+import { JobBaySummaryDisplay } from "@/components/bayAssignment/JobBayAssignmentNotesSection";
 import { isOfficeJobHidden } from "@/lib/office/officeJobDelete";
 import { OfficeJobHiddenBanner } from "@/app/office/jobs/_components/OfficeJobHiddenBanner";
 import {
@@ -589,11 +591,17 @@ export default function JobDetailPage() {
                       {readOnlyBox(formatOfficeJobPriorityLabel(job.priority))}
                     </div>
                     <div className="flex min-w-0 flex-col gap-0.5">
-                      <p className="text-xs text-slate-600">Bay</p>
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-xs text-slate-600">Bay</p>
+                        <BayNotesPin
+                          assignments={job.assignments ?? []}
+                          jobId={job.jobId}
+                        />
+                      </div>
                       {readOnlyBox(
-                        job.bayNumber != null && Number.isFinite(job.bayNumber)
-                          ? String(job.bayNumber)
-                          : "—"
+                        <JobBaySummaryDisplay
+                          assignments={job.assignments ?? []}
+                        />
                       )}
                     </div>
                     <div className="flex min-w-0 flex-col gap-0.5">

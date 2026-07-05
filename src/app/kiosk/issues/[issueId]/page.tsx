@@ -15,6 +15,11 @@ import {
   isIssueCompleted,
 } from "@/constants/officeIssue";
 import { getKioskIssue } from "@/lib/api/kioskIssues";
+import { getKioskStepDetail } from "@/lib/api/kioskSteps";
+import {
+  formatIssueItemLabel,
+  formatIssueItemLabelFromItems,
+} from "@/lib/issues/issueItemLabel";
 import { formatIssueStepDetailLabel } from "@/lib/office/issueFormStepWorkstations";
 import { formatKioskIssueError } from "@/lib/kiosk/issueErrors";
 import { useKioskWorker } from "@/lib/kiosk/KioskWorkerContext";
@@ -42,6 +47,7 @@ export default function KioskIssueDetailPage() {
     typeof params.issueId === "string" ? parseInt(params.issueId, 10) : NaN;
 
   const [issue, setIssue] = useState<KioskIssueDetailResponse | null>(null);
+  const [itemLabel, setItemLabel] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [commentsRefresh, setCommentsRefresh] = useState(0);
@@ -53,9 +59,26 @@ export default function KioskIssueDetailPage() {
     try {
       const data = await getKioskIssue(issueId);
       setIssue(data);
+      if (data.itemId == null || data.stepId == null) {
+        setItemLabel(
+          data.itemId != null
+            ? formatIssueItemLabel(null, { removed: true })
+            : null
+        );
+      } else {
+        try {
+          const step = await getKioskStepDetail(data.stepId);
+          setItemLabel(
+            formatIssueItemLabelFromItems(data.itemId, step.items ?? [])
+          );
+        } catch {
+          setItemLabel(null);
+        }
+      }
     } catch (err) {
       setError(formatKioskIssueError(err, "Failed to load issue."));
       setIssue(null);
+      setItemLabel(null);
     } finally {
       setLoading(false);
     }
@@ -172,6 +195,14 @@ export default function KioskIssueDetailPage() {
               )}
             </dd>
           </div>
+          {itemLabel ? (
+            <div>
+              <dt className="text-sm font-medium text-slate-500 md:text-base">
+                Item
+              </dt>
+              <dd className="mt-1 text-slate-900">{itemLabel}</dd>
+            </div>
+          ) : null}
           <div>
             <dt className="text-sm font-medium text-slate-500 md:text-base">
               Reported by

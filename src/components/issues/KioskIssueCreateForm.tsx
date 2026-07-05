@@ -7,21 +7,29 @@ import {
   ISSUE_PRIORITY_OPTIONS,
 } from "@/constants/officeIssue";
 import type { IssuePriorityNumber } from "@/constants/officeIssue";
+import { IssueItemPicker } from "@/components/issues/IssueItemPicker";
+import type { ItemDetailDto } from "@/types/job";
+import type { KioskFieldSchemaItem } from "@/types/kioskSteps";
 
 export type KioskIssueCreateFormValues = {
   title: string;
   description: string;
   priority: IssuePriorityNumber;
+  itemId: number | null;
 };
 
 export function KioskIssueCreateForm({
   submitting,
   formError,
+  items,
+  fieldsSchema,
   onSubmit,
   onCancel,
 }: {
   submitting: boolean;
   formError: string | null;
+  items: ItemDetailDto[];
+  fieldsSchema?: KioskFieldSchemaItem[] | null;
   onSubmit: (values: KioskIssueCreateFormValues) => void | Promise<void>;
   onCancel: () => void;
 }) {
@@ -30,10 +38,11 @@ export function KioskIssueCreateForm({
   const [priority, setPriority] = useState<IssuePriorityNumber>(
     ISSUE_PRIORITY_NUMBER.MEDIUM
   );
+  const [itemId, setItemId] = useState<number | null>(null);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    await onSubmit({ title, description, priority });
+    await onSubmit({ title, description, priority, itemId });
   };
 
   return (
@@ -46,6 +55,15 @@ export function KioskIssueCreateForm({
           {formError}
         </div>
       ) : null}
+
+      <IssueItemPicker
+        items={items}
+        fieldsSchema={fieldsSchema}
+        selectedItemId={itemId}
+        onSelectItemId={setItemId}
+        density="kiosk"
+      />
+
       <div>
         <label
           htmlFor="kiosk-issue-title"

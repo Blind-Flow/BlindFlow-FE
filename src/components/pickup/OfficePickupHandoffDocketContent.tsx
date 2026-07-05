@@ -7,10 +7,45 @@ import {
   handoffDocketRowsShareSameClient,
   resolveHandoffDocketDeliveryDateDisplay,
 } from "@/lib/office/formatHandoffDocketDisplay";
+import type { BayAssignment } from "@/types/bayAssignment";
 import type { OfficePickupHandoffDocketRow } from "@/types/officePickupSignature";
 
-function docketRowKey(row: OfficePickupHandoffDocketRow): string {
-  return `${row.jobId}-${row.pickupId}`;
+type DocketBodyRow = {
+  row: OfficePickupHandoffDocketRow;
+  assignment: BayAssignment | null;
+  rowSpan: number;
+  isFirstInJob: boolean;
+  subRowKey: string;
+};
+
+function expandDocketRows(rows: OfficePickupHandoffDocketRow[]): DocketBodyRow[] {
+  const expanded: DocketBodyRow[] = [];
+  for (const row of rows) {
+    const assignments = [...(row.assignments ?? [])].sort(
+      (a, b) => a.assignmentId - b.assignmentId
+    );
+    const rowSpan = Math.max(1, assignments.length);
+    if (assignments.length === 0) {
+      expanded.push({
+        row,
+        assignment: null,
+        rowSpan: 1,
+        isFirstInJob: true,
+        subRowKey: `${row.jobId}-${row.pickupId}-empty`,
+      });
+      continue;
+    }
+    assignments.forEach((assignment, index) => {
+      expanded.push({
+        row,
+        assignment,
+        rowSpan,
+        isFirstInJob: index === 0,
+        subRowKey: `${row.jobId}-${row.pickupId}-${assignment.assignmentId}`,
+      });
+    });
+  }
+  return expanded;
 }
 
 function HandoffDocketDeliveryDateCell({
@@ -69,6 +104,8 @@ function HandoffDocketTable({
   rows: OfficePickupHandoffDocketRow[];
   showClientColumns: boolean;
 }) {
+  const bodyRows = expandDocketRows(rows);
+
   return (
     <div className="overflow-x-auto rounded-lg border border-slate-200">
       <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
@@ -90,38 +127,69 @@ function HandoffDocketTable({
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100 bg-white text-slate-900">
-          {rows.map((row) => (
-            <tr key={docketRowKey(row)}>
-              <td className="whitespace-nowrap px-3 py-2 font-medium">
-                {formatHandoffDocketDisplayText(row.jobNo)}
-              </td>
-              <td className="whitespace-nowrap px-3 py-2">
-                {formatHandoffDocketDisplayText(row.orderNo)}
-              </td>
-              {showClientColumns ? (
+          {bodyRows.map((bodyRow) => (
+            <tr key={bodyRow.subRowKey}>
+              {bodyRow.isFirstInJob ? (
                 <>
-                  <td className="min-w-[120px] px-3 py-2">
-                    {formatHandoffDocketDisplayText(row.clientName)}
+                  <td
+                    rowSpan={bodyRow.rowSpan}
+                    className="whitespace-nowrap px-3 py-2 align-top font-medium"
+                  >
+                    {formatHandoffDocketDisplayText(bodyRow.row.jobNo)}
                   </td>
-                  <td className="min-w-[160px] px-3 py-2">
-                    {formatHandoffDocketDisplayText(row.clientAddress)}
+                  <td
+                    rowSpan={bodyRow.rowSpan}
+                    className="whitespace-nowrap px-3 py-2 align-top"
+                  >
+                    {formatHandoffDocketDisplayText(bodyRow.row.orderNo)}
+                  </td>
+                  {showClientColumns ? (
+                    <>
+                      <td
+                        rowSpan={bodyRow.rowSpan}
+                        className="min-w-[120px] px-3 py-2 align-top"
+                      >
+                        {formatHandoffDocketDisplayText(bodyRow.row.clientName)}
+                      </td>
+                      <td
+                        rowSpan={bodyRow.rowSpan}
+                        className="min-w-[160px] px-3 py-2 align-top"
+                      >
+                        {formatHandoffDocketDisplayText(
+                          bodyRow.row.clientAddress
+                        )}
+                      </td>
+                    </>
+                  ) : null}
+                  <td
+                    rowSpan={bodyRow.rowSpan}
+                    className="whitespace-nowrap px-3 py-2 align-top"
+                  >
+                    {formatHandoffDocketDate(bodyRow.row.orderAt)}
+                  </td>
+                  <td
+                    rowSpan={bodyRow.rowSpan}
+                    className="whitespace-nowrap px-3 py-2 align-top"
+                  >
+                    {formatHandoffDocketPickupTypeLabel(bodyRow.row.pickupType)}
+                  </td>
+                  <td
+                    rowSpan={bodyRow.rowSpan}
+                    className="whitespace-nowrap px-3 py-2 align-top"
+                  >
+                    <HandoffDocketDeliveryDateCell row={bodyRow.row} />
                   </td>
                 </>
               ) : null}
-              <td className="whitespace-nowrap px-3 py-2">
-                {formatHandoffDocketDate(row.orderAt)}
-              </td>
-              <td className="whitespace-nowrap px-3 py-2">
-                {formatHandoffDocketPickupTypeLabel(row.pickupType)}
-              </td>
-              <td className="whitespace-nowrap px-3 py-2">
-                <HandoffDocketDeliveryDateCell row={row} />
+              <td className="whitespace-nowrap px-3 py-2 tabular-nums">
+                {bodyRow.assignment != null
+                  ? formatHandoffDocketDisplayText(bodyRow.assignment.bayNumber)
+                  : "—"}
               </td>
               <td className="whitespace-nowrap px-3 py-2 tabular-nums">
-                {formatHandoffDocketDisplayText(row.bayNumber)}
-              </td>
-              <td className="whitespace-nowrap px-3 py-2 tabular-nums">
-                {formatHandoffDocketDisplayText(row.ea)}
+                {bodyRow.assignment != null
+                  ? formatHandoffDocketDisplayText(bodyRow.assignment.ea)
+                  : "—"}
               </td>
             </tr>
           ))}

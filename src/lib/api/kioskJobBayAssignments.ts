@@ -106,6 +106,17 @@ export function patchKioskJobBayAssignment(
   );
 }
 
+/** DELETE /kiosk/job-bay-assignments/{assignmentId} */
+export function deleteKioskJobBayAssignment(
+  assignmentId: number,
+  body: { workerUserId: number }
+): Promise<void> {
+  return kioskFetcher<void>(`${BASE}/${assignmentId}`, {
+    method: "DELETE",
+    body: kioskJsonBody(body),
+  });
+}
+
 /** GET /kiosk/job-bay-assignments/jobs */
 export function getKioskJobBayAssignmentJobs(
   params?: GetKioskJobBayAssignmentJobsParams

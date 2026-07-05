@@ -11,6 +11,7 @@ import { postOfficePickupHandoffDockets } from "@/lib/api/officePickupHandoffDoc
 import { OfficeApiError } from "@/lib/api/office";
 import { OFFICE_PICKUP_SIGNATURE_ERROR_CODES } from "@/constants/officePickupSignature";
 import { formatOfficePickupSignatureError } from "@/lib/office/officePickupSignatureErrorMessage";
+import { BATCH_HANDOFF_CLIENT_MISMATCH_MESSAGE } from "@/constants/pickupBatch";
 import {
   isPickupRoundEligibleForHandoff,
   resolvePickupHandoffStep,
@@ -116,13 +117,19 @@ export function OfficePickupBatchHandoffModal({
         roundsByJob.set(jobId, Array.isArray(list) ? list : []);
       });
 
+      const rows = Array.isArray(docketResult) ? docketResult : [];
       const eligibilityMessage = verifyBatchHandoffEligibility(
         items,
         step,
         roundsByJob
       );
-      setEligibilityError(eligibilityMessage);
-      setDocketRows(Array.isArray(docketResult) ? docketResult : []);
+      const clientNames = new Set(
+        rows.map((r) => (r.clientName ?? "").trim().toLowerCase())
+      );
+      const clientMismatch =
+        clientNames.size > 1 ? BATCH_HANDOFF_CLIENT_MISMATCH_MESSAGE : null;
+      setEligibilityError(eligibilityMessage ?? clientMismatch);
+      setDocketRows(rows);
     } catch (e) {
       setLoadError(formatOfficePickupSignatureError(e));
       setDocketRows([]);

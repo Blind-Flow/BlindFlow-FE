@@ -11,43 +11,112 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
-  JOB_BAY_ASSIGNMENT_TYPE_LABEL,
+  BAY_ASSIGNMENT_TYPES,
+  BAY_ASSIGNMENT_TYPE_LABEL,
+  DEFAULT_BAY_ASSIGNMENT_TYPE,
 } from "@/constants/jobBayAssignment";
 import {
+  buildOfficeAssignmentPatchBody,
+  parseAssignmentFields,
+} from "@/lib/bayAssignment/parseAssignmentFields";
+import {
   getOfficeJobBayAssignmentJobs,
+  patchOfficeJobBayAssignment,
   searchOfficeJobBayAssignmentsByBay,
 } from "@/lib/api/officeJobBayAssignments";
-import { OfficeApiError } from "@/lib/api/office";
+import { formatOfficeBayAssignmentApiError } from "@/lib/office/jobBayAssignmentApiErrors";
 import type {
-  JobBayAssignmentJobBundleResponse,
-  JobBayAssignmentMutationResponse,
-  JobBayAssignmentSliceResponse,
-} from "@/types/kioskJobBayAssignment";
+  BayAssignment,
+  BayAssignmentJobBundle,
+  BayAssignmentMutationResponse,
+  BayAssignmentType,
+} from "@/types/bayAssignment";
 
 type JobsAssignmentsSearchMode = "JOB_CONTAINS" | "BAY_NUMBER";
+
+type AssignmentRowKey = string;
+
+function rowKey(assignmentId: number): AssignmentRowKey {
+  return `a:${assignmentId}`;
+}
+
+function emptyJobRowKey(jobId: number): AssignmentRowKey {
+  return `empty:${jobId}`;
+}
 
 function lastPageIndex(totalElements: number, size: number): number {
   if (totalElements <= 0) return 0;
   return Math.max(0, Math.ceil(totalElements / size) - 1);
 }
 
-function firstAssignment(
-  bundle: JobBayAssignmentJobBundleResponse
-): JobBayAssignmentSliceResponse | null {
-  return bundle.assignments?.[0] ?? null;
+type RowDraftState = {
+  eaText: string;
+  type: BayAssignmentType;
+  bayText: string;
+  noteText: string;
+  dirty: boolean;
+  error: string | null;
+  saved: boolean;
+};
+
+type ExpandedTableRow = {
+  key: AssignmentRowKey;
+  bundle: BayAssignmentJobBundle;
+  assignment: BayAssignment | null;
+  rowSpan: number;
+  isFirstInJob: boolean;
+  editable: boolean;
+};
+
+function expandBundlesToRows(bundles: BayAssignmentJobBundle[]): ExpandedTableRow[] {
+  const rows: ExpandedTableRow[] = [];
+  for (const bundle of bundles) {
+    const assignments = [...(bundle.assignments ?? [])].sort(
+      (a, b) => a.assignmentId - b.assignmentId
+    );
+    const rowSpan = Math.max(1, assignments.length);
+    if (assignments.length === 0) {
+      rows.push({
+        key: emptyJobRowKey(bundle.jobId),
+        bundle,
+        assignment: null,
+        rowSpan: 1,
+        isFirstInJob: true,
+        editable: false,
+      });
+      continue;
+    }
+    assignments.forEach((assignment, index) => {
+      rows.push({
+        key: rowKey(assignment.assignmentId),
+        bundle,
+        assignment,
+        rowSpan,
+        isFirstInJob: index === 0,
+        editable: true,
+      });
+    });
+  }
+  return rows;
 }
 
-type JobTableRow = {
-  bundle: JobBayAssignmentJobBundleResponse;
-  assignment: JobBayAssignmentSliceResponse | null;
-};
-
-type ReadOnlyHalfTableProps = {
+type EditableHalfTableProps = {
   title: string;
-  rows: JobTableRow[];
+  rows: ExpandedTableRow[];
+  rowDrafts: Record<AssignmentRowKey, RowDraftState>;
+  savingRowKey: AssignmentRowKey | null;
+  onFieldChange: (key: AssignmentRowKey, patch: Partial<RowDraftState>) => void;
+  onSaveRow: (row: ExpandedTableRow) => void;
 };
 
-function ReadOnlyHalfTable({ title, rows }: ReadOnlyHalfTableProps) {
+function EditableHalfTable({
+  title,
+  rows,
+  rowDrafts,
+  savingRowKey,
+  onFieldChange,
+  onSaveRow,
+}: EditableHalfTableProps) {
   return (
     <div className="rounded-md border border-slate-200 bg-white">
       <div className="border-b border-slate-200 bg-slate-50 px-3 py-2">
@@ -65,42 +134,149 @@ function ReadOnlyHalfTable({ title, rows }: ReadOnlyHalfTableProps) {
               </th>
               <th className="px-3 py-2 font-semibold text-slate-700">Type</th>
               <th className="px-3 py-2 font-semibold text-slate-700">Bay</th>
+              <th className="min-w-[8rem] px-3 py-2 font-semibold text-slate-700">
+                Note
+              </th>
+              <th className="px-3 py-2 font-semibold text-slate-700">Actions</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={4} className="px-3 py-4 text-slate-500">
+                <td colSpan={6} className="px-3 py-4 text-slate-500">
                   No rows.
                 </td>
               </tr>
             ) : (
               rows.map((row) => {
-                const { bundle, assignment } = row;
+                const draft = rowDrafts[row.key];
+                const isSaving = savingRowKey === row.key;
                 return (
                   <tr
-                    key={bundle.jobId}
-                    className="border-b border-slate-100 last:border-b-0"
+                    key={row.key}
+                    className={`border-b border-slate-100 last:border-b-0 ${draft?.saved ? "bg-emerald-50/40" : ""}`}
                   >
-                    <td className="max-w-[9rem] min-w-0 px-2 py-2 font-medium md:max-w-[10rem]">
-                      <Link
-                        href={`/office/jobs/${bundle.jobId}`}
-                        className="block truncate whitespace-nowrap text-[#0070ba] hover:underline"
-                        title={bundle.jobNo}
+                    {row.isFirstInJob ? (
+                      <td
+                        rowSpan={row.rowSpan}
+                        className="max-w-[9rem] min-w-0 px-2 py-2 align-top font-medium md:max-w-[10rem]"
                       >
-                        {bundle.jobNo}
-                      </Link>
+                        <Link
+                          href={`/office/jobs/${row.bundle.jobId}`}
+                          className="block truncate whitespace-nowrap text-[#0070ba] hover:underline"
+                          title={row.bundle.jobNo}
+                        >
+                          {row.bundle.jobNo}
+                        </Link>
+                        <span className="mt-0.5 block text-xs text-slate-500">
+                          {row.bundle.jobStatus}
+                        </span>
+                      </td>
+                    ) : null}
+                    <td className="px-2 py-2 ps-1 align-top md:ps-2">
+                      {row.editable ? (
+                        <input
+                          value={draft?.eaText ?? ""}
+                          onChange={(e) =>
+                            onFieldChange(row.key, {
+                              eaText: e.target.value,
+                              dirty: true,
+                              error: null,
+                              saved: false,
+                            })
+                          }
+                          inputMode="numeric"
+                          className="min-h-9 w-20 rounded-md border border-slate-300 px-2"
+                          disabled={isSaving}
+                        />
+                      ) : (
+                        "—"
+                      )}
                     </td>
-                    <td className="px-2 py-2 ps-1 md:ps-2">
-                      {assignment?.ea ?? "—"}
+                    <td className="px-3 py-2 align-top">
+                      {row.editable ? (
+                        <select
+                          value={draft?.type ?? DEFAULT_BAY_ASSIGNMENT_TYPE}
+                          onChange={(e) =>
+                            onFieldChange(row.key, {
+                              type: e.target.value as BayAssignmentType,
+                              dirty: true,
+                              error: null,
+                              saved: false,
+                            })
+                          }
+                          className="min-h-9 rounded-md border border-slate-300 bg-white px-2"
+                          disabled={isSaving}
+                        >
+                          {BAY_ASSIGNMENT_TYPES.map((t) => (
+                            <option key={t} value={t}>
+                              {BAY_ASSIGNMENT_TYPE_LABEL[t]}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        "—"
+                      )}
                     </td>
-                    <td className="px-3 py-2">
-                      {assignment
-                        ? JOB_BAY_ASSIGNMENT_TYPE_LABEL[assignment.type]
-                        : "—"}
+                    <td className="px-3 py-2 align-top">
+                      {row.editable ? (
+                        <input
+                          value={draft?.bayText ?? ""}
+                          onChange={(e) =>
+                            onFieldChange(row.key, {
+                              bayText: e.target.value,
+                              dirty: true,
+                              error: null,
+                              saved: false,
+                            })
+                          }
+                          inputMode="numeric"
+                          className="min-h-9 w-20 rounded-md border border-slate-300 px-2"
+                          disabled={isSaving}
+                        />
+                      ) : (
+                        "—"
+                      )}
                     </td>
-                    <td className="px-3 py-2">
-                      {assignment?.bayNumber ?? "—"}
+                    <td className="px-3 py-2 align-top">
+                      {row.editable ? (
+                        <input
+                          value={draft?.noteText ?? ""}
+                          onChange={(e) =>
+                            onFieldChange(row.key, {
+                              noteText: e.target.value,
+                              dirty: true,
+                              error: null,
+                              saved: false,
+                            })
+                          }
+                          maxLength={255}
+                          className="min-h-9 w-full min-w-[8rem] rounded-md border border-slate-300 px-2"
+                          disabled={isSaving}
+                          placeholder="Optional note"
+                        />
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td className="px-3 py-2 align-top">
+                      {row.editable ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={isSaving || !draft?.dirty}
+                            onClick={() => onSaveRow(row)}
+                            className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
+                          >
+                            {isSaving ? "Saving..." : "Save"}
+                          </button>
+                          {draft?.error ? (
+                            <p className="mt-1 max-w-[12rem] text-xs text-red-700">
+                              {draft.error}
+                            </p>
+                          ) : null}
+                        </>
+                      ) : null}
                     </td>
                   </tr>
                 );
@@ -113,16 +289,6 @@ function ReadOnlyHalfTable({ title, rows }: ReadOnlyHalfTableProps) {
   );
 }
 
-function formatOfficeBayAssignmentError(
-  error: unknown,
-  fallback: string
-): string {
-  if (error instanceof OfficeApiError) {
-    return error.message.trim() || fallback;
-  }
-  return fallback;
-}
-
 export function OfficeJobBayAssignmentsPanel() {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
@@ -133,15 +299,20 @@ export function OfficeJobBayAssignmentsPanel() {
 
   const [gridLoading, setGridLoading] = useState(true);
   const [gridError, setGridError] = useState<string | null>(null);
-  const [bundles, setBundles] = useState<JobBayAssignmentJobBundleResponse[]>(
-    []
-  );
+  const [bundles, setBundles] = useState<BayAssignmentJobBundle[]>([]);
   const [totalElements, setTotalElements] = useState(0);
+
+  const [rowDrafts, setRowDrafts] = useState<
+    Record<AssignmentRowKey, RowDraftState>
+  >({});
+  const [savingRowKey, setSavingRowKey] = useState<AssignmentRowKey | null>(
+    null
+  );
 
   const [bayLoading, setBayLoading] = useState(false);
   const [bayError, setBayError] = useState<string | null>(null);
   const [bayHeaderNumber, setBayHeaderNumber] = useState<number | null>(null);
-  const [bayItems, setBayItems] = useState<JobBayAssignmentMutationResponse[]>(
+  const [bayItems, setBayItems] = useState<BayAssignmentMutationResponse[]>(
     []
   );
 
@@ -159,7 +330,7 @@ export function OfficeJobBayAssignmentsPanel() {
     } catch (e) {
       setBundles([]);
       setTotalElements(0);
-      setGridError(formatOfficeBayAssignmentError(e, "Failed to load job bays."));
+      setGridError(formatOfficeBayAssignmentApiError(e, "Failed to load job bays."));
     } finally {
       setGridLoading(false);
     }
@@ -169,9 +340,94 @@ export function OfficeJobBayAssignmentsPanel() {
     void loadGrid();
   }, [loadGrid]);
 
-  const lastIdx = lastPageIndex(totalElements, pageSize);
-  const canPrev = page > 0 && !gridLoading;
-  const canNext = page < lastIdx && totalElements > 0 && !gridLoading;
+  const expandedRows = useMemo(() => expandBundlesToRows(bundles), [bundles]);
+
+  useEffect(() => {
+    setRowDrafts((prev) => {
+      const next: Record<AssignmentRowKey, RowDraftState> = {};
+      for (const row of expandedRows) {
+        if (!row.editable || row.assignment == null) continue;
+        const assignment = row.assignment;
+        const existing = prev[row.key];
+        next[row.key] = {
+          eaText: existing?.dirty
+            ? existing.eaText
+            : String(assignment.ea),
+          type: existing?.dirty
+            ? existing.type
+            : assignment.type,
+          bayText: existing?.dirty
+            ? existing.bayText
+            : String(assignment.bayNumber),
+          noteText: existing?.dirty
+            ? existing.noteText
+            : (assignment.note ?? ""),
+          dirty: existing?.dirty ?? false,
+          error: existing?.error ?? null,
+          saved: false,
+        };
+      }
+      return next;
+    });
+  }, [expandedRows]);
+
+  const handleRowFieldChange = useCallback(
+    (key: AssignmentRowKey, patch: Partial<RowDraftState>) => {
+      setRowDrafts((prev) => ({
+        ...prev,
+        [key]: { ...prev[key], ...patch },
+      }));
+    },
+    []
+  );
+
+  const handleSaveRow = useCallback(
+    async (row: ExpandedTableRow) => {
+      if (!row.editable || row.assignment == null) return;
+      const draft = rowDrafts[row.key];
+      if (!draft) return;
+      const parsed = parseAssignmentFields({
+        eaText: draft.eaText,
+        bayText: draft.bayText,
+        noteText: draft.noteText,
+      });
+      if ("error" in parsed) {
+        handleRowFieldChange(row.key, { error: parsed.error });
+        return;
+      }
+      const body = buildOfficeAssignmentPatchBody(row.assignment, {
+        ...parsed,
+        type: draft.type,
+      });
+      if (!body) {
+        handleRowFieldChange(row.key, {
+          error: "No changes to save.",
+          dirty: false,
+        });
+        return;
+      }
+      setSavingRowKey(row.key);
+      try {
+        await patchOfficeJobBayAssignment(row.assignment.assignmentId, body);
+        handleRowFieldChange(row.key, {
+          dirty: false,
+          error: null,
+          saved: true,
+        });
+        void loadGrid();
+      } catch (e) {
+        handleRowFieldChange(row.key, {
+          error: formatOfficeBayAssignmentApiError(
+            e,
+            "Could not save this row."
+          ),
+        });
+      } finally {
+        setSavingRowKey(null);
+      }
+    },
+    [handleRowFieldChange, loadGrid, rowDrafts]
+  );
 
   const handleBaySearch = useCallback(async () => {
     setBayError(null);
@@ -188,7 +444,7 @@ export function OfficeJobBayAssignmentsPanel() {
       setBayHeaderNumber(res.bayNumber);
       setBayItems(res.items ?? []);
     } catch (e) {
-      setBayError(formatOfficeBayAssignmentError(e, "Search failed."));
+      setBayError(formatOfficeBayAssignmentApiError(e, "Search failed."));
     } finally {
       setBayLoading(false);
     }
@@ -206,31 +462,19 @@ export function OfficeJobBayAssignmentsPanel() {
   const searchButtonBusy =
     searchMode === "BAY_NUMBER" ? bayLoading : gridLoading;
 
-  const assignmentRows = useMemo<JobTableRow[]>(
-    () =>
-      bundles.map((bundle) => ({
-        bundle,
-        assignment: firstAssignment(bundle),
-      })),
-    [bundles]
-  );
+  const lastIdx = lastPageIndex(totalElements, pageSize);
+  const canPrev = page > 0 && !gridLoading;
+  const canNext = page < lastIdx && totalElements > 0 && !gridLoading;
 
   const [leftRows, rightRows] = useMemo(() => {
     const splitIndex = Math.ceil(bundles.length / 2);
-    const leftBundleIds = new Set(
-      bundles.slice(0, splitIndex).map((bundle) => bundle.jobId)
-    );
-    const left: JobTableRow[] = [];
-    const right: JobTableRow[] = [];
-    for (const row of assignmentRows) {
-      if (leftBundleIds.has(row.bundle.jobId)) {
-        left.push(row);
-      } else {
-        right.push(row);
-      }
-    }
-    return [left, right];
-  }, [assignmentRows, bundles]);
+    const leftBundles = bundles.slice(0, splitIndex);
+    const rightBundles = bundles.slice(splitIndex);
+    return [
+      expandBundlesToRows(leftBundles),
+      expandBundlesToRows(rightBundles),
+    ];
+  }, [bundles]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-6">
@@ -362,7 +606,7 @@ export function OfficeJobBayAssignmentsPanel() {
                     </Link>
                     <span className="text-slate-600">
                       {" "}
-                      · {JOB_BAY_ASSIGNMENT_TYPE_LABEL[item.type]} × {item.ea}
+                      · {BAY_ASSIGNMENT_TYPE_LABEL[item.type]} × {item.ea}
                     </span>
                   </li>
                 ))}
@@ -404,8 +648,22 @@ export function OfficeJobBayAssignmentsPanel() {
           <p className="mt-4 text-slate-600">No jobs in this view.</p>
         ) : (
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
-            <ReadOnlyHalfTable title="Left sheet" rows={leftRows} />
-            <ReadOnlyHalfTable title="Right sheet" rows={rightRows} />
+            <EditableHalfTable
+              title="Left sheet"
+              rows={leftRows}
+              rowDrafts={rowDrafts}
+              savingRowKey={savingRowKey}
+              onFieldChange={handleRowFieldChange}
+              onSaveRow={handleSaveRow}
+            />
+            <EditableHalfTable
+              title="Right sheet"
+              rows={rightRows}
+              rowDrafts={rowDrafts}
+              savingRowKey={savingRowKey}
+              onFieldChange={handleRowFieldChange}
+              onSaveRow={handleSaveRow}
+            />
           </div>
         )}
       </section>

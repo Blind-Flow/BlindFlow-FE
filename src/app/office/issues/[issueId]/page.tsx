@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Loader2, Pencil, Trash2 } from "lucide-react";
+import { getJob } from "@/lib/api/jobs";
 import {
   deleteOfficeIssue,
   getOfficeIssue,
@@ -16,6 +17,10 @@ import {
   issueStatusNextStatus,
 } from "@/constants/officeIssue";
 import { formatOfficeIssueError } from "@/lib/office/issueErrors";
+import {
+  formatIssueItemLabel,
+  formatIssueItemLabelFromItems,
+} from "@/lib/issues/issueItemLabel";
 import { formatIssueStepDetailLabel } from "@/lib/office/issueFormStepWorkstations";
 import type { OfficeIssueDetailResponse } from "@/types/officeIssue";
 import { IssueCommentsSection } from "@/components/issues/IssueCommentsSection";
@@ -45,6 +50,7 @@ export default function OfficeIssueDetailPage() {
     typeof params.issueId === "string" ? parseInt(params.issueId, 10) : NaN;
 
   const [issue, setIssue] = useState<OfficeIssueDetailResponse | null>(null);
+  const [itemLabel, setItemLabel] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusPending, setStatusPending] = useState(false);
@@ -58,9 +64,31 @@ export default function OfficeIssueDetailPage() {
     try {
       const data = await getOfficeIssue(issueId);
       setIssue(data);
+      if (data.itemId == null) {
+        setItemLabel(null);
+      } else {
+        try {
+          const job = await getJob(data.jobId);
+          let label: string | null = null;
+          for (const section of job.sections ?? []) {
+            const sectionLabel = formatIssueItemLabelFromItems(
+              data.itemId,
+              section.items ?? []
+            );
+            if (sectionLabel && sectionLabel !== "Item (removed)") {
+              label = sectionLabel;
+              break;
+            }
+          }
+          setItemLabel(label ?? formatIssueItemLabel(null, { removed: true }));
+        } catch {
+          setItemLabel(null);
+        }
+      }
     } catch (err) {
       setError(formatOfficeIssueError(err, "Failed to load issue."));
       setIssue(null);
+      setItemLabel(null);
     } finally {
       setLoading(false);
     }
@@ -216,6 +244,12 @@ export default function OfficeIssueDetailPage() {
             <dt className="text-xs text-slate-500">Step</dt>
             <dd className="text-slate-900">{stepLabel}</dd>
           </div>
+          {itemLabel ? (
+            <div>
+              <dt className="text-xs text-slate-500">Item</dt>
+              <dd className="text-slate-900">{itemLabel}</dd>
+            </div>
+          ) : null}
           <div>
             <dt className="text-xs text-slate-500">Created by</dt>
             <dd className="text-slate-900">

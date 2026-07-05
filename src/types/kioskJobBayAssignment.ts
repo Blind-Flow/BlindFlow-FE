@@ -1,76 +1,49 @@
 // =============================================================================
-// Kiosk job bay assignments — /kiosk/job-bay-assignments (backend DTO aligned)
+// Kiosk job bay assignments — re-exports shared bay assignment types
 // =============================================================================
 
 import type { OffsetPageResponse } from "@/types/api";
+import type {
+  BayAssignment,
+  BayAssignmentByBaySearchResponse,
+  BayAssignmentCreateRequest,
+  BayAssignmentJobBundle,
+  BayAssignmentKioskPatchRequest,
+  BayAssignmentMutationResponse,
+  BayAssignmentType,
+} from "@/types/bayAssignment";
 
-/** Stored uppercase values from backend */
-export type JobBayAssignmentProductType =
-  | "BLINDS"
-  | "VERTICAL"
-  | "TRACK"
-  | "LUXX";
+export type {
+  BayAssignment,
+  BayAssignmentByBaySearchResponse,
+  BayAssignmentCreateRequest,
+  BayAssignmentJobBundle,
+  BayAssignmentKioskPatchRequest,
+  BayAssignmentMutationResponse,
+  BayAssignmentType,
+};
 
-/** POST success, PATCH success, GET .../search/by-bay items[] row */
-export interface JobBayAssignmentMutationResponse {
-  assignmentId: number;
-  jobId: number;
-  jobNo: string;
-  jobStatus: string;
-  ea: number;
-  type: JobBayAssignmentProductType;
-  bayNumber: number;
-  note: string | null;
-  createdAt: string;
-  createdBy: number;
-  updatedAt: string;
-  updatedBy: number;
-}
+/** @deprecated Use BayAssignmentType */
+export type JobBayAssignmentProductType = BayAssignmentType;
 
-/** Job bundle assignments[] row */
-export interface JobBayAssignmentSliceResponse {
-  assignmentId: number;
-  ea: number;
-  type: JobBayAssignmentProductType;
-  bayNumber: number;
-  note: string | null;
-  updatedAt: string;
-  updatedBy: number;
-}
+/** @deprecated Use BayAssignmentMutationResponse */
+export type JobBayAssignmentMutationResponse = BayAssignmentMutationResponse;
 
-/** GET .../jobs content[], GET .../search/by-job-no result */
-export interface JobBayAssignmentJobBundleResponse {
-  jobId: number;
-  jobNo: string;
-  jobStatus: string;
-  assignments: JobBayAssignmentSliceResponse[];
-}
+/** @deprecated Use BayAssignment */
+export type JobBayAssignmentSliceResponse = BayAssignment;
+
+/** @deprecated Use BayAssignmentJobBundle */
+export type JobBayAssignmentJobBundleResponse = BayAssignmentJobBundle;
 
 export type JobBayAssignmentJobsPageResponse =
-  OffsetPageResponse<JobBayAssignmentJobBundleResponse>;
+  OffsetPageResponse<BayAssignmentJobBundle>;
 
-/** POST /kiosk/job-bay-assignments */
-export interface JobBayAssignmentCreateRequest {
-  jobId: number;
-  ea: number;
-  type: JobBayAssignmentProductType;
-  bayNumber: number;
-  note?: string;
-  workerUserId: number;
-}
+/** @deprecated Use BayAssignmentCreateRequest */
+export type JobBayAssignmentCreateRequest = BayAssignmentCreateRequest;
 
-/** PATCH /kiosk/job-bay-assignments/{assignmentId} — workerUserId required; at least one other field server-side */
-export interface JobBayAssignmentPatchRequest {
-  workerUserId: number;
-  ea?: number;
-  type?: JobBayAssignmentProductType;
-  bayNumber?: number;
-  /** Omit to leave unchanged; send "" to clear note */
-  note?: string;
-}
+/** @deprecated Use BayAssignmentKioskPatchRequest */
+export type JobBayAssignmentPatchRequest = BayAssignmentKioskPatchRequest;
 
-/** GET .../search/by-bay success body.result */
-export interface JobBayAssignmentByBaySearchResponse {
-  bayNumber: number;
-  items: JobBayAssignmentMutationResponse[];
-}
+/** @deprecated Use BayAssignmentByBaySearchResponse */
+export type JobBayAssignmentByBaySearchResponse =
+  BayAssignmentByBaySearchResponse;

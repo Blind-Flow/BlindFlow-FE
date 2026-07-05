@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Plus } from "lucide-react";
 import { IssuePriorityBadge } from "@/components/issues/IssuePriorityBadge";
 import { IssueStatusBadge } from "@/components/issues/IssueStatusBadge";
@@ -10,11 +10,14 @@ import {
   type KioskIssueCreateFormValues,
 } from "@/components/issues/KioskIssueCreateForm";
 import { getKioskIssues, postKioskIssue } from "@/lib/api/kioskIssues";
+import { formatIssueItemLabelFromItems } from "@/lib/issues/issueItemLabel";
 import {
   filterKioskStepVisibleIssues,
   formatKioskIssueStepScopeLabel,
 } from "@/lib/kiosk/kioskStepIssues";
 import { formatKioskIssueError } from "@/lib/kiosk/issueErrors";
+import type { ItemDetailDto } from "@/types/job";
+import type { KioskFieldSchemaItem } from "@/types/kioskSteps";
 import type { KioskIssueListItemResponse } from "@/types/kioskIssue";
 import { KioskOpenIssueBadge } from "@/app/kiosk/_components/KioskOpenIssueBadge";
 
@@ -39,14 +42,20 @@ export function KioskStepIssuesSection({
   openIssueCount,
   reporterUserId,
   reporterReady,
+  items,
+  fieldsSchema,
   onIssuesChanged,
+  onIssuesLoaded,
 }: {
   jobId: number;
   stepId: number;
   openIssueCount: number;
   reporterUserId: number | null;
   reporterReady: boolean;
+  items: ItemDetailDto[];
+  fieldsSchema?: KioskFieldSchemaItem[] | null;
   onIssuesChanged?: () => void;
+  onIssuesLoaded?: (issues: KioskIssueListItemResponse[]) => void;
 }) {
   const [issues, setIssues] = useState<KioskIssueListItemResponse[]>([]);
   const [loading, setLoading] = useState(true);
@@ -55,6 +64,8 @@ export function KioskStepIssuesSection({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [createFormKey, setCreateFormKey] = useState(0);
+  const onIssuesLoadedRef = useRef(onIssuesLoaded);
+  onIssuesLoadedRef.current = onIssuesLoaded;
 
   const loadIssues = useCallback(async () => {
     setLoading(true);
@@ -66,9 +77,12 @@ export function KioskStepIssuesSection({
         size: ISSUES_PAGE_SIZE,
         sortBy: "updatedAt",
       });
-      setIssues(filterKioskStepVisibleIssues(res.content, stepId, jobId));
+      const visible = filterKioskStepVisibleIssues(res.content, stepId, jobId);
+      setIssues(visible);
+      onIssuesLoadedRef.current?.(visible);
     } catch (err) {
       setIssues([]);
+      onIssuesLoadedRef.current?.([]);
       setError(formatKioskIssueError(err, "Failed to load issues."));
     } finally {
       setLoading(false);
@@ -99,6 +113,7 @@ export function KioskStepIssuesSection({
         description: values.description.trim() || null,
         priority: values.priority,
         reporterUserId,
+        ...(values.itemId != null ? { itemId: values.itemId } : {}),
       });
       setShowCreate(false);
       setCreateFormKey((k) => k + 1);
@@ -185,6 +200,8 @@ export function KioskStepIssuesSection({
           key={createFormKey}
           submitting={submitting}
           formError={formError}
+          items={items}
+          fieldsSchema={fieldsSchema}
           onSubmit={handleCreate}
           onCancel={() => {
             setShowCreate(false);
@@ -210,30 +227,37 @@ export function KioskStepIssuesSection({
         </div>
       ) : issues.length === 0 && !showCreate ? null : issues.length > 0 ? (
         <ul className="mt-4 divide-y divide-slate-100 rounded-lg border border-slate-200">
-          {issues.map((issue) => (
-            <li
-              key={issue.issueId}
-              className="flex flex-col gap-2 px-4 py-4 md:flex-row md:items-center md:justify-between md:gap-4 md:px-5"
-            >
-              <div className="min-w-0 flex-1">
-                <Link
-                  href={`/kiosk/issues/${issue.issueId}`}
-                  className="text-base font-semibold text-[#0070ba] hover:underline md:text-lg"
-                >
-                  {issue.title?.trim() || "—"}
-                </Link>
-                <p className="mt-1 text-sm text-slate-600 md:text-base">
-                  {formatKioskIssueStepScopeLabel(issue.stepId, issue.stepName)}
-                  {" · "}
-                  Updated {formatIssueUpdated(issue.updatedAt)}
-                </p>
-              </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <IssueStatusBadge status={issue.status} />
-                <IssuePriorityBadge priority={issue.priority} />
-              </div>
-            </li>
-          ))}
+          {issues.map((issue) => {
+            const itemLabel = formatIssueItemLabelFromItems(
+              issue.itemId,
+              items
+            );
+            return (
+              <li
+                key={issue.issueId}
+                className="flex flex-col gap-2 px-4 py-4 md:flex-row md:items-center md:justify-between md:gap-4 md:px-5"
+              >
+                <div className="min-w-0 flex-1">
+                  <Link
+                    href={`/kiosk/issues/${issue.issueId}`}
+                    className="text-base font-semibold text-[#0070ba] hover:underline md:text-lg"
+                  >
+                    {issue.title?.trim() || "—"}
+                  </Link>
+                  <p className="mt-1 text-sm text-slate-600 md:text-base">
+                    {formatKioskIssueStepScopeLabel(issue.stepId, issue.stepName)}
+                    {itemLabel ? ` · ${itemLabel}` : ""}
+                    {" · "}
+                    Updated {formatIssueUpdated(issue.updatedAt)}
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <IssueStatusBadge status={issue.status} />
+                  <IssuePriorityBadge priority={issue.priority} />
+                </div>
+              </li>
+            );
+          })}
         </ul>
       ) : null}
     </section>

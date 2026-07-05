@@ -51,7 +51,10 @@ import {
   OfficePickupBatchHandoffModal,
   type OfficePickupBatchHandoffItem,
 } from "./OfficePickupBatchHandoffModal";
-import { PICKUP_BATCH_MAX_ITEMS } from "@/constants/pickupBatch";
+import {
+  BATCH_HANDOFF_CLIENT_MISMATCH_MESSAGE,
+  PICKUP_BATCH_MAX_ITEMS,
+} from "@/constants/pickupBatch";
 import {
   isAdHocPickupKind,
   pickupDateFilterToQueueParams,
@@ -80,6 +83,22 @@ function queueRowKey(row: OfficePickupQueueItem): string | null {
   return `${row.jobId}-${row.pickupId}`;
 }
 
+/** BE same-client 규칙 — clientId가 모두 있으면 id, 아니면 clientName */
+function selectedRowsShareSameClient(rows: OfficePickupQueueItem[]): boolean {
+  if (rows.length <= 1) return true;
+  const allHaveClientId = rows.every(
+    (r) => r.clientId != null && Number.isFinite(r.clientId)
+  );
+  if (allHaveClientId) {
+    const firstId = rows[0]!.clientId;
+    return rows.every((r) => r.clientId === firstId);
+  }
+  const firstName = (rows[0]!.clientName ?? "").trim().toLowerCase();
+  return rows.every(
+    (r) => (r.clientName ?? "").trim().toLowerCase() === firstName
+  );
+}
+
 async function validateBatchPickupSelections(
   selectedRows: OfficePickupQueueItem[]
 ): Promise<
@@ -94,6 +113,9 @@ async function validateBatchPickupSelections(
       ok: false,
       error: `Select at most ${PICKUP_BATCH_MAX_ITEMS} pickups at once.`,
     };
+  }
+  if (!selectedRowsShareSameClient(selectedRows)) {
+    return { ok: false, error: BATCH_HANDOFF_CLIENT_MISMATCH_MESSAGE };
   }
   for (const r of selectedRows) {
     if (r.pickupId == null || r.pickupVersion == null) {

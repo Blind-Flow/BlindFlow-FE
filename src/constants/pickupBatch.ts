@@ -1,6 +1,10 @@
 /** POST …/batch, …/review-batch — items 상한 */
 export const PICKUP_BATCH_MAX_ITEMS = 50;
 
+/** Office batch handoff: 선택 pickup이 서로 다른 고객사일 때(BE same-client 규칙과 동일) */
+export const BATCH_HANDOFF_CLIENT_MISMATCH_MESSAGE =
+  "Batch handoff can only include pickups for the same client. Select pickups for one client only.";
+
 /** Batch API 실패 시 BaseResponse.code */
 export const PICKUP_BATCH_RESPONSE_CODES = {
   BATCH_CREATE: "PICKUP409_BATCH_CREATE",

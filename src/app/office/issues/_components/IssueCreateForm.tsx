@@ -2,11 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { getJobSteps } from "@/lib/api/jobs";
+import { getJob, getJobSteps } from "@/lib/api/jobs";
 import { ISSUE_PRIORITY_OPTIONS } from "@/constants/officeIssue";
 import type { IssuePriorityNumber } from "@/constants/officeIssue";
+import { IssueItemPicker } from "@/components/issues/IssueItemPicker";
 import type { IssueWorkstationItem } from "@/types/officeIssue";
-import type { StepDetailDto } from "@/types/job";
+import type {
+  ItemDetailDto,
+  SectionDetailDto,
+  StepDetailDto,
+} from "@/types/job";
+import type { KioskFieldSchemaItem } from "@/types/kioskSteps";
 import {
   ISSUE_NO_STEP_DROPDOWN_LABEL,
   ISSUE_NO_STEP_SELECT_VALUE,
@@ -21,6 +27,8 @@ export type IssueCreateFormValues = {
   priority: IssuePriorityNumber;
   /** null = entire job (step omitted on POST) */
   stepId: number | null;
+  /** null = step- or job-level (item omitted on POST) */
+  itemId: number | null;
   workstationIds: number[];
 };
 
@@ -42,8 +50,10 @@ export function IssueCreateForm({
   /** Empty until user picks no-step or a process step */
   const [stepSelectValue, setStepSelectValue] = useState("");
   const [stepId, setStepId] = useState<number | null>(null);
+  const [itemId, setItemId] = useState<number | null>(null);
   const [workstationIds, setWorkstationIds] = useState<number[]>([]);
   const [steps, setSteps] = useState<StepDetailDto[]>([]);
+  const [sections, setSections] = useState<SectionDetailDto[]>([]);
   const [candidates, setCandidates] = useState<IssueWorkstationItem[]>([]);
   const [loadingSteps, setLoadingSteps] = useState(true);
   const [loadingWorkstations, setLoadingWorkstations] = useState(false);
@@ -69,12 +79,17 @@ export function IssueCreateForm({
     setWorkstationIds([]);
     setStepSelectValue("");
     setStepId(null);
+    setItemId(null);
     (async () => {
       try {
-        const res = await getJobSteps(jobId);
-        const flat = res.sections.flatMap((s) => s.steps);
+        const [stepsRes, job] = await Promise.all([
+          getJobSteps(jobId),
+          getJob(jobId),
+        ]);
+        const flat = stepsRes.sections.flatMap((s) => s.steps);
         if (cancelled) return;
         setSteps(flat);
+        setSections(job.sections ?? []);
 
         const prefill =
           initialStepId != null && flat.some((s) => s.stepId === initialStepId)
@@ -106,6 +121,7 @@ export function IssueCreateForm({
 
   const handleStepChange = async (value: string) => {
     setStepSelectValue(value);
+    setItemId(null);
     setLoadingWorkstations(true);
     setMetaError(null);
     try {
@@ -146,6 +162,17 @@ export function IssueCreateForm({
     [steps]
   );
 
+  const activeSection = useMemo(() => {
+    if (stepId == null) return null;
+    const step = steps.find((s) => s.stepId === stepId);
+    if (!step) return null;
+    return sections.find((s) => s.sectionId === step.sectionId) ?? null;
+  }, [stepId, steps, sections]);
+
+  const sectionItems: ItemDetailDto[] = activeSection?.items ?? [];
+  const sectionFieldsSchema =
+    (activeSection?.fieldsSchema as KioskFieldSchemaItem[] | undefined) ?? null;
+
   const workstationsLegend =
     stepId == null
       ? "Workstations for this job"
@@ -167,6 +194,7 @@ export function IssueCreateForm({
       description: description.trim(),
       priority,
       stepId,
+      itemId: stepId != null ? itemId : null,
       workstationIds,
     });
   };
@@ -298,6 +326,16 @@ export function IssueCreateForm({
             </div>
           ) : null}
         </fieldset>
+      ) : null}
+
+      {stepScopeSelected && stepId != null ? (
+        <IssueItemPicker
+          items={sectionItems}
+          fieldsSchema={sectionFieldsSchema}
+          selectedItemId={itemId}
+          onSelectItemId={setItemId}
+          loading={loadingSteps}
+        />
       ) : null}
 
       <div>

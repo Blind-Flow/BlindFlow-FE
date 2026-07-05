@@ -25,6 +25,8 @@ export interface KioskIssueListItemResponse {
   stepId: number | null;
   /** Process name; null when stepId is null (entire job). */
   stepName: string | null;
+  /** Optional item scope within the step; null when step- or job-level. */
+  itemId: number | null;
   title: string;
   status: IssueStatus | string;
   priority: IssuePriorityNumber;
@@ -44,6 +46,8 @@ export interface KioskIssueDetailResponse {
   jobNo: string;
   stepId: number | null;
   stepName: string | null;
+  /** Optional item scope within the step; null when step- or job-level. */
+  itemId: number | null;
   title: string;
   description: string | null;
   status: IssueStatus | string;
@@ -82,6 +86,8 @@ export interface GetKioskIssuesParams {
 export interface KioskIssueCreateRequest {
   jobId: number;
   stepId: number;
+  /** Optional item scope within this step. */
+  itemId?: number | null;
   title: string;
   description?: string | null;
   priority: IssuePriorityNumber;

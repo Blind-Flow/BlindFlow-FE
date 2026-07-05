@@ -16,7 +16,6 @@ import {
   AlertCircle,
   Pencil,
   Loader2,
-  ChevronDown,
   X,
   RefreshCw,
   CalendarClock,
@@ -54,7 +53,7 @@ import {
   JOB409_INVOICE_DOCUMENTS_SYNC_MESSAGE,
   tryApplyInvoiceVersionConflict,
 } from "@/lib/office/jobInvoiceDocumentsVersionConflict";
-import { getClient, searchClients } from "@/lib/api/clients";
+import { getClient } from "@/lib/api/clients";
 import { ClientNotesPin } from "@/app/office/clients/_components/ClientNotesPin";
 import { getCategoryList } from "@/lib/api/categories";
 import type {
@@ -70,7 +69,6 @@ import type {
   JobFileAttachment,
   JobInvoiceDocumentItem,
 } from "@/types/job";
-import type { ClientResponse } from "@/types/client";
 import type { CategoryResponse } from "@/types/category";
 import JobHistoryTablePanel from "../../history/_components/JobHistoryTablePanel";
 import {
@@ -80,10 +78,8 @@ import {
 import {
   ORDER_INFO_EDIT_CONTROL_CLASS,
   ORDER_INFO_EDIT_TEXTAREA_CLASS,
-  ORDER_INFO_CLIENT_TRIGGER_CLASS,
   ORDER_INFO_READONLY_BOX_CLASS,
 } from "@/app/office/_components/orderInfoAppearance";
-import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryModalContext";
 import { JobFabricSaveErrorNotice } from "@/app/office/jobs/_components/JobFabricSaveErrorNotice";
 import { JobUnregisteredFabricDialog } from "@/app/office/jobs/_components/JobUnregisteredFabricDialog";
 import {
@@ -110,6 +106,7 @@ import {
 import { JobFilesPanel } from "../_components/JobFilesPanel";
 import { OfficePickupAdHocModal } from "../_components/OfficePickupAdHocModal";
 import {
+  JOB_PICKUP_TYPE,
   JOB_PRIORITY_NUMBER,
   OFFICE_JOB_STATUS_LABEL,
   PATCH_TARGETS_BY_CURRENT_STATUS,
@@ -131,6 +128,8 @@ import { CuttingPlanTabPanel } from "../_components/CuttingPlanTabPanel";
 import { OfficeJobSectionItemsTable } from "../_components/OfficeJobSectionItemsTable";
 import { JobIssuesPanel } from "@/app/office/issues/_components/JobIssuesPanel";
 import { isOfficeTerminalJobStatus } from "@/lib/office/officeTerminalJob";
+import { BayNotesPin } from "@/components/bayAssignment/BayNotesPin";
+import { JobBaySummaryDisplay } from "@/components/bayAssignment/JobBayAssignmentNotesSection";
 import {
   appendJobDeletedListQuery,
   canShowOfficeJobDeleteButton,
@@ -216,6 +215,17 @@ function prioritySlugToNumber(value: string): 0 | 1 | 2 | 3 | undefined {
   return undefined;
 }
 
+/** API / form pickupType → JOB_PICKUP_TYPE 값 (select option과 맞춤) */
+function normalizePickupTypeForEdit(
+  raw: string | null | undefined
+): string {
+  const u = (raw ?? "").trim().toUpperCase();
+  if (!u) return "";
+  if (u.includes("DELIVER")) return JOB_PICKUP_TYPE.DELIVER;
+  if (u.includes("PICK")) return JOB_PICKUP_TYPE.PICK_UP;
+  return (raw ?? "").trim();
+}
+
 const TERMINAL_READONLY_FIELD_CLASS = `${ORDER_INFO_EDIT_CONTROL_CLASS} cursor-not-allowed bg-slate-100 text-slate-700`;
 
 export default function JobEditPage() {
@@ -223,7 +233,6 @@ export default function JobEditPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const navContext = parseOfficeJobNavContext(searchParams);
-  const { openManageCategories } = useOfficeCategoryModal();
   const jobId =
     typeof params.jobId === "string" ? parseInt(params.jobId, 10) : NaN;
 
@@ -242,22 +251,14 @@ export default function JobEditPage() {
 
   const [jobNoValue, setJobNoValue] = useState("");
   const [orderNoValue, setOrderNoValue] = useState("");
-  const [clientIdValue, setClientIdValue] = useState("");
-  /** Client display: office uses client code (+ name); submit still uses clientId */
-  const [selectedClient, setSelectedClient] = useState<{
+  /** Client display only — clientId is not editable after create */
+  const [jobClient, setJobClient] = useState<{
     clientId: number;
     code: string;
     name: string;
     remarks: string | null;
   } | null>(null);
-  const [clientSearchQuery, setClientSearchQuery] = useState("");
-  const [clientSearchOpen, setClientSearchOpen] = useState(false);
-  const [clientSearchResults, setClientSearchResults] = useState<ClientResponse[]>([]);
-  const [clientSearchLoading, setClientSearchLoading] = useState(false);
-  const clientSelectRef = useRef<HTMLDivElement>(null);
-  const clientSearchInputRef = useRef<HTMLInputElement>(null);
   const [categoryList, setCategoryList] = useState<CategoryResponse[]>([]);
-  const [categoryIdValue, setCategoryIdValue] = useState("");
   const [orderAtValue, setOrderAtValue] = useState("");
   const [originalFile, setOriginalFile] = useState<File | null>(null);
   const [attachments, setAttachments] = useState<JobFileAttachment[]>([]);
@@ -992,13 +993,11 @@ export default function JobEditPage() {
         setJobNoValue(res.jobNo ?? "");
         setOrderNoValue(res.orderNo ?? "");
         setPriorityValue(officeJobPrioritySlug(res.priority));
-        setPickupType(res.pickupType ?? "");
-        setClientIdValue(String(res.clientId));
-        setCategoryIdValue(String(res.categoryId));
+        setPickupType(normalizePickupTypeForEdit(res.pickupType));
         getClient(res.clientId)
           .then((c) => {
             if (loadJobSeqRef.current !== loadSeq) return;
-            setSelectedClient({
+            setJobClient({
               clientId: c.clientId,
               code: c.code,
               name: c.name,
@@ -1007,7 +1006,7 @@ export default function JobEditPage() {
           })
           .catch(() => {
             if (loadJobSeqRef.current !== loadSeq) return;
-            setSelectedClient(null);
+            setJobClient(null);
           });
         setOrderAtValue(isoToOrderDate(res.orderAt ?? ""));
         const refIds = (res.referencedJobIds ?? []).filter((id) => id !== res.jobId);
@@ -1067,38 +1066,6 @@ export default function JobEditPage() {
       .then((list) => setCategoryList(list.sort((a, b) => a.sortOrder - b.sortOrder)))
       .catch(() => setCategoryList([]));
   }, []);
-
-  // Client search: debounced; search by client code + name. When dropdown opens with empty query, show first page.
-  useEffect(() => {
-    if (!clientSearchOpen) return;
-    const t = setTimeout(() => {
-      const q = clientSearchQuery.trim();
-      setClientSearchLoading(true);
-      searchClients({ q: q || undefined, size: 25 })
-        .then((page) => setClientSearchResults(page.content))
-        .catch(() => setClientSearchResults([]))
-        .finally(() => setClientSearchLoading(false));
-    }, 320);
-    return () => clearTimeout(t);
-  }, [clientSearchQuery, clientSearchOpen]);
-
-  // Outside click to close client dropdown
-  useEffect(() => {
-    const handle = (e: MouseEvent) => {
-      if (clientSelectRef.current && !clientSelectRef.current.contains(e.target as Node)) {
-        setClientSearchOpen(false);
-        setClientSearchQuery("");
-      }
-    };
-    document.addEventListener("mousedown", handle);
-    return () => document.removeEventListener("mousedown", handle);
-  }, []);
-
-  useEffect(() => {
-    if (!clientSearchOpen) return;
-    const id = requestAnimationFrame(() => clientSearchInputRef.current?.focus());
-    return () => cancelAnimationFrame(id);
-  }, [clientSearchOpen]);
 
   useEffect(() => {
     const q = refJobKeyword.trim();
@@ -1197,8 +1164,8 @@ export default function JobEditPage() {
         return;
       }
 
-      const trimmedPickupType = pickupType.trim();
-      if (trimmedPickupType.length > 30) {
+      const nextPickupType = normalizePickupTypeForEdit(pickupType);
+      if (nextPickupType.length > 30) {
         setError("Pickup type must be 30 characters or fewer.");
         return;
       }
@@ -1217,8 +1184,9 @@ export default function JobEditPage() {
         body.priority = prioritySlugToNumber(priorityValue);
       }
 
-      if (trimmedPickupType !== (job.pickupType ?? "")) {
-        body.pickupType = trimmedPickupType || undefined;
+      const currentPickupType = normalizePickupTypeForEdit(job.pickupType);
+      if (nextPickupType !== currentPickupType) {
+        body.pickupType = nextPickupType || undefined;
       }
 
       const nextOrderDate = orderAtValue.trim();
@@ -1400,6 +1368,11 @@ export default function JobEditPage() {
     Boolean(job) &&
     !isJobHidden &&
     canShowOfficeJobDeleteButton(job?.status ?? "", navContext.from);
+  const categoryDisplay = useMemo(() => {
+    if (!job) return "—";
+    const cat = categoryList.find((c) => c.categoryId === job.categoryId);
+    return cat ? `${cat.code} — ${cat.name}` : "—";
+  }, [job, categoryList]);
 
   const resolveStatusActionErrorMessage = (err: unknown, fallback: string): string => {
     if (err instanceof OfficeApiError) {
@@ -2019,131 +1992,28 @@ export default function JobEditPage() {
                     ) : null}
                   </div>
                   <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
-                  <div className="relative flex min-w-0 flex-col gap-0.5" ref={clientSelectRef}>
+                  <div className="flex min-w-0 flex-col gap-0.5">
                     <div className="flex items-center gap-1.5">
-                      <p
-                        id="orderinfo-edit-client-caption"
-                        className="text-xs text-slate-600"
-                      >
-                        Client
-                      </p>
-                      {selectedClient?.remarks?.trim() ? (
+                      <p className="text-xs text-slate-600">Client</p>
+                      {jobClient?.remarks?.trim() ? (
                         <ClientNotesPin
-                          remarks={selectedClient.remarks}
-                          clientId={selectedClient.clientId}
+                          remarks={jobClient.remarks}
+                          clientId={jobClient.clientId}
                         />
                       ) : null}
                     </div>
-                    <div className="flex items-stretch gap-2">
-                      <button
-                        type="button"
-                        id="job-edit-client"
-                        aria-labelledby="orderinfo-edit-client-caption"
-                        aria-expanded={clientSearchOpen}
-                        aria-haspopup="listbox"
-                        disabled={isTerminalJob}
-                        onClick={() => setClientSearchOpen((o) => !o)}
-                        className={
-                          isTerminalJob
-                            ? TERMINAL_READONLY_FIELD_CLASS
-                            : ORDER_INFO_CLIENT_TRIGGER_CLASS
-                        }
-                      >
+                    <div className={ORDER_INFO_READONLY_BOX_CLASS}>
+                      {jobClient ? (
                         <span
-                          className={`min-w-0 truncate ${
-                            selectedClient || clientIdValue
-                              ? "font-medium"
-                              : "text-slate-400"
-                          }`}
-                          title={selectedClient?.name}
+                          className="block truncate"
+                          title={jobClient.name}
                         >
-                          {selectedClient
-                            ? selectedClient.code
-                            : clientIdValue.trim() !== ""
-                              ? `Client #${clientIdValue}`
-                              : "Select client"}
+                          {jobClient.code}
                         </span>
-                        <ChevronDown
-                          className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${clientSearchOpen ? "rotate-180" : ""}`}
-                          aria-hidden
-                        />
-                      </button>
-                      {selectedClient && !isTerminalJob ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedClient(null);
-                            setClientIdValue("");
-                            setClientSearchQuery("");
-                            setClientSearchOpen(true);
-                          }}
-                          className="inline-flex shrink-0 items-center justify-center rounded-lg border-2 border-slate-200 bg-white px-2 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
-                          aria-label="Clear client"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      ) : null}
+                      ) : (
+                        `#${job.clientId}`
+                      )}
                     </div>
-                    {clientSearchOpen && !isTerminalJob && (
-                      <div className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden rounded-lg border-2 border-slate-200 bg-white shadow-lg">
-                        <div className="border-b border-slate-100 p-1.5">
-                          <input
-                            ref={clientSearchInputRef}
-                            type="search"
-                            value={clientSearchQuery}
-                            onChange={(e) => setClientSearchQuery(e.target.value)}
-                            placeholder="Search by code or name…"
-                            autoComplete="off"
-                            aria-controls="job-edit-client-list"
-                            className="w-full rounded-md border border-slate-200 px-2 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-2 focus:ring-[#0070ba]/20"
-                          />
-                        </div>
-                        <ul
-                          id="job-edit-client-list"
-                          role="listbox"
-                          aria-label="Clients"
-                          className="max-h-48 overflow-y-auto py-1"
-                        >
-                          {clientSearchLoading ? (
-                            <li className="flex items-center justify-center gap-2 px-3 py-4 text-sm text-slate-500">
-                              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                              Searching…
-                            </li>
-                          ) : clientSearchResults.length === 0 ? (
-                            <li className="px-3 py-3 text-sm text-slate-500">
-                              No clients match. Try another search.
-                            </li>
-                          ) : (
-                            clientSearchResults.map((c) => (
-                              <li key={c.clientId} role="presentation">
-                                <button
-                                  type="button"
-                                  role="option"
-                                  onMouseDown={(e) => e.preventDefault()}
-                                  onClick={() => {
-                                    setSelectedClient({
-                                      clientId: c.clientId,
-                                      code: c.code,
-                                      name: c.name,
-                                      remarks: c.remarks ?? null,
-                                    });
-                                    setClientIdValue(String(c.clientId));
-                                    setClientSearchQuery("");
-                                    setClientSearchOpen(false);
-                                  }}
-                                  className="flex w-full px-3 py-2 text-left text-sm hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
-                                >
-                                  <span className="font-medium text-slate-900">
-                                    {c.code}
-                                  </span>
-                                  <span className="ml-2 text-slate-600">{c.name}</span>
-                                </button>
-                              </li>
-                            ))
-                          )}
-                        </ul>
-                      </div>
-                    )}
                   </div>
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <p className="text-xs text-slate-600">By</p>
@@ -2195,44 +2065,10 @@ export default function JobEditPage() {
                 <div className="flex min-h-0 flex-1 flex-col gap-1.5">
                 <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-x-3 gap-y-1.5 sm:grid-cols-2">
                   <div className="flex flex-col gap-0.5">
-                    <p
-                      id="orderinfo-edit-category-caption"
-                      className="text-xs text-slate-600"
-                    >
-                      Category
-                    </p>
-                    <select
-                      aria-labelledby="orderinfo-edit-category-caption"
-                      value={categoryIdValue}
-                      disabled={isTerminalJob}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        if (v === "__manage__") {
-                          openManageCategories((list) =>
-                            setCategoryList(
-                              list.sort((a, b) => a.sortOrder - b.sortOrder)
-                            )
-                          );
-                          return;
-                        }
-                        setCategoryIdValue(v);
-                      }}
-                      className={
-                        isTerminalJob
-                          ? TERMINAL_READONLY_FIELD_CLASS
-                          : ORDER_INFO_EDIT_CONTROL_CLASS
-                      }
-                    >
-                      <option value="">Select category</option>
-                      {categoryList.map((cat) => (
-                        <option key={cat.categoryId} value={String(cat.categoryId)}>
-                          {cat.code} — {cat.name}
-                        </option>
-                      ))}
-                      {!isTerminalJob ? (
-                        <option value="__manage__">Manage categories…</option>
-                      ) : null}
-                    </select>
+                    <p className="text-xs text-slate-600">Category</p>
+                    <div className={ORDER_INFO_READONLY_BOX_CLASS}>
+                      {categoryDisplay}
+                    </div>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <p
@@ -2260,11 +2096,19 @@ export default function JobEditPage() {
                     </select>
                   </div>
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <p className="text-xs text-slate-600">Bay</p>
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-xs text-slate-600">Bay</p>
+                      <BayNotesPin
+                        assignments={job.assignments ?? []}
+                        editable
+                        readOnly={isTerminalJob}
+                        onSaved={() => loadJob()}
+                      />
+                    </div>
                     <div className={ORDER_INFO_READONLY_BOX_CLASS}>
-                      {job.bayNumber != null && Number.isFinite(job.bayNumber)
-                        ? String(job.bayNumber)
-                        : "—"}
+                      <JobBaySummaryDisplay
+                        assignments={job.assignments ?? []}
+                      />
                     </div>
                   </div>
                   <div className="flex min-w-0 flex-col gap-0.5">
@@ -2287,8 +2131,8 @@ export default function JobEditPage() {
                       }
                     >
                       <option value="">Select</option>
-                      <option value="Delivery">Delivery</option>
-                      <option value="PickUp">Pick up</option>
+                      <option value={JOB_PICKUP_TYPE.DELIVER}>Delivery</option>
+                      <option value={JOB_PICKUP_TYPE.PICK_UP}>Pick up</option>
                     </select>
                   </div>
                 </div>

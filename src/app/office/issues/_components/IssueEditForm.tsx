@@ -2,11 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { getJobSteps } from "@/lib/api/jobs";
+import { getJob, getJobSteps } from "@/lib/api/jobs";
 import { ISSUE_PRIORITY_OPTIONS } from "@/constants/officeIssue";
 import type { IssuePriorityNumber } from "@/constants/officeIssue";
+import { IssueItemPicker } from "@/components/issues/IssueItemPicker";
 import type { IssueWorkstationItem, OfficeIssueDetailResponse } from "@/types/officeIssue";
-import type { StepDetailDto } from "@/types/job";
+import type {
+  ItemDetailDto,
+  SectionDetailDto,
+  StepDetailDto,
+} from "@/types/job";
+import type { KioskFieldSchemaItem } from "@/types/kioskSteps";
 import {
   defaultIssueWorkstationSelection,
   formatIssueStepDetailLabel,
@@ -40,6 +46,7 @@ export function IssueEditForm({
     () => issue.workstations.map((w) => w.workstationId),
     [issue.workstations]
   );
+  const initialItemId = issue.itemId ?? null;
 
   const [title, setTitle] = useState(issue.title);
   const [description, setDescription] = useState(issue.description ?? "");
@@ -50,8 +57,10 @@ export function IssueEditForm({
     issue.stepId != null ? String(issue.stepId) : ""
   );
   const [stepId, setStepId] = useState<number | null>(issue.stepId);
+  const [itemId, setItemId] = useState<number | null>(initialItemId);
   const [workstationIds, setWorkstationIds] = useState<number[]>(initialWorkstationIds);
   const [steps, setSteps] = useState<StepDetailDto[]>([]);
+  const [sections, setSections] = useState<SectionDetailDto[]>([]);
   const [candidates, setCandidates] = useState<IssueWorkstationItem[]>([]);
   const [loadingSteps, setLoadingSteps] = useState(true);
   const [loadingWorkstations, setLoadingWorkstations] = useState(false);
@@ -73,9 +82,13 @@ export function IssueEditForm({
     setMetaError(null);
     (async () => {
       try {
-        const res = await getJobSteps(issue.jobId);
+        const [stepsRes, job] = await Promise.all([
+          getJobSteps(issue.jobId),
+          getJob(issue.jobId),
+        ]);
         if (cancelled) return;
-        setSteps(res.sections.flatMap((s) => s.steps));
+        setSteps(stepsRes.sections.flatMap((s) => s.steps));
+        setSections(job.sections ?? []);
         setLoadingWorkstations(true);
         await loadCandidates(issue.stepId, initialWorkstationIds);
       } catch (err) {
@@ -101,11 +114,16 @@ export function IssueEditForm({
     if (Number.isNaN(next)) return;
     setStepSelectValue(value);
     setStepId(next);
+    // Step change may move to another section — clear item and send explicitly on save.
+    setItemId(null);
     setLoadingWorkstations(true);
     setMetaError(null);
     try {
       const keepIds = next === issue.stepId ? initialWorkstationIds : [];
       await loadCandidates(next, keepIds);
+      if (next === issue.stepId) {
+        setItemId(initialItemId);
+      }
     } catch (err) {
       setCandidates([]);
       setWorkstationIds([]);
@@ -142,8 +160,15 @@ export function IssueEditForm({
       body.priority = priority;
     }
 
-    if (!isEntireJobIssue && !stepIdsEqual(stepId, issue.stepId)) {
+    const stepChanged = !isEntireJobIssue && !stepIdsEqual(stepId, issue.stepId);
+    const itemChanged = (itemId ?? null) !== initialItemId;
+
+    if (stepChanged) {
       body.stepId = stepId;
+      // Always send itemId when step changes (omit would keep old item → ISSUE4009).
+      body.itemId = itemId;
+    } else if (!isEntireJobIssue && itemChanged) {
+      body.itemId = itemId;
     }
 
     if (!arraysEqual(workstationIds, initialWorkstationIds)) {
@@ -159,6 +184,17 @@ export function IssueEditForm({
       ? `${s.stepName.trim()} (#${s.stepId})`
       : `Step #${s.stepId}`,
   }));
+
+  const activeSection = useMemo(() => {
+    if (stepId == null) return null;
+    const step = steps.find((s) => s.stepId === stepId);
+    if (!step) return null;
+    return sections.find((s) => s.sectionId === step.sectionId) ?? null;
+  }, [stepId, steps, sections]);
+
+  const sectionItems: ItemDetailDto[] = activeSection?.items ?? [];
+  const sectionFieldsSchema =
+    (activeSection?.fieldsSchema as KioskFieldSchemaItem[] | undefined) ?? null;
 
   const workstationsLegend =
     stepId == null
@@ -288,6 +324,16 @@ export function IssueEditForm({
           </div>
         )}
       </fieldset>
+
+      {!isEntireJobIssue && stepId != null ? (
+        <IssueItemPicker
+          items={sectionItems}
+          fieldsSchema={sectionFieldsSchema}
+          selectedItemId={itemId}
+          onSelectItemId={setItemId}
+          loading={loadingSteps}
+        />
+      ) : null}
 
       <div>
         <label

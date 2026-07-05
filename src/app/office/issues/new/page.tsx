@@ -80,6 +80,7 @@ function OfficeIssueNewPageContent() {
         priority: values.priority,
         description: values.description || undefined,
         ...(values.stepId != null ? { stepId: values.stepId } : {}),
+        ...(values.itemId != null ? { itemId: values.itemId } : {}),
       });
       router.push(`/office/issues/${res.issueId}`);
     } catch (err) {
@@ -91,7 +92,7 @@ function OfficeIssueNewPageContent() {
   };
 
   return (
-    <div className="animate-fade-in mx-auto max-w-2xl">
+    <div className="animate-fade-in mx-auto max-w-4xl">
       <Link
         href={backHref}
         className="mb-4 inline-flex items-center gap-1 text-sm text-slate-600 hover:text-[#0070ba]"

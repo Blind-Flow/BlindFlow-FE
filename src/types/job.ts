@@ -2,6 +2,7 @@
 // Job 생성 (백엔드 DTO 기준 — POST /office/jobs)
 // =============================================================================
 
+import type { BayAssignment } from "@/types/bayAssignment";
 import type { PendingPickupRequest } from "@/types/pickupSchedule";
 
 /** 품목별 공정 한 단계 (생성 요청) */
@@ -243,8 +244,8 @@ export interface JobDetailResponse {
   priority: string;
   pickupType: string | null;
   status: string;
-  /** Latest bay assignment (GET /office/jobs/{jobId}) */
-  bayNumber?: number | null;
+  /** Bay assignments sorted by assignmentId ascending; empty array when none */
+  assignments?: BayAssignment[];
   /** 리스트/요약과 동일 지표(선택) */
   productionProgressPercent?: number;
   orderAt: string | null; // ISO datetime

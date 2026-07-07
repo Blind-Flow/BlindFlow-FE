@@ -80,7 +80,7 @@ function OfficeIssueNewPageContent() {
         priority: values.priority,
         description: values.description || undefined,
         ...(values.stepId != null ? { stepId: values.stepId } : {}),
-        ...(values.itemId != null ? { itemId: values.itemId } : {}),
+        ...(values.itemIds.length > 0 ? { itemIds: values.itemIds } : {}),
       });
       router.push(`/office/issues/${res.issueId}`);
     } catch (err) {

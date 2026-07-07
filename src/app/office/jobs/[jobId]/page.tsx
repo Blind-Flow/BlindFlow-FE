@@ -776,7 +776,10 @@ export default function JobDetailPage() {
                             </button>
                           ) : null}
                         </div>
-                        <OfficeJobSectionItemsTable section={section} />
+                        <OfficeJobSectionItemsTable
+                          section={section}
+                          onOpenIssueNavigate={() => setDetailView("issues")}
+                        />
                       </div>
                     ))}
                   </div>
@@ -912,6 +915,10 @@ export default function JobDetailPage() {
               onClose={() => setItemsFullscreenOpen(false)}
               jobNo={job.jobNo}
               sections={job.sections}
+              onOpenIssueNavigate={() => {
+                setItemsFullscreenOpen(false);
+                setDetailView("issues");
+              }}
             />
           </div>
         </div>

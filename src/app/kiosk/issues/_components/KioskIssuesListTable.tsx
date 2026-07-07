@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { IssueItemsListCell } from "@/components/issues/IssueItemsListCell";
 import { IssuePriorityBadge } from "@/components/issues/IssuePriorityBadge";
 import { IssueStatusBadge } from "@/components/issues/IssueStatusBadge";
 import { IssueWorkstationsCell } from "@/components/issues/IssueWorkstationsCell";
@@ -42,6 +43,7 @@ export function KioskIssuesListTable({
             <th className="px-4 py-3 md:px-5">Title</th>
             <th className="px-4 py-3 md:px-5">Job</th>
             <th className="px-4 py-3 md:px-5">Step</th>
+            <th className="px-4 py-3 md:px-5">Items</th>
             <th className="px-4 py-3 md:px-5">Workstations</th>
             <th className="px-4 py-3 md:px-5">Status</th>
             <th className="px-4 py-3 md:px-5">Priority</th>
@@ -75,6 +77,9 @@ export function KioskIssuesListTable({
               </td>
               <td className="max-w-[160px] truncate px-4 py-3 text-slate-800 md:px-5">
                 {formatKioskIssueStepScopeLabel(row.stepId, row.stepName)}
+              </td>
+              <td className="max-w-[140px] truncate px-4 py-3 md:px-5">
+                <IssueItemsListCell itemIds={row.itemIds ?? []} />
               </td>
               <td className="max-w-[180px] truncate px-4 py-3 md:px-5">
                 <IssueWorkstationsCell workstations={row.workstations} />

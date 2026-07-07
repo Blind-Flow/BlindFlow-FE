@@ -98,6 +98,44 @@ export interface KioskStepDetail {
   items: ItemDetailDto[];
   /** OPEN + IN_PROGRESS issues for this step + job-wide (device WS). */
   openIssueCount: number;
+  /** Frozen at first IN_PROGRESS; null before start. */
+  baselineSectionVersionId: number | null;
+  currentSectionVersionId: number;
+  baselineSectionVersionNumber: number | null;
+  currentSectionVersionNumber: number;
+}
+
+// =============================================================================
+// Kiosk step spec diff — GET /kiosk/steps/{stepId}/spec-diff
+// =============================================================================
+
+export type SectionVersionDiffChangeType = "MODIFIED" | "ADDED" | "REMOVED";
+
+export interface SectionVersionDiffField {
+  key: string;
+  label: string;
+  oldValue: string;
+  newValue: string;
+}
+
+export interface SectionVersionDiffChange {
+  changeType: SectionVersionDiffChangeType;
+  itemId: number;
+  itemOrdinal: number;
+  fields: SectionVersionDiffField[];
+}
+
+export interface SectionVersionRef {
+  sectionVersionId: number;
+  versionNumber: number;
+}
+
+export interface SectionVersionDiffResponse {
+  sectionId: number;
+  fromVersion: SectionVersionRef | null;
+  toVersion: SectionVersionRef;
+  hasChanges: boolean;
+  changes: SectionVersionDiffChange[];
 }
 
 // =============================================================================

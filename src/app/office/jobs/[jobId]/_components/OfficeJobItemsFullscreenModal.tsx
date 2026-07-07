@@ -11,11 +11,13 @@ export function OfficeJobItemsFullscreenModal({
   onClose,
   jobNo,
   sections,
+  onOpenIssueNavigate,
 }: {
   open: boolean;
   onClose: () => void;
   jobNo: string;
   sections: SectionDetailDto[];
+  onOpenIssueNavigate?: () => void;
 }) {
   const [sectionTabId, setSectionTabId] = useState<number | null>(null);
 
@@ -129,7 +131,11 @@ export function OfficeJobItemsFullscreenModal({
 
       <div className="min-h-0 flex-1 overflow-auto p-4 md:p-6">
         {activeSection ? (
-          <OfficeJobSectionItemsTable section={activeSection} scrollClassName="" />
+          <OfficeJobSectionItemsTable
+            section={activeSection}
+            scrollClassName=""
+            onOpenIssueNavigate={onOpenIssueNavigate}
+          />
         ) : (
           <p className="text-sm text-slate-500">No sections/items.</p>
         )}

@@ -52,7 +52,7 @@ export function formatKioskWsNotificationCopy(
   switch (event.eventType) {
     case "JOB_CONTENT_CHANGED":
       return {
-        title: "New work assigned",
+        title: "Specification updated",
         body: `${jobRef(event)} · ${stepRef(event)}`,
       };
     case "JOB_STATUS_CHANGED":

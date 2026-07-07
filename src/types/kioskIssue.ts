@@ -1,6 +1,7 @@
 import type { OffsetPageResponse, PageResponse } from "@/types/api";
 import type { IssuePriorityNumber, IssueStatus } from "@/constants/officeIssue";
 import type {
+  IssueItemSnapshot,
   IssueImageDownloadPresignResponse,
   IssueWorkstationItem,
   OfficeIssueCommentCreateResponse,
@@ -25,8 +26,8 @@ export interface KioskIssueListItemResponse {
   stepId: number | null;
   /** Process name; null when stepId is null (entire job). */
   stepName: string | null;
-  /** Optional item scope within the step; null when step- or job-level. */
-  itemId: number | null;
+  /** Linked item IDs; empty = step- or job-level. */
+  itemIds: number[];
   title: string;
   status: IssueStatus | string;
   priority: IssuePriorityNumber;
@@ -46,8 +47,8 @@ export interface KioskIssueDetailResponse {
   jobNo: string;
   stepId: number | null;
   stepName: string | null;
-  /** Optional item scope within the step; null when step- or job-level. */
-  itemId: number | null;
+  sectionVersionId: number | null;
+  items: IssueItemSnapshot[];
   title: string;
   description: string | null;
   status: IssueStatus | string;
@@ -86,8 +87,8 @@ export interface GetKioskIssuesParams {
 export interface KioskIssueCreateRequest {
   jobId: number;
   stepId: number;
-  /** Optional item scope within this step. */
-  itemId?: number | null;
+  /** Optional item scope within this step; omit/[] = step-level. */
+  itemIds?: number[];
   title: string;
   description?: string | null;
   priority: IssuePriorityNumber;
@@ -113,6 +114,8 @@ export interface KioskIssueCommentCreateRequest {
   userId: number;
   body: string;
 }
+
+export type { IssueItemSnapshot };
 
 export type {
   OfficeIssueCommentCreateResponse as KioskIssueCommentCreateResponse,

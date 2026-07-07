@@ -24,6 +24,9 @@ export const ITEM_PROGRESS_STORAGE_KEY = "kiosk-step-item-progress:v1";
 export const ITEM_WORK_LIST_PREFS_STORAGE_KEY =
   "kiosk-step-item-work-list-prefs:v1";
 export const WORK_LIST_TAB_STORAGE_KEY = "kiosk-step-work-list-tab:v1";
+/** stepId -> acknowledged sectionVersionId for spec-diff banner / cell highlights */
+export const SPEC_DIFF_ACK_VERSION_STORAGE_KEY =
+  "kiosk-step-spec-diff-ack-version:v1";
 
 export type KioskWorkListTab = "cutting" | "items";
 
@@ -66,6 +69,47 @@ export function writeKioskWorkListTab(stepId: number, tab: KioskWorkListTab): vo
   }
 }
 
+function readNumericMap(storageKey: string): Record<string, number> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    Object.entries(parsed as Record<string, unknown>).forEach(([key, value]) => {
+      if (typeof value === "number" && Number.isFinite(value)) {
+        out[key] = value;
+      }
+    });
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function readSpecDiffAcknowledgedVersionId(stepId: number): number | null {
+  const value = readNumericMap(SPEC_DIFF_ACK_VERSION_STORAGE_KEY)[String(stepId)];
+  return value ?? null;
+}
+
+export function writeSpecDiffAcknowledgedVersionId(
+  stepId: number,
+  sectionVersionId: number
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    const map = readNumericMap(SPEC_DIFF_ACK_VERSION_STORAGE_KEY);
+    map[String(stepId)] = sectionVersionId;
+    window.localStorage.setItem(
+      SPEC_DIFF_ACK_VERSION_STORAGE_KEY,
+      JSON.stringify(map)
+    );
+  } catch {
+    // Ignore quota / restricted mode.
+  }
+}
+
 function deleteMapKey(storageKey: string, entryKey: string): void {
   if (typeof window === "undefined") return;
   try {
@@ -103,6 +147,7 @@ export function pruneKioskStepLocalStorageOnComplete({
   deleteMapKey(ITEM_PROGRESS_STORAGE_KEY, stepKey);
   deleteMapKey(ITEM_WORK_LIST_PREFS_STORAGE_KEY, stepKey);
   deleteMapKey(WORK_LIST_TAB_STORAGE_KEY, stepKey);
+  deleteMapKey(SPEC_DIFF_ACK_VERSION_STORAGE_KEY, stepKey);
   // Work-list column prefs are template-scoped and intentionally kept.
 
   if (planId != null && Number.isInteger(planId) && planId > 0) {

@@ -26,13 +26,6 @@ function arraysEqual(a: number[], b: number[]): boolean {
   return sa.every((v, i) => v === sb[i]);
 }
 
-function stepIdsEqual(
-  a: number | null | undefined,
-  b: number | null | undefined
-): boolean {
-  return (a ?? null) === (b ?? null);
-}
-
 export function IssueEditForm({
   issue,
   submitting,
@@ -46,18 +39,16 @@ export function IssueEditForm({
     () => issue.workstations.map((w) => w.workstationId),
     [issue.workstations]
   );
-  const initialItemId = issue.itemId ?? null;
+  const lockedItemIds = useMemo(
+    () => issue.items.map((i) => i.itemId),
+    [issue.items]
+  );
 
   const [title, setTitle] = useState(issue.title);
   const [description, setDescription] = useState(issue.description ?? "");
   const [priority, setPriority] = useState<IssuePriorityNumber>(issue.priority);
   const isEntireJobIssue = issue.stepId == null;
 
-  const [stepSelectValue, setStepSelectValue] = useState(() =>
-    issue.stepId != null ? String(issue.stepId) : ""
-  );
-  const [stepId, setStepId] = useState<number | null>(issue.stepId);
-  const [itemId, setItemId] = useState<number | null>(initialItemId);
   const [workstationIds, setWorkstationIds] = useState<number[]>(initialWorkstationIds);
   const [steps, setSteps] = useState<StepDetailDto[]>([]);
   const [sections, setSections] = useState<SectionDetailDto[]>([]);
@@ -109,32 +100,6 @@ export function IssueEditForm({
     };
   }, [issue.jobId, issue.stepId, initialWorkstationIds, loadCandidates]);
 
-  const handleStepChange = async (value: string) => {
-    const next = parseInt(value, 10);
-    if (Number.isNaN(next)) return;
-    setStepSelectValue(value);
-    setStepId(next);
-    // Step change may move to another section — clear item and send explicitly on save.
-    setItemId(null);
-    setLoadingWorkstations(true);
-    setMetaError(null);
-    try {
-      const keepIds = next === issue.stepId ? initialWorkstationIds : [];
-      await loadCandidates(next, keepIds);
-      if (next === issue.stepId) {
-        setItemId(initialItemId);
-      }
-    } catch (err) {
-      setCandidates([]);
-      setWorkstationIds([]);
-      setMetaError(
-        err instanceof Error ? err.message : "Failed to load workstations."
-      );
-    } finally {
-      setLoadingWorkstations(false);
-    }
-  };
-
   const toggleWorkstation = (id: number) => {
     setWorkstationIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
@@ -160,17 +125,6 @@ export function IssueEditForm({
       body.priority = priority;
     }
 
-    const stepChanged = !isEntireJobIssue && !stepIdsEqual(stepId, issue.stepId);
-    const itemChanged = (itemId ?? null) !== initialItemId;
-
-    if (stepChanged) {
-      body.stepId = stepId;
-      // Always send itemId when step changes (omit would keep old item → ISSUE4009).
-      body.itemId = itemId;
-    } else if (!isEntireJobIssue && itemChanged) {
-      body.itemId = itemId;
-    }
-
     if (!arraysEqual(workstationIds, initialWorkstationIds)) {
       body.workstationIds = workstationIds;
     }
@@ -186,26 +140,29 @@ export function IssueEditForm({
   }));
 
   const activeSection = useMemo(() => {
-    if (stepId == null) return null;
-    const step = steps.find((s) => s.stepId === stepId);
+    if (issue.stepId == null) return null;
+    const step = steps.find((s) => s.stepId === issue.stepId);
     if (!step) return null;
     return sections.find((s) => s.sectionId === step.sectionId) ?? null;
-  }, [stepId, steps, sections]);
+  }, [issue.stepId, steps, sections]);
 
   const sectionItems: ItemDetailDto[] = activeSection?.items ?? [];
   const sectionFieldsSchema =
     (activeSection?.fieldsSchema as KioskFieldSchemaItem[] | undefined) ?? null;
 
+  const stepLabel =
+    issue.stepId != null
+      ? stepOptions.find((o) => o.value === String(issue.stepId))?.label ??
+        formatIssueStepDetailLabel(issue.stepId, issue.stepName)
+      : formatIssueStepDetailLabel(issue.stepId, issue.stepName);
+
   const workstationsLegend =
-    stepId == null
+    issue.stepId == null
       ? "Workstations for this job"
-      : `Workstations for ${
-          stepOptions.find((o) => o.value === stepSelectValue)?.label ??
-          "this step"
-        }`;
+      : `Workstations for ${stepLabel}`;
 
   const workstationsHint =
-    stepId == null
+    issue.stepId == null
       ? "Select every workstation on this job that this issue applies to."
       : undefined;
 
@@ -218,6 +175,11 @@ export function IssueEditForm({
           {metaError}
         </div>
       ) : null}
+
+      <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        Step and linked items cannot be changed after creation. Delete this issue
+        and create a new one to change scope.
+      </div>
 
       <div>
         <label className="mb-1 block text-sm font-medium text-slate-700">Job</label>
@@ -252,34 +214,17 @@ export function IssueEditForm({
 
         <div className="min-w-0 flex-1">
           <label
-            htmlFor={isEntireJobIssue ? undefined : "edit-issue-step"}
+            htmlFor="edit-issue-step"
             className="mb-1 block text-sm font-medium text-slate-700"
           >
-            Step <span className="text-red-600">*</span>
+            Step
           </label>
-          {isEntireJobIssue ? (
-            <p
-              id="edit-issue-step"
-              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800"
-            >
-              {formatIssueStepDetailLabel(issue.stepId, issue.stepName)}
-            </p>
-          ) : (
-            <select
-              id="edit-issue-step"
-              required
-              value={stepSelectValue}
-              onChange={(e) => void handleStepChange(e.target.value)}
-              disabled={loadingSteps || stepOptions.length === 0}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            >
-              {stepOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          )}
+          <p
+            id="edit-issue-step"
+            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800"
+          >
+            {stepLabel}
+          </p>
         </div>
       </div>
 
@@ -325,12 +270,12 @@ export function IssueEditForm({
         )}
       </fieldset>
 
-      {!isEntireJobIssue && stepId != null ? (
+      {!isEntireJobIssue && issue.stepId != null && lockedItemIds.length > 0 ? (
         <IssueItemPicker
           items={sectionItems}
           fieldsSchema={sectionFieldsSchema}
-          selectedItemId={itemId}
-          onSelectItemId={setItemId}
+          selectedItemIds={lockedItemIds}
+          readOnly
           loading={loadingSteps}
         />
       ) : null}

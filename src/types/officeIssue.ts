@@ -10,6 +10,14 @@ export interface IssueWorkstationItem {
   workstationName: string;
 }
 
+/** Item snapshot at issue creation time (detail response). */
+export interface IssueItemSnapshot {
+  itemId: number;
+  itemOrdinal: number;
+  itemData: Record<string, unknown>;
+  itemDisplayData?: Record<string, unknown> | null;
+}
+
 /** GET /office/issues — content[] row */
 export interface OfficeIssueListItemResponse {
   issueId: number;
@@ -19,8 +27,8 @@ export interface OfficeIssueListItemResponse {
   stepId: number | null;
   /** Process name; null when stepId is null (entire job). */
   stepName: string | null;
-  /** Optional item scope within the step; null when step- or job-level. */
-  itemId: number | null;
+  /** Linked item IDs; empty = step- or job-level. */
+  itemIds: number[];
   title: string;
   status: IssueStatus | string;
   priority: IssuePriorityNumber;
@@ -48,8 +56,10 @@ export interface OfficeIssueDetailResponse {
   stepId: number | null;
   /** Process name; null when stepId is null (entire job). */
   stepName: string | null;
-  /** Optional item scope within the step; null when step- or job-level. */
-  itemId: number | null;
+  /** Section version frozen at creation; null for step/job-wide issues. */
+  sectionVersionId: number | null;
+  /** Items at creation time; empty when no item scope. */
+  items: IssueItemSnapshot[];
   title: string;
   description: string | null;
   status: IssueStatus | string;
@@ -99,8 +109,8 @@ export interface OfficeIssueCreateRequest {
   workstationIds: number[];
   jobId: number;
   stepId?: number | null;
-  /** Requires stepId; omit/null = step- or job-level. */
-  itemId?: number | null;
+  /** Requires stepId when non-empty; omit/[] = step- or job-level. */
+  itemIds?: number[];
   title: string;
   description?: string | null;
   priority: IssuePriorityNumber;
@@ -111,15 +121,10 @@ export interface OfficeIssueCreateResponse {
   createdAt: string;
 }
 
-/**
- * PATCH /office/issues/{issueId}
- * stepId / itemId are tri-state: omit = keep, number = set, explicit null = clear.
- */
+/** PATCH /office/issues/{issueId} — scope (step/items) is immutable. */
 export interface OfficeIssuePatchRequest {
   workstationIds?: number[];
   jobId?: number;
-  stepId?: number | null;
-  itemId?: number | null;
   title?: string;
   description?: string | null;
   priority?: IssuePriorityNumber;

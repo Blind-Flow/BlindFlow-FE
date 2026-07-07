@@ -2333,7 +2333,10 @@ export default function JobEditPage() {
                     <p className="mb-2 text-xs font-medium text-slate-700">
                       Section: {section.sectionName?.trim() || "Section"}
                     </p>
-                    <OfficeJobSectionItemsTable section={section} />
+                    <OfficeJobSectionItemsTable
+                      section={section}
+                      onOpenIssueNavigate={() => setDetailView("issues")}
+                    />
                   </div>
                 ))}
               </div>

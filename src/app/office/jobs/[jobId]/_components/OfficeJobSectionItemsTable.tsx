@@ -1,6 +1,7 @@
 "use client";
 
 import { officeItemTableSticky } from "@/app/office/jobs/_constants/officeItemTableSticky";
+import { JobItemOpenIssueFlag } from "@/components/issues/JobItemOpenIssueFlag";
 import {
   formatJobItemCellText,
   formatJobSectionFieldHeaderLabel,
@@ -12,10 +13,13 @@ import type { SectionDetailDto } from "@/types/job";
 export function OfficeJobSectionItemsTable({
   section,
   scrollClassName = "max-h-[min(65vh,800px)] overflow-auto",
+  onOpenIssueNavigate,
 }: {
   section: SectionDetailDto;
   /** Omit or pass empty string when the parent already scrolls (e.g. fullscreen modal). */
   scrollClassName?: string;
+  /** Optional — e.g. switch to job Issues tab when flag is clicked. */
+  onOpenIssueNavigate?: () => void;
 }) {
   const fieldKeys = getJobSectionFieldKeys(section);
   const fieldsSchemaByKey = getJobSectionFieldSchemaByKey(section);
@@ -45,7 +49,15 @@ export function OfficeJobSectionItemsTable({
             <td
               className={`border-b border-r-2 border-slate-300 px-2 py-1 text-[11px] text-slate-700 ${officeItemTableSticky.rowIndexCell}`}
             >
-              {index + 1}
+              <div className="flex items-center gap-1">
+                <span className="tabular-nums">{index + 1}</span>
+                {item.hasOpenIssue ? (
+                  <JobItemOpenIssueFlag
+                    itemOrdinal={index + 1}
+                    onNavigate={onOpenIssueNavigate}
+                  />
+                ) : null}
+              </div>
             </td>
             {fieldKeys.map((key) => (
               <td

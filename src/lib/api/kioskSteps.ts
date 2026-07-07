@@ -11,6 +11,7 @@ import type {
   KioskStepDetail,
   KioskStepStartRequest,
   KioskStepsPageResult,
+  SectionVersionDiffResponse,
 } from "@/types/kioskSteps";
 
 export { getKioskWorkers } from "./kioskWorkers";
@@ -52,6 +53,44 @@ export function getKioskSteps(
   return kioskFetcher<KioskStepsPageResult>(`${BASE}${buildQuery(params)}`, {
     method: "GET",
   });
+}
+
+/** GET /kiosk/steps/{stepId}/spec-diff */
+export function getKioskStepSpecDiff(
+  stepId: number
+): Promise<SectionVersionDiffResponse> {
+  return kioskFetcher<SectionVersionDiffResponse>(
+    `${BASE}/${stepId}/spec-diff`,
+    { method: "GET" }
+  );
+}
+
+export interface GetKioskSectionVersionDiffParams {
+  sectionId: number;
+  fromVersionId: number;
+  toVersionId?: number;
+  itemIds?: number[];
+}
+
+/** GET /kiosk/sections/{sectionId}/versions/diff */
+export function getKioskSectionVersionDiff({
+  sectionId,
+  fromVersionId,
+  toVersionId,
+  itemIds,
+}: GetKioskSectionVersionDiffParams): Promise<SectionVersionDiffResponse> {
+  const query = new URLSearchParams();
+  query.set("fromVersionId", String(fromVersionId));
+  if (toVersionId != null) {
+    query.set("toVersionId", String(toVersionId));
+  }
+  if (itemIds != null && itemIds.length > 0) {
+    query.set("itemIds", itemIds.join(","));
+  }
+  return kioskFetcher<SectionVersionDiffResponse>(
+    `/kiosk/sections/${sectionId}/versions/diff?${query.toString()}`,
+    { method: "GET" }
+  );
 }
 
 /** GET /kiosk/steps/{stepId} */

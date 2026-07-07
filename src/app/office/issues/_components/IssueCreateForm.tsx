@@ -27,8 +27,8 @@ export type IssueCreateFormValues = {
   priority: IssuePriorityNumber;
   /** null = entire job (step omitted on POST) */
   stepId: number | null;
-  /** null = step- or job-level (item omitted on POST) */
-  itemId: number | null;
+  /** Empty = step- or job-level (itemIds omitted on POST) */
+  itemIds: number[];
   workstationIds: number[];
 };
 
@@ -50,7 +50,7 @@ export function IssueCreateForm({
   /** Empty until user picks no-step or a process step */
   const [stepSelectValue, setStepSelectValue] = useState("");
   const [stepId, setStepId] = useState<number | null>(null);
-  const [itemId, setItemId] = useState<number | null>(null);
+  const [itemIds, setItemIds] = useState<number[]>([]);
   const [workstationIds, setWorkstationIds] = useState<number[]>([]);
   const [steps, setSteps] = useState<StepDetailDto[]>([]);
   const [sections, setSections] = useState<SectionDetailDto[]>([]);
@@ -79,7 +79,7 @@ export function IssueCreateForm({
     setWorkstationIds([]);
     setStepSelectValue("");
     setStepId(null);
-    setItemId(null);
+    setItemIds([]);
     (async () => {
       try {
         const [stepsRes, job] = await Promise.all([
@@ -121,7 +121,7 @@ export function IssueCreateForm({
 
   const handleStepChange = async (value: string) => {
     setStepSelectValue(value);
-    setItemId(null);
+    setItemIds([]);
     setLoadingWorkstations(true);
     setMetaError(null);
     try {
@@ -194,7 +194,7 @@ export function IssueCreateForm({
       description: description.trim(),
       priority,
       stepId,
-      itemId: stepId != null ? itemId : null,
+      itemIds: stepId != null ? itemIds : [],
       workstationIds,
     });
   };
@@ -332,8 +332,8 @@ export function IssueCreateForm({
         <IssueItemPicker
           items={sectionItems}
           fieldsSchema={sectionFieldsSchema}
-          selectedItemId={itemId}
-          onSelectItemId={setItemId}
+          selectedItemIds={itemIds}
+          onSelectItemIds={setItemIds}
           loading={loadingSteps}
         />
       ) : null}

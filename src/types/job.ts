@@ -216,6 +216,8 @@ export interface ItemDetailDto {
   itemData: Record<string, unknown>;
   /** Label-keyed display copy from API; not used for cutting calculate. */
   itemDisplayData?: Record<string, unknown> | null;
+  /** OPEN/IN_PROGRESS issue linked via issue_items (read-only aggregate). */
+  hasOpenIssue?: boolean;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
 }

@@ -2,7 +2,7 @@ import { ISSUE_STATUS } from "@/constants/officeIssue";
 
 export type IssueItemScopeRow = {
   issueId: number;
-  itemId: number | null;
+  itemIds: number[];
   status: string;
   updatedAt?: string;
 };
@@ -13,10 +13,11 @@ export function buildItemIssuesMap<T extends IssueItemScopeRow>(
 ): Map<number, T[]> {
   const map = new Map<number, T[]>();
   for (const issue of issues) {
-    if (issue.itemId == null) continue;
-    const list = map.get(issue.itemId);
-    if (list) list.push(issue);
-    else map.set(issue.itemId, [issue]);
+    for (const itemId of issue.itemIds ?? []) {
+      const list = map.get(itemId);
+      if (list) list.push(issue);
+      else map.set(itemId, [issue]);
+    }
   }
   return map;
 }

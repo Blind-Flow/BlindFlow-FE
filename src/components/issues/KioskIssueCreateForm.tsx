@@ -15,7 +15,7 @@ export type KioskIssueCreateFormValues = {
   title: string;
   description: string;
   priority: IssuePriorityNumber;
-  itemId: number | null;
+  itemIds: number[];
 };
 
 export function KioskIssueCreateForm({
@@ -38,11 +38,11 @@ export function KioskIssueCreateForm({
   const [priority, setPriority] = useState<IssuePriorityNumber>(
     ISSUE_PRIORITY_NUMBER.MEDIUM
   );
-  const [itemId, setItemId] = useState<number | null>(null);
+  const [itemIds, setItemIds] = useState<number[]>([]);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    await onSubmit({ title, description, priority, itemId });
+    await onSubmit({ title, description, priority, itemIds });
   };
 
   return (
@@ -59,8 +59,8 @@ export function KioskIssueCreateForm({
       <IssueItemPicker
         items={items}
         fieldsSchema={fieldsSchema}
-        selectedItemId={itemId}
-        onSelectItemId={setItemId}
+        selectedItemIds={itemIds}
+        onSelectItemIds={setItemIds}
         density="kiosk"
       />
 

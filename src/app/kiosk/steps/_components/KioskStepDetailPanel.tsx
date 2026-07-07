@@ -28,6 +28,7 @@ import { isKioskJobStatusWorkBlocking } from "@/constants/kioskWsUx";
 import { getKioskCuttingPlan } from "@/lib/api/cuttingPlan";
 import {
   getKioskStepDetail,
+  getKioskSectionVersionDiff,
   postKioskStepComplete,
   postKioskStepStart,
 } from "@/lib/api/kioskSteps";
@@ -42,6 +43,9 @@ import { KioskStepBlockingBanner } from "@/components/notifications/KioskStepBlo
 import { useKioskBlocking } from "@/lib/notifications/kioskBlockingContext";
 import { formatKioskWsNotificationCopy } from "@/lib/notifications/kioskWsNotificationCopy";
 import { useKioskStepWork } from "@/lib/notifications/kioskStepWorkContext";
+import {
+  type KioskWsReloadEventDetail,
+} from "@/lib/notifications/kioskWsReloadMatch";
 import { useKioskWsReload } from "@/lib/notifications/useKioskWsReload";
 import {
   countCompletedCuts,
@@ -55,6 +59,8 @@ import {
   ITEM_PROGRESS_STORAGE_KEY,
   WORK_LIST_EXCLUDED_COLUMNS_STORAGE_KEY,
   pruneKioskStepLocalStorageOnComplete,
+  readSpecDiffAcknowledgedVersionId,
+  writeSpecDiffAcknowledgedVersionId,
 } from "@/lib/kiosk/kioskStepLocalStorage";
 import {
   buildFieldSchemaByKey,
@@ -64,17 +70,21 @@ import {
   type ItemWorkListSectionInput,
 } from "@/lib/kiosk/itemWorkList";
 import {
-  buildItemIssuesMap,
-  pickIssueIdForItemFlag,
-} from "@/lib/issues/itemIssuesMap";
+  buildSpecDiffByItemId,
+  findSpecDiffFieldChange,
+  formatSpecDiffFieldInline,
+  isKioskSpecDiffUiPending,
+  resolveKioskSpecDiffFromVersionId,
+} from "@/lib/kiosk/kioskStepSpecDiff";
 import type { CuttingPlanResponse } from "@/types/cuttingPlan";
 import type { ItemDetailDto } from "@/types/job";
-import type { KioskIssueListItemResponse } from "@/types/kioskIssue";
 import type {
   KioskFieldSchemaItem,
   KioskStepDetail,
   KioskStepSection,
+  SectionVersionDiffResponse,
 } from "@/types/kioskSteps";
+import { KioskSpecDiffBanner } from "./KioskSpecDiffBanner";
 
 function isKioskApiError(e: unknown): e is KioskApiError {
   return e instanceof KioskApiError;
@@ -285,14 +295,21 @@ export function KioskStepDetailPanel({
   const [completedItemIds, setCompletedItemIds] = useState<number[]>([]);
   const [hasHydratedItemProgress, setHasHydratedItemProgress] = useState(false);
   const [workListOpen, setWorkListOpen] = useState(false);
+  const workListOpenRef = useRef(workListOpen);
+  workListOpenRef.current = workListOpen;
+  const dismissWorkListForSpecChangeRef = useRef<() => void>(() => {});
+  const workListOpenSectionVersionRef = useRef<number | null>(null);
   const [cuttingPlan, setCuttingPlan] = useState<CuttingPlanResponse | null>(null);
   const [cuttingPlanFetchSettled, setCuttingPlanFetchSettled] = useState(false);
   const [completedCutKeys, setCompletedCutKeys] = useState<string[]>([]);
   const [hasHydratedCutProgress, setHasHydratedCutProgress] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
-  const [stepIssues, setStepIssues] = useState<KioskIssueListItemResponse[]>(
-    []
+  const [specDiff, setSpecDiff] = useState<SectionVersionDiffResponse | null>(
+    null
   );
+  const [specDiffAckVersionId, setSpecDiffAckVersionId] = useState<
+    number | null
+  >(null);
 
   const pendingAutoOpenWorkListRef = useRef(false);
   const completeInFlightRef = useRef(false);
@@ -328,8 +345,31 @@ export function KioskStepDetailPanel({
     try {
       const res = await getKioskStepDetail(stepId);
       setDetail(res);
+
+      const ackVersionId = readSpecDiffAcknowledgedVersionId(stepId);
+      setSpecDiffAckVersionId(ackVersionId);
+
+      const fromVersionId = resolveKioskSpecDiffFromVersionId(
+        res,
+        ackVersionId
+      );
+      if (fromVersionId == null) {
+        setSpecDiff(null);
+      } else {
+        try {
+          const diff = await getKioskSectionVersionDiff({
+            sectionId: res.sectionId,
+            fromVersionId,
+            toVersionId: res.currentSectionVersionId,
+          });
+          setSpecDiff(diff.hasChanges ? diff : null);
+        } catch {
+          setSpecDiff(null);
+        }
+      }
     } catch (e) {
       setDetail(null);
+      setSpecDiff(null);
       if (isKioskApiError(e)) {
         if (
           e.code === KIOSK_CLIENT_CODE_NO_CREDENTIALS ||
@@ -363,9 +403,15 @@ export function KioskStepDetailPanel({
   useKioskResumeRefetch(onDetailResume, true);
 
   useKioskWsReload(
-    useCallback(() => {
-      onDetailResume();
-    }, [onDetailResume]),
+    useCallback(({ event }: KioskWsReloadEventDetail) => {
+      if (
+        event.eventType === "JOB_CONTENT_CHANGED" &&
+        workListOpenRef.current
+      ) {
+        dismissWorkListForSpecChangeRef.current();
+      }
+      void loadRef.current();
+    }, []),
     hasKioskCredentials()
   );
 
@@ -385,13 +431,6 @@ export function KioskStepDetailPanel({
     });
     return () => setWorkSnapshot(null);
   }, [stepId, detail, workListOpen, setWorkSnapshot]);
-
-  useEffect(() => {
-    registerCloseWorkModals(() => {
-      setWorkListOpen(false);
-    });
-    return () => registerCloseWorkModals(null);
-  }, [registerCloseWorkModals]);
 
   useEffect(() => {
     pendingAutoOpenWorkListRef.current = false;
@@ -577,10 +616,32 @@ export function KioskStepDetailPanel({
     [activeItemSection]
   );
 
-  const itemIssuesMap = useMemo(
-    () => buildItemIssuesMap(stepIssues),
-    [stepIssues]
+  const specDiffByItemId = useMemo(
+    () => buildSpecDiffByItemId(specDiff?.changes ?? []),
+    [specDiff]
   );
+
+  useEffect(() => {
+    setSpecDiffAckVersionId(readSpecDiffAcknowledgedVersionId(stepId));
+  }, [stepId]);
+
+  const showSpecDiffUi = useMemo(() => {
+    if (specDiff?.hasChanges !== true || detail == null) return false;
+    return isKioskSpecDiffUiPending(detail, specDiffAckVersionId);
+  }, [detail, specDiff, specDiffAckVersionId]);
+
+  const specDiffIncremental = useMemo(() => {
+    if (detail == null || specDiffAckVersionId == null) return false;
+    return specDiffAckVersionId !== detail.baselineSectionVersionId;
+  }, [detail, specDiffAckVersionId]);
+
+  const handleSpecDiffAcknowledge = useCallback(() => {
+    if (detail?.currentSectionVersionId == null) return;
+    writeSpecDiffAcknowledgedVersionId(stepId, detail.currentSectionVersionId);
+    setSpecDiffAckVersionId(detail.currentSectionVersionId);
+  }, [detail?.currentSectionVersionId, stepId]);
+
+  const showSpecDiffRowHighlight = showSpecDiffUi;
 
   const currentItemIds = useMemo(() => {
     if (!detail) return [];
@@ -671,6 +732,44 @@ export function KioskStepDetailPanel({
     setWorkListOpen(false);
     syncWorkSessionSnapshot(false);
   }, [syncWorkSessionSnapshot]);
+
+  dismissWorkListForSpecChangeRef.current = closeWorkList;
+
+  useEffect(() => {
+    registerCloseWorkModals(closeWorkList);
+    return () => registerCloseWorkModals(null);
+  }, [closeWorkList, registerCloseWorkModals]);
+
+  useEffect(() => {
+    if (!workListOpen) {
+      workListOpenSectionVersionRef.current = null;
+      return;
+    }
+    if (detail != null && workListOpenSectionVersionRef.current == null) {
+      workListOpenSectionVersionRef.current = detail.currentSectionVersionNumber;
+    }
+  }, [workListOpen, detail]);
+
+  useEffect(() => {
+    if (!workListOpen || detail == null) return;
+    const openedAtVersion = workListOpenSectionVersionRef.current;
+    if (openedAtVersion == null) return;
+    const baseline = detail.baselineSectionVersionNumber;
+    const current = detail.currentSectionVersionNumber;
+    if (
+      baseline != null &&
+      current > baseline &&
+      current > openedAtVersion
+    ) {
+      closeWorkList();
+    }
+  }, [
+    closeWorkList,
+    detail,
+    workListOpen,
+    detail?.baselineSectionVersionNumber,
+    detail?.currentSectionVersionNumber,
+  ]);
 
   useEffect(() => {
     if (!detail) return;
@@ -1167,8 +1266,15 @@ export function KioskStepDetailPanel({
             items={detail.items ?? []}
             fieldsSchema={detail.fieldsSchema}
             onIssuesChanged={() => void loadRef.current()}
-            onIssuesLoaded={setStepIssues}
           />
+
+          {showSpecDiffUi && specDiff ? (
+            <KioskSpecDiffBanner
+              specDiff={specDiff}
+              incremental={specDiffIncremental}
+              onAcknowledge={handleSpecDiffAcknowledge}
+            />
+          ) : null}
 
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:p-6">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -1283,41 +1389,80 @@ export function KioskStepDetailPanel({
                     </thead>
                     <tbody>
                       {activeItemSection.items.map((item, index) => {
-                        const itemIssueId = pickIssueIdForItemFlag(
-                          itemIssuesMap.get(item.itemId) ?? []
-                        );
+                        const itemChange = specDiffByItemId.get(item.itemId);
+                        const highlightRow =
+                          showSpecDiffRowHighlight && itemChange != null;
+                        const rowIndexClass = highlightRow
+                          ? "sticky left-0 z-10 bg-orange-100 text-orange-950 shadow-[inset_-1px_0_0_0_rgb(226_232_240)]"
+                          : `text-slate-700 ${kioskItemTableSticky.rowIndexCell}`;
+                        const dataCellClass = highlightRow
+                          ? "bg-orange-100 text-orange-950"
+                          : "text-slate-900";
                         return (
                           <tr key={`${item.itemId}-${index}`}>
                             <td
-                              className={`border-b border-r border-slate-200 px-3 py-2 text-slate-700 ${kioskItemTableSticky.rowIndexCell}`}
+                              className={`border-b border-r border-slate-200 px-3 py-2 ${rowIndexClass}`}
                             >
                               <div className="flex items-center gap-1.5">
                                 <span className="tabular-nums">{index + 1}</span>
-                                {itemIssueId != null ? (
-                                  <Link
-                                    href={`/kiosk/issues/${itemIssueId}`}
-                                    className="inline-flex shrink-0 rounded p-0.5 text-amber-600 hover:bg-amber-50 hover:text-amber-700"
-                                    title={`View issue for Item ${index + 1}`}
-                                    aria-label={`View issue for Item ${index + 1}`}
+                                {item.hasOpenIssue ? (
+                                  <button
+                                    type="button"
+                                    onClick={scrollToIssues}
+                                    className="inline-flex shrink-0 rounded p-0.5 text-red-600 hover:bg-red-50 hover:text-red-700"
+                                    title={`Open issue for Item ${index + 1}`}
+                                    aria-label={`Open issue for Item ${index + 1}`}
                                   >
                                     <Flag
-                                      className="size-4 fill-amber-500"
+                                      className="size-4 fill-red-500"
                                       aria-hidden
                                     />
-                                  </Link>
+                                  </button>
+                                ) : null}
+                                {itemChange?.changeType === "ADDED" ? (
+                                  <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-orange-800">
+                                    Added
+                                  </span>
                                 ) : null}
                               </div>
                             </td>
-                            {activeItemFieldKeys.map((key) => (
-                              <td
-                                key={key}
-                                className="border-b border-r border-slate-200 px-3 py-2 text-slate-900 last:border-r-0"
-                              >
-                                {formatItemDataValue(
-                                  getItemCellValueForWorkList(item, key)
-                                )}
-                              </td>
-                            ))}
+                            {activeItemFieldKeys.map((key) => {
+                              const fieldChange = findSpecDiffFieldChange(
+                                itemChange,
+                                key
+                              );
+                              return (
+                                <td
+                                  key={key}
+                                  className={`border-b border-r border-slate-200 px-3 py-2 last:border-r-0 ${dataCellClass}`}
+                                >
+                                  {fieldChange ? (
+                                    <div className="space-y-0.5">
+                                      <span
+                                        className={
+                                          highlightRow ? "font-medium" : undefined
+                                        }
+                                      >
+                                        {formatItemDataValue(fieldChange.newValue)}
+                                      </span>
+                                      <span
+                                        className={`block text-xs ${
+                                          highlightRow
+                                            ? "text-orange-800"
+                                            : "text-slate-500"
+                                        }`}
+                                      >
+                                        {formatSpecDiffFieldInline(fieldChange)}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    formatItemDataValue(
+                                      getItemCellValueForWorkList(item, key)
+                                    )
+                                  )}
+                                </td>
+                              );
+                            })}
                           </tr>
                         );
                       })}

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { IssueItemsListCell } from "@/components/issues/IssueItemsListCell";
 import { IssuePriorityBadge } from "@/components/issues/IssuePriorityBadge";
 import { IssueStatusBadge } from "@/components/issues/IssueStatusBadge";
 import { IssueWorkstationsCell } from "@/components/issues/IssueWorkstationsCell";
@@ -43,6 +44,7 @@ export function OfficeIssuesListTable({
             <th className="px-4 py-3">Title</th>
             {showJobColumn ? <th className="px-4 py-3">Job</th> : null}
             <th className="px-4 py-3">Workstations</th>
+            <th className="px-4 py-3">Items</th>
             <th className="px-4 py-3">Status</th>
             <th className="px-4 py-3">Priority</th>
             <th className="px-4 py-3 text-center">Images</th>
@@ -73,6 +75,9 @@ export function OfficeIssuesListTable({
               ) : null}
               <td className="max-w-[200px] truncate px-4 py-3">
                 <IssueWorkstationsCell workstations={row.workstations} />
+              </td>
+              <td className="max-w-[140px] truncate px-4 py-3">
+                <IssueItemsListCell itemIds={row.itemIds ?? []} />
               </td>
               <td className="px-4 py-3">
                 <IssueStatusBadge status={row.status} />

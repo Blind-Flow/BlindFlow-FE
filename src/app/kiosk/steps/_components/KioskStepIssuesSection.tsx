@@ -10,7 +10,7 @@ import {
   type KioskIssueCreateFormValues,
 } from "@/components/issues/KioskIssueCreateForm";
 import { getKioskIssues, postKioskIssue } from "@/lib/api/kioskIssues";
-import { formatIssueItemLabelFromItems } from "@/lib/issues/issueItemLabel";
+import { formatIssueItemLabelsFromItems } from "@/lib/issues/issueItemLabel";
 import {
   filterKioskStepVisibleIssues,
   formatKioskIssueStepScopeLabel,
@@ -113,7 +113,7 @@ export function KioskStepIssuesSection({
         description: values.description.trim() || null,
         priority: values.priority,
         reporterUserId,
-        ...(values.itemId != null ? { itemId: values.itemId } : {}),
+        ...(values.itemIds.length > 0 ? { itemIds: values.itemIds } : {}),
       });
       setShowCreate(false);
       setCreateFormKey((k) => k + 1);
@@ -228,8 +228,8 @@ export function KioskStepIssuesSection({
       ) : issues.length === 0 && !showCreate ? null : issues.length > 0 ? (
         <ul className="mt-4 divide-y divide-slate-100 rounded-lg border border-slate-200">
           {issues.map((issue) => {
-            const itemLabel = formatIssueItemLabelFromItems(
-              issue.itemId,
+            const itemLabel = formatIssueItemLabelsFromItems(
+              issue.itemIds ?? [],
               items
             );
             return (

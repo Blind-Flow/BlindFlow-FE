@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Loader2, Pencil, Trash2 } from "lucide-react";
-import { getJob } from "@/lib/api/jobs";
+import { getJob, getJobSteps } from "@/lib/api/jobs";
 import {
   deleteOfficeIssue,
   getOfficeIssue,
@@ -17,14 +17,13 @@ import {
   issueStatusNextStatus,
 } from "@/constants/officeIssue";
 import { formatOfficeIssueError } from "@/lib/office/issueErrors";
-import {
-  formatIssueItemLabel,
-  formatIssueItemLabelFromItems,
-} from "@/lib/issues/issueItemLabel";
+import { formatIssueItemLabelsFromSnapshots } from "@/lib/issues/issueItemLabel";
 import { formatIssueStepDetailLabel } from "@/lib/office/issueFormStepWorkstations";
 import type { OfficeIssueDetailResponse } from "@/types/officeIssue";
+import type { KioskFieldSchemaItem } from "@/types/kioskSteps";
 import { IssueCommentsSection } from "@/components/issues/IssueCommentsSection";
 import { IssueImagesSection } from "@/components/issues/IssueImagesSection";
+import { IssueItemsSnapshotTable } from "@/components/issues/IssueItemsSnapshotTable";
 import { IssuePriorityBadge } from "@/components/issues/IssuePriorityBadge";
 import { IssueStatusBadge } from "@/components/issues/IssueStatusBadge";
 
@@ -50,7 +49,9 @@ export default function OfficeIssueDetailPage() {
     typeof params.issueId === "string" ? parseInt(params.issueId, 10) : NaN;
 
   const [issue, setIssue] = useState<OfficeIssueDetailResponse | null>(null);
-  const [itemLabel, setItemLabel] = useState<string | null>(null);
+  const [fieldsSchema, setFieldsSchema] = useState<KioskFieldSchemaItem[] | null>(
+    null
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusPending, setStatusPending] = useState(false);
@@ -64,31 +65,33 @@ export default function OfficeIssueDetailPage() {
     try {
       const data = await getOfficeIssue(issueId);
       setIssue(data);
-      if (data.itemId == null) {
-        setItemLabel(null);
-      } else {
+
+      if (data.stepId != null && data.items.length > 0) {
         try {
-          const job = await getJob(data.jobId);
-          let label: string | null = null;
-          for (const section of job.sections ?? []) {
-            const sectionLabel = formatIssueItemLabelFromItems(
-              data.itemId,
-              section.items ?? []
-            );
-            if (sectionLabel && sectionLabel !== "Item (removed)") {
-              label = sectionLabel;
-              break;
-            }
-          }
-          setItemLabel(label ?? formatIssueItemLabel(null, { removed: true }));
+          const [stepsRes, job] = await Promise.all([
+            getJobSteps(data.jobId),
+            getJob(data.jobId),
+          ]);
+          const step = stepsRes.sections
+            .flatMap((s) => s.steps)
+            .find((s) => s.stepId === data.stepId);
+          const section = job.sections?.find(
+            (s) => s.sectionId === step?.sectionId
+          );
+          setFieldsSchema(
+            (section?.fieldsSchema as KioskFieldSchemaItem[] | undefined) ??
+              null
+          );
         } catch {
-          setItemLabel(null);
+          setFieldsSchema(null);
         }
+      } else {
+        setFieldsSchema(null);
       }
     } catch (err) {
       setError(formatOfficeIssueError(err, "Failed to load issue."));
       setIssue(null);
-      setItemLabel(null);
+      setFieldsSchema(null);
     } finally {
       setLoading(false);
     }
@@ -97,6 +100,11 @@ export default function OfficeIssueDetailPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const itemsLabel = useMemo(
+    () => formatIssueItemLabelsFromSnapshots(issue?.items ?? []),
+    [issue?.items]
+  );
 
   const handleStatus = async () => {
     if (!issue) return;
@@ -244,10 +252,16 @@ export default function OfficeIssueDetailPage() {
             <dt className="text-xs text-slate-500">Step</dt>
             <dd className="text-slate-900">{stepLabel}</dd>
           </div>
-          {itemLabel ? (
+          {itemsLabel ? (
             <div>
-              <dt className="text-xs text-slate-500">Item</dt>
-              <dd className="text-slate-900">{itemLabel}</dd>
+              <dt className="text-xs text-slate-500">Items</dt>
+              <dd className="text-slate-900">{itemsLabel}</dd>
+            </div>
+          ) : null}
+          {issue.sectionVersionId != null ? (
+            <div>
+              <dt className="text-xs text-slate-500">Section version</dt>
+              <dd className="text-slate-900">#{issue.sectionVersionId}</dd>
             </div>
           ) : null}
           <div>
@@ -277,6 +291,17 @@ export default function OfficeIssueDetailPage() {
             {issue.description?.trim() ? issue.description : "—"}
           </dd>
         </div>
+        {issue.items.length > 0 ? (
+          <div className="mt-4">
+            <dt className="mb-2 text-xs text-slate-500">Linked items (snapshot)</dt>
+            <dd>
+              <IssueItemsSnapshotTable
+                items={issue.items}
+                fieldsSchema={fieldsSchema}
+              />
+            </dd>
+          </div>
+        ) : null}
         {completed ? (
           <p className="mt-3 text-xs text-slate-500">
             Completed issues cannot be edited. Comments are still allowed.

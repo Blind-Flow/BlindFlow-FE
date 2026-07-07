@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useKioskWsReload } from "@/lib/notifications/useKioskWsReload";
 import { hasKioskCredentials } from "@/lib/kiosk/kioskCredentials";
 import Link from "next/link";
@@ -8,6 +8,7 @@ import { useParams } from "next/navigation";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { IssueCommentsSection } from "@/components/issues/IssueCommentsSection";
 import { IssueImagesSection } from "@/components/issues/IssueImagesSection";
+import { IssueItemsSnapshotTable } from "@/components/issues/IssueItemsSnapshotTable";
 import { IssuePriorityBadge } from "@/components/issues/IssuePriorityBadge";
 import { IssueStatusBadge } from "@/components/issues/IssueStatusBadge";
 import {
@@ -16,14 +17,12 @@ import {
 } from "@/constants/officeIssue";
 import { getKioskIssue } from "@/lib/api/kioskIssues";
 import { getKioskStepDetail } from "@/lib/api/kioskSteps";
-import {
-  formatIssueItemLabel,
-  formatIssueItemLabelFromItems,
-} from "@/lib/issues/issueItemLabel";
+import { formatIssueItemLabelsFromSnapshots } from "@/lib/issues/issueItemLabel";
 import { formatIssueStepDetailLabel } from "@/lib/office/issueFormStepWorkstations";
 import { formatKioskIssueError } from "@/lib/kiosk/issueErrors";
 import { useKioskWorker } from "@/lib/kiosk/KioskWorkerContext";
 import type { KioskIssueDetailResponse } from "@/types/kioskIssue";
+import type { KioskFieldSchemaItem } from "@/types/kioskSteps";
 
 function formatDateTime(iso: string | null) {
   if (!iso) return "—";
@@ -47,7 +46,9 @@ export default function KioskIssueDetailPage() {
     typeof params.issueId === "string" ? parseInt(params.issueId, 10) : NaN;
 
   const [issue, setIssue] = useState<KioskIssueDetailResponse | null>(null);
-  const [itemLabel, setItemLabel] = useState<string | null>(null);
+  const [fieldsSchema, setFieldsSchema] = useState<KioskFieldSchemaItem[] | null>(
+    null
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [commentsRefresh, setCommentsRefresh] = useState(0);
@@ -59,26 +60,21 @@ export default function KioskIssueDetailPage() {
     try {
       const data = await getKioskIssue(issueId);
       setIssue(data);
-      if (data.itemId == null || data.stepId == null) {
-        setItemLabel(
-          data.itemId != null
-            ? formatIssueItemLabel(null, { removed: true })
-            : null
-        );
-      } else {
+
+      if (data.stepId != null && data.items.length > 0) {
         try {
           const step = await getKioskStepDetail(data.stepId);
-          setItemLabel(
-            formatIssueItemLabelFromItems(data.itemId, step.items ?? [])
-          );
+          setFieldsSchema(step.fieldsSchema ?? null);
         } catch {
-          setItemLabel(null);
+          setFieldsSchema(null);
         }
+      } else {
+        setFieldsSchema(null);
       }
     } catch (err) {
       setError(formatKioskIssueError(err, "Failed to load issue."));
       setIssue(null);
-      setItemLabel(null);
+      setFieldsSchema(null);
     } finally {
       setLoading(false);
     }
@@ -93,6 +89,11 @@ export default function KioskIssueDetailPage() {
       void load();
     }, [load]),
     hasKioskCredentials()
+  );
+
+  const itemsLabel = useMemo(
+    () => formatIssueItemLabelsFromSnapshots(issue?.items ?? []),
+    [issue?.items]
   );
 
   if (Number.isNaN(issueId)) {
@@ -195,12 +196,20 @@ export default function KioskIssueDetailPage() {
               )}
             </dd>
           </div>
-          {itemLabel ? (
+          {itemsLabel ? (
             <div>
               <dt className="text-sm font-medium text-slate-500 md:text-base">
-                Item
+                Items
               </dt>
-              <dd className="mt-1 text-slate-900">{itemLabel}</dd>
+              <dd className="mt-1 text-slate-900">{itemsLabel}</dd>
+            </div>
+          ) : null}
+          {issue.sectionVersionId != null ? (
+            <div>
+              <dt className="text-sm font-medium text-slate-500 md:text-base">
+                Section version
+              </dt>
+              <dd className="mt-1 text-slate-900">#{issue.sectionVersionId}</dd>
             </div>
           ) : null}
           <div>
@@ -242,6 +251,20 @@ export default function KioskIssueDetailPage() {
             {issue.description?.trim() ? issue.description : "—"}
           </dd>
         </div>
+        {issue.items.length > 0 ? (
+          <div className="mt-5">
+            <dt className="mb-2 text-sm font-medium text-slate-500 md:text-base">
+              Linked items (snapshot)
+            </dt>
+            <dd>
+              <IssueItemsSnapshotTable
+                items={issue.items}
+                fieldsSchema={fieldsSchema}
+                density="kiosk"
+              />
+            </dd>
+          </div>
+        ) : null}
         {completed ? (
           <p className="mt-4 text-sm text-slate-500 md:text-base">
             Completed issues cannot be edited on kiosk. Comments are still allowed.

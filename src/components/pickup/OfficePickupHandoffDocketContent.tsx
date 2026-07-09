@@ -70,27 +70,17 @@ function HandoffDocketDeliveryDateCell({
 
 function HandoffDocketClientHeader({
   clientName,
-  clientAddress,
 }: {
   clientName: string | null;
-  clientAddress: string | null;
 }) {
   return (
-    <dl className="mb-4 grid gap-3 border-b border-slate-200 pb-4 sm:grid-cols-2">
+    <dl className="mb-4 border-b border-slate-200 pb-4">
       <div>
         <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
           Customer
         </dt>
         <dd className="mt-0.5 text-sm font-medium text-slate-900">
           {formatHandoffDocketDisplayText(clientName)}
-        </dd>
-      </div>
-      <div>
-        <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">
-          Delivery to
-        </dt>
-        <dd className="mt-0.5 text-sm text-slate-900">
-          {formatHandoffDocketDisplayText(clientAddress)}
         </dd>
       </div>
     </dl>
@@ -107,17 +97,14 @@ function HandoffDocketTable({
   const bodyRows = expandDocketRows(rows);
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-slate-200">
-      <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+    <div className="w-full overflow-x-auto rounded-lg border border-slate-200">
+      <table className="w-full min-w-[48rem] divide-y divide-slate-200 text-left text-sm">
         <thead className="bg-slate-50 text-xs font-medium uppercase tracking-wide text-slate-500">
           <tr>
             <th className="px-3 py-2">#</th>
             <th className="px-3 py-2">JOB N/O</th>
             {showClientColumns ? (
-              <>
-                <th className="px-3 py-2">Customer</th>
-                <th className="px-3 py-2">Delivery to</th>
-              </>
+              <th className="px-3 py-2">Customer</th>
             ) : null}
             <th className="px-3 py-2">Order at</th>
             <th className="px-3 py-2">Type</th>
@@ -133,7 +120,7 @@ function HandoffDocketTable({
                 <>
                   <td
                     rowSpan={bodyRow.rowSpan}
-                    className="whitespace-nowrap px-3 py-2 align-top font-medium"
+                    className="px-3 py-2 align-top font-medium"
                   >
                     {formatHandoffDocketDisplayText(bodyRow.row.jobNo)}
                   </td>
@@ -144,22 +131,12 @@ function HandoffDocketTable({
                     {formatHandoffDocketDisplayText(bodyRow.row.orderNo)}
                   </td>
                   {showClientColumns ? (
-                    <>
-                      <td
-                        rowSpan={bodyRow.rowSpan}
-                        className="min-w-[120px] px-3 py-2 align-top"
-                      >
-                        {formatHandoffDocketDisplayText(bodyRow.row.clientName)}
-                      </td>
-                      <td
-                        rowSpan={bodyRow.rowSpan}
-                        className="min-w-[160px] px-3 py-2 align-top"
-                      >
-                        {formatHandoffDocketDisplayText(
-                          bodyRow.row.clientAddress
-                        )}
-                      </td>
-                    </>
+                    <td
+                      rowSpan={bodyRow.rowSpan}
+                      className="min-w-[10rem] px-3 py-2 align-top"
+                    >
+                      {formatHandoffDocketDisplayText(bodyRow.row.clientName)}
+                    </td>
                   ) : null}
                   <td
                     rowSpan={bodyRow.rowSpan}
@@ -236,10 +213,7 @@ export function OfficePickupHandoffDocketContent({
       </h3>
       <div className="mt-3">
         {showClientHeader ? (
-          <HandoffDocketClientHeader
-            clientName={headerRow.clientName}
-            clientAddress={headerRow.clientAddress}
-          />
+          <HandoffDocketClientHeader clientName={headerRow.clientName} />
         ) : null}
         <HandoffDocketTable
           rows={rows}

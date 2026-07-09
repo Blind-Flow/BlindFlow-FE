@@ -3,12 +3,21 @@
 import { Suspense, useEffect, useState, FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { Loader2 } from "lucide-react";
 import { postAuthLogin } from "@/lib/api/auth";
 import { parseSafeClientReturnUrl } from "@/lib/client/clientPortalUrl";
 import { LOGIN_DEACTIVATED_QUERY } from "@/lib/auth/deactivatedAccount";
 import { getClientAccessToken, persistClientAuthTokens } from "@/lib/auth/clientTokens";
 import { LoginExitOverlay } from "@/components/auth/LoginExitOverlay";
 import { LoginSplash } from "@/components/auth/LoginSplash";
+import { BlindFlowBrand } from "@/components/brand/BlindFlowBrand";
+import {
+  blindflowCardClassName,
+  blindflowCardHeaderClassName,
+  blindflowInputClassName,
+  blindflowPageShellClassName,
+  blindflowPrimaryButtonClassName,
+} from "@/lib/theme/blindflowTheme";
 
 const CLIENT_SPLASH_KEY = "blindflow-client-login-intro-dismissed";
 const EXIT_TRANSITION_MS = 650;
@@ -26,7 +35,6 @@ function ClientLoginPageContent() {
   const [phase, setPhase] = useState<LoginPhase | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [logoError, setLogoError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -69,118 +77,138 @@ function ClientLoginPageContent() {
 
   if (phase === null) {
     return (
-      <main className="min-h-dvh min-h-screen bg-[#FFFFFF]" aria-busy="true" />
+      <main
+        className={`min-h-dvh ${blindflowPageShellClassName}`}
+        aria-busy="true"
+      />
     );
   }
 
   if (phase === "splash") {
     return (
-      <main className="min-h-dvh min-h-screen bg-[#FFFFFF] text-slate-900">
+      <main className={blindflowPageShellClassName}>
         <LoginSplash portal="client" onContinue={handleSplashContinue} />
       </main>
     );
   }
 
   return (
-    <main className="relative flex min-h-dvh min-h-screen flex-col bg-[#FFFFFF] px-4 py-8 text-slate-900">
-      {phase === "exiting" ? <LoginExitOverlay /> : null}
+    <main className={`relative ${blindflowPageShellClassName}`}>
+      {phase === "exiting" ? <LoginExitOverlay portal="client" /> : null}
 
-      <div className="animate-fade-in mx-auto flex w-full max-w-[min(100%,24rem)] flex-1 flex-col justify-center">
-        <div className="mb-8 flex flex-col items-center gap-2 text-center">
-          <div className="flex items-center justify-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-slate-200 ring-1 ring-slate-200/80">
-              {logoError ? (
-                <span className="flex h-full w-full items-center justify-center text-base font-semibold text-slate-500">
-                  B
-                </span>
-              ) : (
-                <img
-                  src="/company-logo.png"
-                  alt=""
-                  className="h-full w-full object-cover"
-                  onError={() => setLogoError(true)}
-                />
-              )}
-            </div>
-            <div className="text-left">
-              <h1 className="text-xl font-semibold tracking-tight">BlindFlow</h1>
-              <p className="text-sm text-slate-600">Client portal</p>
+      <div className="mx-auto flex min-h-dvh w-full max-w-xl flex-col justify-center px-5 py-8 sm:px-6 md:max-w-2xl md:py-10">
+        <div className="animate-fade-in-up flex flex-col gap-6 md:gap-8">
+          <div className={blindflowCardClassName}>
+            <div className={blindflowCardHeaderClassName}>
+              <BlindFlowBrand subtitle="Client portal" />
+              <h1 className="mt-4 text-2xl font-semibold tracking-tight text-slate-900 md:text-3xl">
+                Sign in
+              </h1>
+              <p className="mt-1 text-base text-slate-600">
+                Enter your credentials to access your client workspace.
+              </p>
             </div>
           </div>
-        </div>
 
-        <form
-          onSubmit={handleSubmit}
-          className="flex flex-col gap-4"
-          autoComplete="on"
-        >
           {deactivatedRedirect ? (
-            <p
-              className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+            <div
+              className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 md:text-base"
               role="status"
             >
               {DEACTIVATED_BANNER}
-            </p>
+            </div>
           ) : null}
 
-          <input
-            id="client-login-email"
-            type="text"
-            inputMode="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="Email"
-            required
-            autoComplete="email"
-            disabled={loading || phase === "exiting"}
-            className="min-h-[48px] w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 outline-none transition-[border-color,box-shadow] focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 disabled:opacity-60"
-            aria-label="Email"
-          />
+          <div className="flex flex-col gap-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:gap-6 md:p-8">
+            <form
+              onSubmit={handleSubmit}
+              className="flex flex-col gap-4 md:gap-5"
+              autoComplete="on"
+            >
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="client-login-email"
+                  className="text-sm font-semibold text-slate-700"
+                >
+                  Email
+                </label>
+                <input
+                  id="client-login-email"
+                  type="text"
+                  inputMode="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@company.com"
+                  required
+                  autoComplete="email"
+                  disabled={loading || phase === "exiting"}
+                  className={blindflowInputClassName}
+                />
+              </div>
 
-          <input
-            id="client-login-password"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password"
-            required
-            autoComplete="current-password"
-            disabled={loading || phase === "exiting"}
-            className="min-h-[48px] w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 outline-none transition-[border-color,box-shadow] focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 disabled:opacity-60"
-            aria-label="Password"
-          />
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="client-login-password"
+                  className="text-sm font-semibold text-slate-700"
+                >
+                  Password
+                </label>
+                <input
+                  id="client-login-password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  required
+                  autoComplete="current-password"
+                  disabled={loading || phase === "exiting"}
+                  className={blindflowInputClassName}
+                />
+              </div>
 
-          {error ? (
-            <p className="text-sm text-red-600" role="alert">
-              {error}
+              {error ? (
+                <p
+                  className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 md:text-base"
+                  role="alert"
+                >
+                  {error}
+                </p>
+              ) : null}
+
+              <button
+                type="submit"
+                disabled={loading || phase === "exiting"}
+                className={`${blindflowPrimaryButtonClassName} min-h-12 w-full gap-2 px-6 text-base md:min-h-14 md:text-lg`}
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="size-5 animate-spin" aria-hidden />
+                    Signing in…
+                  </>
+                ) : (
+                  "Sign in"
+                )}
+              </button>
+            </form>
+
+            <p className="text-center text-sm text-slate-600">
+              <Link
+                href={
+                  email.trim()
+                    ? `/client/login/forgot-password?email=${encodeURIComponent(email.trim())}`
+                    : "/client/login/forgot-password"
+                }
+                className="font-medium text-[#0070ba] underline-offset-2 hover:underline"
+              >
+                Forgot password?
+              </Link>
             </p>
-          ) : null}
+          </div>
 
-          <button
-            type="submit"
-            disabled={loading || phase === "exiting"}
-            className="min-h-[48px] w-full rounded-full bg-[#0070ba] py-3 text-base font-medium text-white transition-colors hover:bg-[#005ea6] focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:pointer-events-none disabled:opacity-60"
-          >
-            {loading ? "Signing in…" : "Sign in"}
-          </button>
-        </form>
-
-        <div className="mt-4 text-center text-sm">
-          <Link
-            href={
-              email.trim()
-                ? `/client/login/forgot-password?email=${encodeURIComponent(email.trim())}`
-                : "/client/login/forgot-password"
-            }
-            className="text-[#0070ba] hover:underline focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 rounded"
-          >
-            Forgot password?
-          </Link>
+          <p className="text-center text-xs text-slate-500 md:text-sm">
+            Track your orders from registration to pickup.
+          </p>
         </div>
-
-        <p className="mt-6 text-center text-[13px] whitespace-nowrap text-slate-500 sm:text-sm">
-          Track your orders from registration to pickup.
-        </p>
       </div>
     </main>
   );
@@ -190,7 +218,10 @@ export default function ClientLoginPage() {
   return (
     <Suspense
       fallback={
-        <main className="min-h-dvh min-h-screen bg-[#FFFFFF]" aria-busy="true" />
+        <main
+          className="min-h-dvh bg-gradient-to-b from-slate-50 to-slate-100"
+          aria-busy="true"
+        />
       }
     >
       <ClientLoginPageContent />

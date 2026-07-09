@@ -89,6 +89,43 @@ export function formatIsoLocalTimeShort(value: string | null | undefined): strin
   return `${String(p.h).padStart(2, "0")}:${String(p.mi).padStart(2, "0")}`;
 }
 
+/** True when ISO-LOCAL has no meaningful time (date-only or midnight placeholder). */
+export function isIsoLocalMidnight(value: string | null | undefined): boolean {
+  const raw = value?.trim();
+  if (!raw) return false;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return true;
+  const p = parseLocalDateTime(raw);
+  if (!p) return false;
+  return p.h === 0 && p.mi === 0;
+}
+
+/** True when LocalTime is absent or midnight placeholder. */
+export function isIsoLocalTimeUnset(value: string | null | undefined): boolean {
+  const raw = value?.trim();
+  if (!raw) return true;
+  const p = parseLocalTime(raw);
+  if (!p) return true;
+  return p.h === 0 && p.mi === 0;
+}
+
+/** True when at least one bound carries a non-midnight time. */
+export function hasMeaningfulIsoLocalTimeRange(
+  start: string | null | undefined,
+  end: string | null | undefined
+): boolean {
+  return !isIsoLocalTimeUnset(start) || !isIsoLocalTimeUnset(end);
+}
+
+/** Date + time when time is meaningful; otherwise date only. */
+export function formatIsoLocalDateTimeOrDate(
+  value: string | null | undefined
+): string {
+  const raw = value?.trim();
+  if (!raw) return "";
+  if (isIsoLocalMidnight(raw)) return formatIsoLocalDate(raw);
+  return formatIsoLocalDateTime(raw);
+}
+
 /** LocalDateTime JSON → "9 Jun 2026, 14:30" (Sydney wall-clock; UTC/Z values converted for display) */
 export function formatIsoLocalDateTime(value: string | null | undefined): string {
   const raw = value?.trim();

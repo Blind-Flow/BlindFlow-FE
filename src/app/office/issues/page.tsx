@@ -27,7 +27,7 @@ export default function OfficeIssuesPage() {
   const [filters, setFilters] = useState<GetOfficeIssuesParams>({
     page: 0,
     size: PAGE_SIZE,
-    sortBy: "updatedAt",
+    sortBy: "createdAt",
   });
   const [items, setItems] = useState<OfficeIssueListItemResponse[]>([]);
   const [totalPages, setTotalPages] = useState(0);
@@ -40,7 +40,7 @@ export default function OfficeIssuesPage() {
 
   const sharedFilterParams = useMemo(
     () => ({
-      sortBy: filters.sortBy ?? "updatedAt",
+      sortBy: filters.sortBy ?? "createdAt",
       ...(filters.workstationId != null ? { workstationId: filters.workstationId } : {}),
       ...(filters.priority ? { priority: filters.priority } : {}),
       ...(filters.keyword?.trim() ? { keyword: filters.keyword.trim() } : {}),

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useKioskWsReload } from "@/lib/notifications/useKioskWsReload";
 import { hasKioskCredentials } from "@/lib/kiosk/kioskCredentials";
 import Link from "next/link";
@@ -24,19 +24,36 @@ import { useKioskWorker } from "@/lib/kiosk/KioskWorkerContext";
 import type { KioskIssueDetailResponse } from "@/types/kioskIssue";
 import type { KioskFieldSchemaItem } from "@/types/kioskSteps";
 
-function formatDateTime(iso: string | null) {
+function formatIssueDate(iso: string | null) {
   if (!iso) return "—";
   try {
-    return new Date(iso).toLocaleString(undefined, {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    return new Date(iso).toLocaleDateString("en-AU", { dateStyle: "medium" });
   } catch {
     return iso;
   }
+}
+
+function MetaItem({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <span className="inline-flex items-baseline gap-1.5">
+      <span className="text-slate-500">{label}</span>
+      <span className="text-slate-900">{children}</span>
+    </span>
+  );
+}
+
+function MetaSeparator() {
+  return (
+    <span className="hidden text-slate-300 sm:inline" aria-hidden>
+      ·
+    </span>
+  );
 }
 
 export default function KioskIssueDetailPage() {
@@ -167,104 +184,86 @@ export default function KioskIssueDetailPage() {
       </div>
 
       <section className="rounded-xl border border-slate-200 bg-white p-5 md:p-6">
-        <h2 className="mb-4 text-lg font-semibold text-slate-900 md:text-xl">
-          Details
-        </h2>
-        <dl className="grid grid-cols-1 gap-4 text-base md:grid-cols-2 md:text-lg">
-          <div>
-            <dt className="text-sm font-medium text-slate-500 md:text-base">
-              Workstations
-            </dt>
-            <dd className="mt-1 text-slate-900">
-              {formatIssueWorkstationNames(issue.workstations)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-sm font-medium text-slate-500 md:text-base">
-              Step
-            </dt>
-            <dd className="mt-1 text-slate-900">
-              {issue.stepId != null ? (
-                <Link
-                  href={`/kiosk/steps/${issue.stepId}`}
-                  className="text-[#0070ba] hover:underline"
-                >
-                  {stepLabel}
-                </Link>
-              ) : (
-                stepLabel
-              )}
-            </dd>
-          </div>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 text-base md:text-lg">
+          <MetaItem label="Workstations">
+            {formatIssueWorkstationNames(issue.workstations)}
+          </MetaItem>
+          <MetaSeparator />
+          <MetaItem label="Step">
+            {issue.stepId != null ? (
+              <Link
+                href={`/kiosk/steps/${issue.stepId}`}
+                className="text-[#0070ba] hover:underline"
+              >
+                {stepLabel}
+              </Link>
+            ) : (
+              stepLabel
+            )}
+          </MetaItem>
           {itemsLabel ? (
-            <div>
-              <dt className="text-sm font-medium text-slate-500 md:text-base">
-                Items
-              </dt>
-              <dd className="mt-1 text-slate-900">{itemsLabel}</dd>
-            </div>
+            <>
+              <MetaSeparator />
+              <MetaItem label="Items">{itemsLabel}</MetaItem>
+            </>
           ) : null}
-          {issue.sectionVersionId != null ? (
-            <div>
-              <dt className="text-sm font-medium text-slate-500 md:text-base">
-                Section version
-              </dt>
-              <dd className="mt-1 text-slate-900">#{issue.sectionVersionId}</dd>
-            </div>
+          {issue.sectionVersionNumber != null ? (
+            <>
+              <MetaSeparator />
+              <MetaItem label="Section">v{issue.sectionVersionNumber}</MetaItem>
+            </>
           ) : null}
-          <div>
-            <dt className="text-sm font-medium text-slate-500 md:text-base">
-              Reported by
-            </dt>
-            <dd className="mt-1 text-slate-900">
-              {issue.createdByName?.trim() || `#${issue.createdByUserId}`}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-sm font-medium text-slate-500 md:text-base">
-              Created
-            </dt>
-            <dd className="mt-1 text-slate-900">{formatDateTime(issue.createdAt)}</dd>
-          </div>
-          <div>
-            <dt className="text-sm font-medium text-slate-500 md:text-base">
-              Updated
-            </dt>
-            <dd className="mt-1 text-slate-900">{formatDateTime(issue.updatedAt)}</dd>
-          </div>
-          {completed && issue.completedAt ? (
-            <div>
-              <dt className="text-sm font-medium text-slate-500 md:text-base">
-                Completed
-              </dt>
-              <dd className="mt-1 text-slate-900">
-                {formatDateTime(issue.completedAt)}
-              </dd>
-            </div>
-          ) : null}
-        </dl>
-        <div className="mt-5">
-          <dt className="text-sm font-medium text-slate-500 md:text-base">
-            Description
-          </dt>
-          <dd className="mt-2 whitespace-pre-wrap rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-base text-slate-900 md:text-lg">
-            {issue.description?.trim() ? issue.description : "—"}
-          </dd>
         </div>
-        {issue.items.length > 0 ? (
-          <div className="mt-5">
-            <dt className="mb-2 text-sm font-medium text-slate-500 md:text-base">
-              Linked items (snapshot)
-            </dt>
-            <dd>
-              <IssueItemsSnapshotTable
-                items={issue.items}
-                fieldsSchema={fieldsSchema}
-                density="kiosk"
-              />
-            </dd>
+
+        <p className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-slate-600 md:text-base">
+          <span>
+            <span className="text-slate-500">Created</span>{" "}
+            {formatIssueDate(issue.createdAt)}
+          </span>
+          {completed && issue.completedAt ? (
+            <>
+              <span className="text-slate-300" aria-hidden>
+                ·
+              </span>
+              <span>
+                <span className="text-slate-500">Completed</span>{" "}
+                {formatIssueDate(issue.completedAt)}
+              </span>
+            </>
+          ) : null}
+          <span className="text-slate-300" aria-hidden>
+            ·
+          </span>
+          <span>
+            <span className="text-slate-500">Reported by</span>{" "}
+            {issue.createdByName?.trim() || `#${issue.createdByUserId}`}
+          </span>
+        </p>
+
+        {issue.description?.trim() ? (
+          <div className="mt-4 border-t border-slate-100 pt-4">
+            <p className="text-sm font-medium text-slate-500 md:text-base">
+              Description
+            </p>
+            <p className="mt-2 whitespace-pre-wrap text-base text-slate-900 md:text-lg">
+              {issue.description}
+            </p>
           </div>
         ) : null}
+
+        {issue.items.length > 0 ? (
+          <div className="mt-4 border-t border-slate-100 pt-4">
+            <p className="mb-3 text-sm font-medium text-slate-500 md:text-base">
+              Linked items
+            </p>
+            <IssueItemsSnapshotTable
+              items={issue.items}
+              fieldsSchema={fieldsSchema}
+              density="kiosk"
+            />
+          </div>
+        ) : null}
+
         {completed ? (
           <p className="mt-4 text-sm text-slate-500 md:text-base">
             Completed issues cannot be edited on kiosk. Comments are still allowed.

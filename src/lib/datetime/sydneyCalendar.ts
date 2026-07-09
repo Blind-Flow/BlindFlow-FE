@@ -67,8 +67,11 @@ export function archiveRegisteredMonthQueryParams(
 }
 
 export function defaultArchiveRegisteredFilter(): {
-  year: number;
-  month: number;
+  year: ArchiveRegisteredYearFilter;
+  month: ArchiveRegisteredMonthFilter;
 } {
-  return getSydneyYearMonth();
+  return {
+    year: ARCHIVE_REGISTERED_FILTER_ALL,
+    month: ARCHIVE_REGISTERED_FILTER_ALL,
+  };
 }

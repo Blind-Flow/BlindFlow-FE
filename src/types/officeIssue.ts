@@ -18,6 +18,12 @@ export interface IssueItemSnapshot {
   itemDisplayData?: Record<string, unknown> | null;
 }
 
+/** Item scope on list rows (creation-time ordinal only). */
+export interface IssueItemListRef {
+  itemId: number;
+  itemOrdinal: number;
+}
+
 /** GET /office/issues — content[] row */
 export interface OfficeIssueListItemResponse {
   issueId: number;
@@ -29,6 +35,8 @@ export interface OfficeIssueListItemResponse {
   stepName: string | null;
   /** Linked item IDs; empty = step- or job-level. */
   itemIds: number[];
+  /** Creation-time item ordinals; empty when no item scope. */
+  items: IssueItemListRef[];
   title: string;
   status: IssueStatus | string;
   priority: IssuePriorityNumber;
@@ -58,6 +66,8 @@ export interface OfficeIssueDetailResponse {
   stepName: string | null;
   /** Section version frozen at creation; null for step/job-wide issues. */
   sectionVersionId: number | null;
+  /** Ordinal within section; null for step/job-wide issues. */
+  sectionVersionNumber: number | null;
   /** Items at creation time; empty when no item scope. */
   items: IssueItemSnapshot[];
   title: string;

@@ -18,6 +18,7 @@ import {
   DEFAULT_BAY_ASSIGNMENT_TYPE,
 } from "@/constants/jobBayAssignment";
 import { KioskPageHeader } from "@/app/kiosk/_components/KioskPageHeader";
+import { kioskPrimaryButtonClassName } from "@/app/kiosk/_constants/kioskTheme";
 import {
   buildKioskAssignmentPatchBody,
   parseAssignmentFields,
@@ -124,8 +125,17 @@ function buildJobGroups(
   });
 }
 
-type PaperHalfTableProps = {
-  title: string;
+const jobBayAssignmentsTableColGroup = (
+  <colgroup>
+    <col className="w-[10rem]" />
+    <col className="w-[4.5rem]" />
+    <col className="w-[8.5rem]" />
+    <col className="w-[4.5rem]" />
+    <col />
+  </colgroup>
+);
+
+type JobBayAssignmentsTableProps = {
   groups: JobGroup[];
   rowDrafts: Record<AssignmentRowKey, RowDraftState>;
   editingRowKeys: ReadonlySet<AssignmentRowKey>;
@@ -140,8 +150,7 @@ type PaperHalfTableProps = {
   onAddBay: (jobId: number) => void;
 };
 
-function PaperHalfTable({
-  title,
+function JobBayAssignmentsTable({
   groups,
   rowDrafts,
   editingRowKeys,
@@ -154,7 +163,7 @@ function PaperHalfTable({
   onStartEditRow,
   onCancelEditRow,
   onAddBay,
-}: PaperHalfTableProps) {
+}: JobBayAssignmentsTableProps) {
   const renderRowCells = (
     row: AssignmentTableRow,
     draft: RowDraftState | undefined,
@@ -167,7 +176,7 @@ function PaperHalfTable({
 
     return (
       <>
-        <td className="px-2 py-2 ps-1 align-top md:ps-2">
+        <td className="px-3 py-2 align-middle">
           {isEditing ? (
             <input
               value={draft?.eaText ?? ""}
@@ -180,7 +189,7 @@ function PaperHalfTable({
                 })
               }
               inputMode="numeric"
-              className="min-h-10 w-20 rounded-md border border-slate-300 px-2"
+              className="min-h-10 w-full max-w-20 rounded-md border border-slate-300 px-2"
               disabled={fieldsDisabled}
             />
           ) : (
@@ -189,7 +198,7 @@ function PaperHalfTable({
             </span>
           )}
         </td>
-        <td className="px-3 py-2 align-top">
+        <td className="px-3 py-2 align-middle">
           {isEditing ? (
             <select
               value={draft?.type ?? DEFAULT_BAY_ASSIGNMENT_TYPE}
@@ -218,7 +227,7 @@ function PaperHalfTable({
             </span>
           )}
         </td>
-        <td className="px-3 py-2 align-top">
+        <td className="px-3 py-2 align-middle">
           {isEditing ? (
             <input
               value={draft?.bayText ?? ""}
@@ -231,7 +240,7 @@ function PaperHalfTable({
                 })
               }
               inputMode="numeric"
-              className="min-h-10 w-20 rounded-md border border-slate-300 px-2"
+              className="min-h-10 w-full max-w-20 rounded-md border border-slate-300 px-2"
               disabled={fieldsDisabled}
             />
           ) : (
@@ -240,7 +249,7 @@ function PaperHalfTable({
             </span>
           )}
         </td>
-        <td className="px-3 py-2 align-top">
+        <td className="px-3 py-2 align-middle">
           <div className="flex flex-wrap items-center gap-2">
             {row.isNew ? (
               <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-800">
@@ -255,7 +264,7 @@ function PaperHalfTable({
                     blocked || isSaving || isDeleting || !draft?.dirty
                   }
                   onClick={() => onSaveRow(row)}
-                  className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
+                  className={`${kioskPrimaryButtonClassName} rounded-md px-3 py-1.5 text-xs md:text-sm`}
                 >
                   {isSaving ? "Saving..." : "Save"}
                 </button>
@@ -317,20 +326,13 @@ function PaperHalfTable({
   };
 
   return (
-    <div className="rounded-md border border-slate-200 bg-white">
-      <div className="border-b border-slate-200 bg-slate-50 px-3 py-2">
-        <h3 className="text-sm font-semibold text-slate-700 md:text-base">{title}</h3>
-      </div>
-      <div className="overflow-x-auto">
-        <table className="min-w-full text-left text-sm md:text-base">
-          <thead className="border-b border-slate-200 bg-slate-50">
+    <div className="min-w-0 overflow-x-auto rounded-md border border-slate-200 bg-white">
+      <table className="w-full min-w-[34rem] table-fixed text-left text-sm md:text-base">
+        {jobBayAssignmentsTableColGroup}
+        <thead className="border-b border-slate-200 bg-slate-50">
             <tr>
-              <th className="max-w-[9rem] min-w-[5.5rem] px-2 py-2 font-semibold text-slate-700 md:max-w-[10rem]">
-                Job no.
-              </th>
-              <th className="whitespace-nowrap px-2 py-2 ps-1 font-semibold text-slate-700 md:ps-2">
-                EA
-              </th>
+              <th className="px-3 py-2 font-semibold text-slate-700">Job no.</th>
+              <th className="px-3 py-2 font-semibold text-slate-700">EA</th>
               <th className="px-3 py-2 font-semibold text-slate-700">Type</th>
               <th className="px-3 py-2 font-semibold text-slate-700">Bay</th>
               <th className="px-3 py-2 font-semibold text-slate-700">Actions</th>
@@ -356,9 +358,9 @@ function PaperHalfTable({
                       key={`${group.bundle.jobId}-empty`}
                       className="border-b border-slate-100"
                     >
-                      <td className="max-w-[9rem] min-w-0 px-2 py-2 align-top md:max-w-[10rem]">
+                      <td className="px-3 py-2 align-top font-medium">
                         <span
-                          className="block truncate whitespace-nowrap font-medium"
+                          className="block truncate whitespace-nowrap"
                           title={group.bundle.jobNo}
                         >
                           {group.bundle.jobNo}
@@ -367,12 +369,10 @@ function PaperHalfTable({
                           {group.bundle.jobStatus}
                         </span>
                       </td>
-                      <td
-                        colSpan={4}
-                        className="px-3 py-2 text-sm italic text-slate-500"
-                      >
-                        No bays assigned yet.
-                      </td>
+                      <td className="px-3 py-2 align-middle text-slate-900">—</td>
+                      <td className="px-3 py-2 align-middle text-slate-900">—</td>
+                      <td className="px-3 py-2 align-middle text-slate-900">—</td>
+                      <td className="px-3 py-2 align-middle" />
                     </tr>
                   );
                 } else {
@@ -394,21 +394,22 @@ function PaperHalfTable({
                               : ""
                         }`}
                       >
-                        <td className="max-w-[9rem] min-w-0 px-2 py-2 align-top md:max-w-[10rem]">
-                          {isFirstInGroup ? (
-                            <div>
-                              <span
-                                className="block truncate whitespace-nowrap font-medium"
-                                title={group.bundle.jobNo}
-                              >
-                                {group.bundle.jobNo}
-                              </span>
-                              <span className="mt-0.5 block text-xs text-slate-500">
-                                {group.bundle.jobStatus}
-                              </span>
-                            </div>
-                          ) : null}
-                        </td>
+                        {isFirstInGroup ? (
+                          <td
+                            rowSpan={group.rows.length}
+                            className="border-r border-slate-100 px-3 py-2 align-top font-medium"
+                          >
+                            <span
+                              className="block truncate whitespace-nowrap"
+                              title={group.bundle.jobNo}
+                            >
+                              {group.bundle.jobNo}
+                            </span>
+                            <span className="mt-0.5 block text-xs text-slate-500">
+                              {group.bundle.jobStatus}
+                            </span>
+                          </td>
+                        ) : null}
                         {renderRowCells(
                           row,
                           draft,
@@ -446,8 +447,7 @@ function PaperHalfTable({
               })
             )}
           </tbody>
-        </table>
-      </div>
+      </table>
     </div>
   );
 }
@@ -844,7 +844,7 @@ export function KioskJobBayAssignmentsPanel() {
           </p>
           <Link
             href="/kiosk/setup"
-            className="inline-flex min-h-14 items-center justify-center rounded-lg bg-slate-900 px-8 text-lg font-semibold text-white hover:bg-slate-800 md:min-h-16 md:text-xl"
+            className={`${kioskPrimaryButtonClassName} min-h-14 px-8 text-lg md:min-h-16 md:text-xl`}
           >
             Open setup
           </Link>
@@ -931,7 +931,7 @@ export function KioskJobBayAssignmentsPanel() {
               type="button"
               disabled={searchButtonBusy}
               onClick={() => void handleUnifiedSearch()}
-              className="inline-flex min-h-9 shrink-0 items-center justify-center gap-2 rounded-md bg-slate-900 px-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              className={`${kioskPrimaryButtonClassName} min-h-9 shrink-0 gap-2 rounded-md px-3 text-sm`}
             >
               {searchButtonBusy ? (
                 <Loader2 className="size-4 animate-spin" aria-hidden />
@@ -1010,9 +1010,8 @@ export function KioskJobBayAssignmentsPanel() {
           ) : bundles.length === 0 ? (
             <p className="mt-4 text-slate-600">No jobs in this view.</p>
           ) : (
-            <div className="mt-4 grid gap-4 lg:grid-cols-2">
-              <PaperHalfTable
-                title="Left sheet"
+            <div className="mt-4 grid min-w-0 gap-4 lg:grid-cols-2">
+              <JobBayAssignmentsTable
                 groups={leftGroups}
                 rowDrafts={rowDrafts}
                 editingRowKeys={editingRowKeys}
@@ -1026,8 +1025,7 @@ export function KioskJobBayAssignmentsPanel() {
                 onCancelEditRow={handleCancelEditRow}
                 onAddBay={handleAddBay}
               />
-              <PaperHalfTable
-                title="Right sheet"
+              <JobBayAssignmentsTable
                 groups={rightGroups}
                 rowDrafts={rowDrafts}
                 editingRowKeys={editingRowKeys}

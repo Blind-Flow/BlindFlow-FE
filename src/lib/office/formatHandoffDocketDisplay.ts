@@ -59,7 +59,7 @@ function clientIdentityKey(row: OfficePickupHandoffDocketRow): string {
   return `${(row.clientName ?? "").trim()}\0${(row.clientAddress ?? "").trim()}`;
 }
 
-/** Docket 행들이 동일 Customer·Delivery to 인지 (단건·동일 거래처 Batch) */
+/** Docket 행들이 동일 Customer(및 주소)인지 (단건·동일 거래처 Batch) */
 export function handoffDocketRowsShareSameClient(
   rows: readonly OfficePickupHandoffDocketRow[]
 ): boolean {

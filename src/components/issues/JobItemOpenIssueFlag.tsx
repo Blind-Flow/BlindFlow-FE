@@ -10,7 +10,7 @@ export function JobItemOpenIssueFlag({
   /** When set, flag is clickable (e.g. jump to job Issues tab). */
   onNavigate?: () => void;
 }) {
-  const title = `Open issue linked to Item ${itemOrdinal}`;
+  const title = `Open issue linked to item ${itemOrdinal}`;
   const className =
     "inline-flex shrink-0 rounded p-0.5 text-red-600 hover:bg-red-50 hover:text-red-700";
 

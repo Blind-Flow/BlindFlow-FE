@@ -24,6 +24,7 @@ import { type ClientPickupRequestStatus } from "@/constants/clientPickupRequest"
 import {
   formatOfficePickupScheduleRequestStatus,
 } from "@/constants/officePickupScheduleRequest";
+import { useOfficeMe } from "@/lib/me/useOfficeMe";
 import type {
   OfficePickupRequestsPageResponse,
   OfficePickupScheduleRequestItemResponse,
@@ -96,6 +97,7 @@ function getTabIdByStatus(status: StatusFilterValue): PickupRequestTabId {
 export function OfficePickupRequestsList() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { canMutatePickupSchedule } = useOfficeMe();
   const deepLinkHandledRef = useRef<number | null>(null);
   const jobFilterDeepLinkHandledRef = useRef<string | null>(null);
 
@@ -347,7 +349,8 @@ export function OfficePickupRequestsList() {
     [applyStatusAndTab]
   );
 
-  const isBulkSelectableTab = activeTab === "needs-review";
+  const isBulkSelectableTab =
+    activeTab === "needs-review" && canMutatePickupSchedule;
   const selectedBulkList = useMemo(
     () => Array.from(selectedBulkItems.values()),
     [selectedBulkItems]
@@ -676,6 +679,7 @@ export function OfficePickupRequestsList() {
                       isPickupBatchSelectionAtLimit(selectedBulkCount)
                     }
                     onBulkToggle={() => toggleBulkSelectOne(row)}
+                    canMutateActions={canMutatePickupSchedule}
                     onReview={() => setReviewRow(row)}
                     onEditSchedule={() => setScheduleRow(row)}
                   />
@@ -721,62 +725,66 @@ export function OfficePickupRequestsList() {
         </div>
       )}
 
-      <OfficePickupBulkReviewModal
-        open={bulkReviewOpen}
-        items={selectedBulkList}
-        onClose={() => setBulkReviewOpen(false)}
-        onSuccess={(message) => {
-          setFeedback({ tone: "success", message });
-          setSelectedBulkItems(new Map());
-          setBulkReviewOpen(false);
-          refreshList();
-        }}
-        onListRefresh={refreshList}
-      />
-      <OfficePickupRequestReviewModal
-        row={reviewRow}
-        open={reviewRow != null}
-        onClose={() => setReviewRow(null)}
-        onSuccess={() => {
-          setFeedback({
-            tone: "success",
-            message: "Pickup request updated.",
-          });
-          load();
-          loadTabCounts();
-        }}
-        onOptimisticLockConflict={() => {
-          load();
-          loadTabCounts();
-          setFeedback({
-            tone: "error",
-            message:
-              "Version conflict — the list was refreshed. Review the row and try again.",
-          });
-        }}
-      />
-      <OfficePickupConfirmedScheduleModal
-        row={scheduleRow}
-        open={scheduleRow != null}
-        onClose={() => setScheduleRow(null)}
-        onSuccess={() => {
-          setFeedback({
-            tone: "success",
-            message: "Confirmed schedule saved.",
-          });
-          load();
-          loadTabCounts();
-        }}
-        onOptimisticLockConflict={() => {
-          load();
-          loadTabCounts();
-          setFeedback({
-            tone: "error",
-            message:
-              "Version conflict — the list was refreshed. Review the row and try again.",
-          });
-        }}
-      />
+      {canMutatePickupSchedule ? (
+        <>
+          <OfficePickupBulkReviewModal
+            open={bulkReviewOpen}
+            items={selectedBulkList}
+            onClose={() => setBulkReviewOpen(false)}
+            onSuccess={(message) => {
+              setFeedback({ tone: "success", message });
+              setSelectedBulkItems(new Map());
+              setBulkReviewOpen(false);
+              refreshList();
+            }}
+            onListRefresh={refreshList}
+          />
+          <OfficePickupRequestReviewModal
+            row={reviewRow}
+            open={reviewRow != null}
+            onClose={() => setReviewRow(null)}
+            onSuccess={() => {
+              setFeedback({
+                tone: "success",
+                message: "Pickup request updated.",
+              });
+              load();
+              loadTabCounts();
+            }}
+            onOptimisticLockConflict={() => {
+              load();
+              loadTabCounts();
+              setFeedback({
+                tone: "error",
+                message:
+                  "Version conflict — the list was refreshed. Review the row and try again.",
+              });
+            }}
+          />
+          <OfficePickupConfirmedScheduleModal
+            row={scheduleRow}
+            open={scheduleRow != null}
+            onClose={() => setScheduleRow(null)}
+            onSuccess={() => {
+              setFeedback({
+                tone: "success",
+                message: "Confirmed schedule saved.",
+              });
+              load();
+              loadTabCounts();
+            }}
+            onOptimisticLockConflict={() => {
+              load();
+              loadTabCounts();
+              setFeedback({
+                tone: "error",
+                message:
+                  "Version conflict — the list was refreshed. Review the row and try again.",
+              });
+            }}
+          />
+        </>
+      ) : null}
     </div>
   );
 }
@@ -787,6 +795,7 @@ function PickupRequestRow({
   bulkSelected,
   bulkSelectDisabled,
   onBulkToggle,
+  canMutateActions,
   onReview,
   onEditSchedule,
 }: {
@@ -795,6 +804,7 @@ function PickupRequestRow({
   bulkSelected: boolean;
   bulkSelectDisabled: boolean;
   onBulkToggle: () => void;
+  canMutateActions: boolean;
   onReview: () => void;
   onEditSchedule: () => void;
 }) {
@@ -851,7 +861,9 @@ function PickupRequestRow({
         {formatIsoDate(row.updatedAt)}
       </td>
       <td className="whitespace-nowrap px-3 py-3">
-        {row.status === "PROPOSED" ? (
+        {!canMutateActions ? (
+          <span className="text-xs text-slate-400">—</span>
+        ) : row.status === "PROPOSED" ? (
           <button
             type="button"
             onClick={onReview}

@@ -7,20 +7,6 @@ import { IssueStatusBadge } from "@/components/issues/IssueStatusBadge";
 import { IssueWorkstationsCell } from "@/components/issues/IssueWorkstationsCell";
 import type { OfficeIssueListItemResponse } from "@/types/officeIssue";
 
-function formatDateTime(iso: string) {
-  try {
-    return new Date(iso).toLocaleString(undefined, {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return iso;
-  }
-}
-
 export function OfficeIssuesListTable({
   items,
   showJobColumn = true,
@@ -49,7 +35,6 @@ export function OfficeIssuesListTable({
             <th className="px-4 py-3">Priority</th>
             <th className="px-4 py-3 text-center">Images</th>
             <th className="px-4 py-3 text-center">Comments</th>
-            <th className="px-4 py-3">Updated</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
@@ -77,7 +62,10 @@ export function OfficeIssuesListTable({
                 <IssueWorkstationsCell workstations={row.workstations} />
               </td>
               <td className="max-w-[140px] truncate px-4 py-3">
-                <IssueItemsListCell itemIds={row.itemIds ?? []} />
+                <IssueItemsListCell
+                  itemIds={row.itemIds ?? []}
+                  items={row.items ?? []}
+                />
               </td>
               <td className="px-4 py-3">
                 <IssueStatusBadge status={row.status} />
@@ -90,9 +78,6 @@ export function OfficeIssuesListTable({
               </td>
               <td className="px-4 py-3 text-center text-slate-600">
                 {row.commentCount}
-              </td>
-              <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-                {formatDateTime(row.updatedAt)}
               </td>
             </tr>
           ))}

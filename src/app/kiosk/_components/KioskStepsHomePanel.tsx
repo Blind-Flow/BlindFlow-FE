@@ -20,6 +20,10 @@ import { KioskJobStatusBadge } from "@/app/kiosk/_components/KioskJobStatusBadge
 import { KioskStepStatusBadge } from "@/app/kiosk/_components/KioskStepStatusBadge";
 import { getKioskPriorityDisplay } from "@/app/kiosk/_constants/kioskPriority";
 import {
+  getKioskStepRowAccentClass,
+  kioskPrimaryButtonClassName,
+} from "@/app/kiosk/_constants/kioskTheme";
+import {
   filterKioskQueueJobs,
   getKioskSteps,
   searchKioskQueueCandidates,
@@ -42,7 +46,7 @@ import type {
   KioskStepsPageResult,
 } from "@/types/kioskSteps";
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 10;
 const SEARCH_LIMIT = 25;
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -452,7 +456,7 @@ export function KioskStepsHomePanel() {
           </p>
           <Link
             href="/kiosk/setup"
-            className="inline-flex min-h-14 items-center justify-center rounded-lg bg-slate-900 px-8 text-lg font-semibold text-white hover:bg-slate-800 md:min-h-16 md:text-xl"
+            className={`${kioskPrimaryButtonClassName} min-h-14 px-8 text-lg md:min-h-16 md:text-xl`}
           >
             Open kiosk setup
           </Link>
@@ -472,7 +476,7 @@ export function KioskStepsHomePanel() {
           </p>
           <Link
             href="/kiosk/setup"
-            className="inline-flex min-h-14 items-center justify-center rounded-lg bg-slate-900 px-8 text-lg font-semibold text-white hover:bg-slate-800 md:min-h-16 md:text-xl"
+            className={`${kioskPrimaryButtonClassName} min-h-14 px-8 text-lg md:min-h-16 md:text-xl`}
           >
             Open kiosk setup
           </Link>
@@ -599,12 +603,17 @@ function KioskStepRow({
 }) {
   const priority = getKioskPriorityDisplay(row.priority);
   const isJobOnHold = row.jobStatus.trim().toUpperCase() === "HOLD";
+  const rowAccent = getKioskStepRowAccentClass(
+    row.stepStatus,
+    row.priority,
+    isJobOnHold
+  );
 
   return (
     <li>
       <Link
         href={`/kiosk/steps/${row.stepId}`}
-        className={`${KIOSK_TASK_LIST_OUTER} min-h-[4rem] px-4 py-2.5 text-base transition md:min-h-[4.5rem] md:px-5 md:py-3 md:text-lg ${
+        className={`${KIOSK_TASK_LIST_OUTER} ${rowAccent} min-h-[4rem] px-4 py-2.5 text-base transition hover:shadow-sm md:min-h-[4.5rem] md:px-5 md:py-3 md:text-lg ${
           isJobOnHold
             ? "bg-rose-50/70 hover:bg-rose-100/70"
             : "hover:bg-slate-50/90"

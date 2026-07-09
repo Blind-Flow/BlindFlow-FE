@@ -1,6 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { BlindFlowBrand } from "@/components/brand/BlindFlowBrand";
+import {
+  blindflowCardClassName,
+  blindflowCardHeaderClassName,
+  blindflowPageShellClassName,
+  blindflowPrimaryButtonClassName,
+} from "@/lib/theme/blindflowTheme";
 
 type LoginSplashProps = {
   portal: "client" | "office";
@@ -11,57 +17,51 @@ const SPLASH_COPY = {
   client: {
     portalLabel: "Client portal",
     tagline: "Track your orders from registration to pickup.",
-    cta: "Let's get started",
+    cta: "Continue to sign in",
   },
   office: {
     portalLabel: "Office portal",
     tagline: "Connect your factory floor to one digital workspace.",
-    cta: "Let's get started",
+    cta: "Continue to sign in",
   },
 } as const;
 
 export function LoginSplash({ portal, onContinue }: LoginSplashProps) {
-  const [logoError, setLogoError] = useState(false);
   const copy = SPLASH_COPY[portal];
 
   return (
-    <div className="flex min-h-dvh min-h-screen flex-col items-center justify-center px-6 py-10 text-center">
-      <div className="flex w-full max-w-sm flex-col items-center">
-        <div className="animate-splash-logo-in flex h-16 w-16 shrink-0 overflow-hidden rounded-2xl bg-slate-200 ring-1 ring-slate-200/80">
-          {logoError ? (
-            <span className="flex h-full w-full items-center justify-center text-xl font-semibold text-slate-500">
-              B
-            </span>
-          ) : (
-            <img
-              src="/company-logo.png"
-              alt=""
-              className="h-full w-full object-cover"
-              onError={() => setLogoError(true)}
-            />
-          )}
+    <div
+      className={`flex min-h-dvh flex-col items-center justify-center px-5 py-8 sm:px-6 md:py-10 ${blindflowPageShellClassName}`}
+    >
+      <div className="animate-fade-in-up mx-auto flex w-full max-w-xl flex-col gap-6 md:max-w-2xl md:gap-8">
+        <div className={blindflowCardClassName}>
+          <div className={`${blindflowCardHeaderClassName} text-center sm:text-left`}>
+            <div className="flex justify-center sm:justify-start">
+              <BlindFlowBrand subtitle={copy.portalLabel} />
+            </div>
+            <h1 className="mt-4 text-2xl font-semibold tracking-tight text-slate-900 md:text-3xl">
+              Welcome
+            </h1>
+            <p className="mt-1 text-base text-slate-600">{copy.tagline}</p>
+          </div>
         </div>
 
-        <p className="animate-fade-in-up mt-6 text-sm font-medium tracking-wide text-slate-500">
-          World Blinds
-        </p>
-        <h1 className="animate-fade-in-up-delay-1 mt-1 text-2xl font-semibold tracking-tight text-slate-900">
-          BlindFlow
-        </h1>
-        <p className="animate-fade-in-up-delay-2 mt-1 text-sm text-slate-600">
-          {copy.portalLabel}
-        </p>
-        <p className="animate-fade-in-up-delay-3 mt-5 whitespace-nowrap text-[13px] text-slate-600 sm:text-[15px]">
-          {copy.tagline}
-        </p>
+        <div className="flex flex-col gap-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:gap-6 md:p-8">
+          <p className="text-center text-sm text-slate-600 md:text-base">
+            Sign in to view jobs, track progress, and manage your orders.
+          </p>
+          <button
+            type="button"
+            onClick={onContinue}
+            className={`${blindflowPrimaryButtonClassName} min-h-12 w-full px-6 text-base md:min-h-14 md:text-lg`}
+          >
+            {copy.cta}
+          </button>
+        </div>
 
-        <button
-          type="button"
-          onClick={onContinue}
-          className="animate-fade-in-up-delay-4 mt-10 min-h-[48px] w-full max-w-xs rounded-full bg-[#0070ba] px-8 py-3 text-base font-medium text-white transition-colors hover:bg-[#005ea6] focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
-        >
-          {copy.cta}
-        </button>
+        <p className="text-center text-xs text-slate-500 md:text-sm">
+          Digital manufacturing management for World Blinds
+        </p>
       </div>
     </div>
   );

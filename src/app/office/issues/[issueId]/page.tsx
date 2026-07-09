@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Loader2, Pencil, Trash2 } from "lucide-react";
@@ -27,19 +27,28 @@ import { IssueItemsSnapshotTable } from "@/components/issues/IssueItemsSnapshotT
 import { IssuePriorityBadge } from "@/components/issues/IssuePriorityBadge";
 import { IssueStatusBadge } from "@/components/issues/IssueStatusBadge";
 
-function formatDateTime(iso: string | null) {
+function formatIssueDate(iso: string | null) {
   if (!iso) return "—";
   try {
-    return new Date(iso).toLocaleString(undefined, {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    return new Date(iso).toLocaleDateString("en-AU", { dateStyle: "medium" });
   } catch {
     return iso;
   }
+}
+
+function MetaItem({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <span className="inline-flex items-baseline gap-1">
+      <span className="text-slate-500">{label}</span>
+      <span className="text-slate-900">{children}</span>
+    </span>
+  );
 }
 
 export default function OfficeIssueDetailPage() {
@@ -237,71 +246,83 @@ export default function OfficeIssueDetailPage() {
         </div>
       </div>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-xs font-medium uppercase tracking-wide text-slate-500">
-          Details
-        </h2>
-        <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-          <div>
-            <dt className="text-xs text-slate-500">Workstations</dt>
-            <dd className="text-slate-900">
-              {formatIssueWorkstationNames(issue.workstations)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-slate-500">Step</dt>
-            <dd className="text-slate-900">{stepLabel}</dd>
-          </div>
+      <section className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+          <MetaItem label="Workstations">
+            {formatIssueWorkstationNames(issue.workstations)}
+          </MetaItem>
+          <span className="hidden text-slate-300 sm:inline" aria-hidden>
+            ·
+          </span>
+          <MetaItem label="Step">{stepLabel}</MetaItem>
           {itemsLabel ? (
-            <div>
-              <dt className="text-xs text-slate-500">Items</dt>
-              <dd className="text-slate-900">{itemsLabel}</dd>
-            </div>
+            <>
+              <span className="hidden text-slate-300 sm:inline" aria-hidden>
+                ·
+              </span>
+              <MetaItem label="Items">{itemsLabel}</MetaItem>
+            </>
           ) : null}
-          {issue.sectionVersionId != null ? (
-            <div>
-              <dt className="text-xs text-slate-500">Section version</dt>
-              <dd className="text-slate-900">#{issue.sectionVersionId}</dd>
-            </div>
+          {issue.sectionVersionNumber != null ? (
+            <>
+              <span className="hidden text-slate-300 sm:inline" aria-hidden>
+                ·
+              </span>
+              <MetaItem label="Section">v{issue.sectionVersionNumber}</MetaItem>
+            </>
           ) : null}
-          <div>
-            <dt className="text-xs text-slate-500">Created by</dt>
-            <dd className="text-slate-900">
-              {issue.createdByName?.trim() || `#${issue.createdByUserId}`}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-slate-500">Created</dt>
-            <dd className="text-slate-900">{formatDateTime(issue.createdAt)}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-slate-500">Updated</dt>
-            <dd className="text-slate-900">{formatDateTime(issue.updatedAt)}</dd>
-          </div>
-          {completed && issue.completedAt ? (
-            <div>
-              <dt className="text-xs text-slate-500">Completed</dt>
-              <dd className="text-slate-900">{formatDateTime(issue.completedAt)}</dd>
-            </div>
-          ) : null}
-        </dl>
-        <div className="mt-4">
-          <dt className="text-xs text-slate-500">Description</dt>
-          <dd className="mt-1 whitespace-pre-wrap rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900">
-            {issue.description?.trim() ? issue.description : "—"}
-          </dd>
         </div>
-        {issue.items.length > 0 ? (
-          <div className="mt-4">
-            <dt className="mb-2 text-xs text-slate-500">Linked items (snapshot)</dt>
-            <dd>
-              <IssueItemsSnapshotTable
-                items={issue.items}
-                fieldsSchema={fieldsSchema}
-              />
-            </dd>
+
+        <p className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-slate-600">
+          <span>
+            <span className="text-slate-500">Created</span>{" "}
+            {formatIssueDate(issue.createdAt)}
+          </span>
+          <span className="text-slate-300" aria-hidden>
+            ·
+          </span>
+          <span>
+            <span className="text-slate-500">Updated</span>{" "}
+            {formatIssueDate(issue.updatedAt)}
+          </span>
+          {completed && issue.completedAt ? (
+            <>
+              <span className="text-slate-300" aria-hidden>
+                ·
+              </span>
+              <span>
+                <span className="text-slate-500">Completed</span>{" "}
+                {formatIssueDate(issue.completedAt)}
+              </span>
+            </>
+          ) : null}
+          <span className="text-slate-300" aria-hidden>
+            ·
+          </span>
+          <span>
+            <span className="text-slate-500">By</span>{" "}
+            {issue.createdByName?.trim() || `#${issue.createdByUserId}`}
+          </span>
+        </p>
+
+        {issue.description?.trim() ? (
+          <div className="mt-3 border-t border-slate-100 pt-3">
+            <p className="mb-1 text-xs text-slate-500">Description</p>
+            <p className="whitespace-pre-wrap text-sm text-slate-900">
+              {issue.description}
+            </p>
           </div>
         ) : null}
+
+        {issue.items.length > 0 ? (
+          <div className="mt-3 border-t border-slate-100 pt-3">
+            <IssueItemsSnapshotTable
+              items={issue.items}
+              fieldsSchema={fieldsSchema}
+            />
+          </div>
+        ) : null}
+
         {completed ? (
           <p className="mt-3 text-xs text-slate-500">
             Completed issues cannot be edited. Comments are still allowed.

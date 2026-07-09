@@ -254,7 +254,7 @@ export function KioskCuttingWorkModePanel({
                                   onClick={() => setSelectedCutKey(entry.cutKey)}
                                   className={`w-full rounded-md border px-3 py-2 text-left transition-colors ${
                                     selected
-                                      ? "border-slate-900 bg-white"
+                                      ? "border-[#0070ba] bg-[#0070ba]/5"
                                       : "border-slate-200 bg-white hover:bg-slate-100"
                                   }`}
                                 >

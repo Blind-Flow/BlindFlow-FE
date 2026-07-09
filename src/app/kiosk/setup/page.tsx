@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { kioskPrimaryButtonClassName } from "@/app/kiosk/_constants/kioskTheme";
 import {
   getKioskDeviceCode,
   getKioskWorkstationId,
@@ -212,7 +213,7 @@ export default function KioskSetupPage() {
           <button
             type="submit"
             disabled={saving}
-            className="order-1 inline-flex min-h-14 items-center justify-center rounded-lg bg-slate-900 px-8 text-lg font-semibold text-white hover:bg-slate-800 disabled:opacity-60 sm:order-2 sm:min-h-16 md:text-xl"
+            className={`${kioskPrimaryButtonClassName} order-1 min-h-14 px-8 text-lg disabled:opacity-60 sm:order-2 sm:min-h-16 md:text-xl`}
           >
             {saving ? "Saving…" : "Save and continue"}
           </button>

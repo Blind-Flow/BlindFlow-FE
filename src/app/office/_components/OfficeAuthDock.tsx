@@ -33,7 +33,7 @@ export function OfficeAuthDock() {
   }
 
   return (
-    <div className="pointer-events-none fixed bottom-4 left-4 z-50 flex flex-col gap-1">
+    <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-1">
       <div className="pointer-events-auto flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white/95 shadow-md shadow-slate-900/10 backdrop-blur-sm ring-1 ring-slate-900/5">
         <Link
           href="/office/account"

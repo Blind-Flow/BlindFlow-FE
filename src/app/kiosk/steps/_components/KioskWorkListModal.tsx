@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 
+import { kioskSelectedChipClassName } from "@/app/kiosk/_constants/kioskTheme";
+
 import { KioskCuttingWorkModePanel } from "./KioskCuttingWorkModeModal";
 import { KioskItemWorkListPanel } from "./KioskItemWorkListModal";
 import {
@@ -225,7 +227,7 @@ export function KioskWorkListModal({
                 onClick={() => selectTab(tab.id)}
                 className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${
                   selected
-                    ? "border-slate-900 bg-slate-900 text-white"
+                    ? kioskSelectedChipClassName
                     : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                 }`}
               >

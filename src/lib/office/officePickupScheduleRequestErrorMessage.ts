@@ -1,4 +1,4 @@
-import { OfficeApiError } from "@/lib/api/office";
+import { OfficeApiError, isOfficeForbiddenError } from "@/lib/api/office";
 import { CLIENT_PICKUP_REQUEST_ERROR_CODES } from "@/constants/clientPickupRequest";
 
 /** 낙관적 잠금·동시 수정(409 등) — 재조회·피드백 트리거용 */
@@ -16,6 +16,9 @@ export function isOfficePickupScheduleOptimisticLockError(
 /** 오피스 픽업 일정 요청 API 오류 → 사용자용 메시지 */
 export function formatOfficePickupScheduleApiError(error: unknown): string {
   if (error instanceof OfficeApiError) {
+    if (isOfficeForbiddenError(error)) {
+      return "This action requires a master office account.";
+    }
     switch (error.code) {
       case CLIENT_PICKUP_REQUEST_ERROR_CODES.DUPLICATE:
         return "A conflicting pickup schedule request already exists for this job.";

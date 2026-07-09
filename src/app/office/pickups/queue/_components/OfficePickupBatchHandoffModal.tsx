@@ -294,8 +294,7 @@ export function OfficePickupBatchHandoffModal({
   if (!open) return null;
 
   const count = items.length;
-  const modalWidthClass =
-    count > 1 ? "max-w-5xl" : "max-w-2xl";
+  const modalWidthClass = count > 1 ? "max-w-7xl" : "max-w-6xl";
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 px-4 py-8">

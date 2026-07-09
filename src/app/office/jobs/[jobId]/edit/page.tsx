@@ -105,6 +105,7 @@ import {
 } from "../_components/jobDetailShared";
 import { JobFilesPanel } from "../_components/JobFilesPanel";
 import { OfficePickupAdHocModal } from "../_components/OfficePickupAdHocModal";
+import { useOfficeMe } from "@/lib/me/useOfficeMe";
 import {
   JOB_PICKUP_TYPE,
   JOB_PRIORITY_NUMBER,
@@ -229,6 +230,7 @@ function normalizePickupTypeForEdit(
 const TERMINAL_READONLY_FIELD_CLASS = `${ORDER_INFO_EDIT_CONTROL_CLASS} cursor-not-allowed bg-slate-100 text-slate-700`;
 
 export default function JobEditPage() {
+  const { canMutatePickupSchedule } = useOfficeMe();
   const params = useParams();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -1763,7 +1765,11 @@ export default function JobEditPage() {
                 Start remake
               </button>
             )}
-            {job && !Number.isNaN(jobId) && !isTerminalJob && !isJobHidden ? (
+            {job &&
+            !Number.isNaN(jobId) &&
+            !isTerminalJob &&
+            !isJobHidden &&
+            canMutatePickupSchedule ? (
               <button
                 type="button"
                 onClick={() => setAdhocPickupModalOpen(true)}
@@ -3204,15 +3210,17 @@ export default function JobEditPage() {
         </div>
       )}
 
-      <OfficePickupAdHocModal
-        open={adhocPickupModalOpen}
-        onClose={() => setAdhocPickupModalOpen(false)}
-        jobId={jobId}
-        onCreated={() => {
-          setSuccessMessage("Ad-hoc pickup round created.");
-          setTimeout(() => setSuccessMessage(null), 4000);
-        }}
-      />
+      {canMutatePickupSchedule ? (
+        <OfficePickupAdHocModal
+          open={adhocPickupModalOpen}
+          onClose={() => setAdhocPickupModalOpen(false)}
+          jobId={jobId}
+          onCreated={() => {
+            setSuccessMessage("Ad-hoc pickup round created.");
+            setTimeout(() => setSuccessMessage(null), 4000);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

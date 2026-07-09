@@ -1,6 +1,7 @@
 import type { OffsetPageResponse, PageResponse } from "@/types/api";
 import type { IssuePriorityNumber, IssueStatus } from "@/constants/officeIssue";
 import type {
+  IssueItemListRef,
   IssueItemSnapshot,
   IssueImageDownloadPresignResponse,
   IssueWorkstationItem,
@@ -28,6 +29,8 @@ export interface KioskIssueListItemResponse {
   stepName: string | null;
   /** Linked item IDs; empty = step- or job-level. */
   itemIds: number[];
+  /** Creation-time item ordinals; empty when no item scope. */
+  items: IssueItemListRef[];
   title: string;
   status: IssueStatus | string;
   priority: IssuePriorityNumber;
@@ -48,6 +51,7 @@ export interface KioskIssueDetailResponse {
   stepId: number | null;
   stepName: string | null;
   sectionVersionId: number | null;
+  sectionVersionNumber: number | null;
   items: IssueItemSnapshot[];
   title: string;
   description: string | null;

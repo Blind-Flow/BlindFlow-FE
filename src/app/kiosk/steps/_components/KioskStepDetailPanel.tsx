@@ -5,17 +5,24 @@ import {
   ArrowLeft,
   Check,
   ChevronDown,
+  ChevronRight,
   ClipboardList,
   Flag,
   Play,
   RefreshCw,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { KioskJobStatusBadge } from "@/app/kiosk/_components/KioskJobStatusBadge";
 import { KioskRefreshIconButton } from "@/app/kiosk/_components/KioskRefreshIconButton";
 import { getKioskPriorityDisplay } from "@/app/kiosk/_constants/kioskPriority";
+import {
+  kioskPrimaryButtonClassName,
+  kioskPrimaryProgressClassName,
+  kioskSelectedChipClassName,
+} from "@/app/kiosk/_constants/kioskTheme";
 import { KioskStepStatusBadge } from "@/app/kiosk/_components/KioskStepStatusBadge";
 import { kioskItemTableSticky } from "@/app/kiosk/steps/_constants/kioskItemTableSticky";
 import { KioskOpenIssueBadge } from "@/app/kiosk/_components/KioskOpenIssueBadge";
@@ -264,6 +271,7 @@ export function KioskStepDetailPanel({
 }: {
   stepIdParam: string;
 }) {
+  const router = useRouter();
   const {
     sessionWorkerUserId,
     sessionWorkerName,
@@ -304,6 +312,7 @@ export function KioskStepDetailPanel({
   const [completedCutKeys, setCompletedCutKeys] = useState<string[]>([]);
   const [hasHydratedCutProgress, setHasHydratedCutProgress] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [itemSpecificationsOpen, setItemSpecificationsOpen] = useState(false);
   const [specDiff, setSpecDiff] = useState<SectionVersionDiffResponse | null>(
     null
   );
@@ -312,6 +321,7 @@ export function KioskStepDetailPanel({
   >(null);
 
   const pendingAutoOpenWorkListRef = useRef(false);
+  const hasAutoOpenedWorkListOnEntryRef = useRef(false);
   const completeInFlightRef = useRef(false);
   const prevJobStatusRef = useRef<string | null>(null);
   const runStepActionRef = useRef<
@@ -434,6 +444,7 @@ export function KioskStepDetailPanel({
 
   useEffect(() => {
     pendingAutoOpenWorkListRef.current = false;
+    hasAutoOpenedWorkListOnEntryRef.current = false;
   }, [stepId]);
 
   const activeWorkerDisplayName = useMemo(() => {
@@ -487,9 +498,9 @@ export function KioskStepDetailPanel({
         });
         setCompletedItemIds([]);
         setCompletedCutKeys([]);
-        setActionSuccess("Step completed successfully.");
         setWorkListOpen(false);
-        await loadRef.current();
+        router.push("/kiosk");
+        return;
       } catch (e) {
         if (isKioskApiError(e)) {
           setActionError(getKioskStepActionErrorMessage());
@@ -531,7 +542,7 @@ export function KioskStepDetailPanel({
     } finally {
       setIsSubmittingAction(false);
     }
-  }, [cuttingPlan, detail, sessionWorkerUserId]);
+  }, [cuttingPlan, detail, router, sessionWorkerUserId]);
 
   runStepActionRef.current = runStepAction;
 
@@ -903,8 +914,32 @@ export function KioskStepDetailPanel({
     }
 
     pendingAutoOpenWorkListRef.current = false;
+    hasAutoOpenedWorkListOnEntryRef.current = true;
     openWorkList();
   }, [cuttingPlan, cuttingPlanFetchSettled, detail, openWorkList]);
+
+  useEffect(() => {
+    if (hasAutoOpenedWorkListOnEntryRef.current) return;
+    if (pendingAutoOpenWorkListRef.current) return;
+    if (!detail || !cuttingPlanFetchSettled || loading || workListOpen) return;
+    if (
+      detail.stepStatus.trim().toUpperCase() !==
+      JOB_SECTION_STEP_STATUS.IN_PROGRESS
+    ) {
+      return;
+    }
+    if (stepWsActionBlocked) return;
+
+    hasAutoOpenedWorkListOnEntryRef.current = true;
+    openWorkList();
+  }, [
+    cuttingPlanFetchSettled,
+    detail,
+    loading,
+    openWorkList,
+    stepWsActionBlocked,
+    workListOpen,
+  ]);
 
   useEffect(() => {
     if (!cuttingPlan?.planId || !isCuttingPlanWorkable(cuttingPlan)) {
@@ -1069,6 +1104,55 @@ export function KioskStepDetailPanel({
     return parts.join(" · ");
   }, [detail]);
 
+  const itemSpecificationsPreview = useMemo(() => {
+    const parts: string[] = [];
+    if (progressTotalCount > 0) {
+      parts.push(
+        `${progressTotalCount} ${progressTotalCount === 1 ? "item" : "items"}`
+      );
+    }
+    if (activeItemFieldKeys.length > 0) {
+      parts.push(
+        `${workListFieldKeys.length} of ${activeItemFieldKeys.length} columns in work list`
+      );
+    }
+    if (parts.length === 0) return "No extra fields for this task";
+    return parts.join(" · ");
+  }, [
+    activeItemFieldKeys.length,
+    progressTotalCount,
+    workListFieldKeys.length,
+  ]);
+
+  const workProgressPercent =
+    triggerTotalCount > 0
+      ? Math.round((triggerDoneCount / triggerTotalCount) * 100)
+      : 0;
+
+  const workRemainingCount = Math.max(0, triggerTotalCount - triggerDoneCount);
+
+  const workProgressUnitLabel = hasCuttingPlan ? "cuts" : "items";
+
+  const workZoneHelperText = hasCuttingPlan
+    ? "Mark each cut as you finish"
+    : "Mark each item as you finish";
+
+  const issuesSection =
+    detail != null ? (
+      <KioskStepIssuesSection
+        jobId={detail.jobId}
+        stepId={detail.stepId}
+        openIssueCount={detail.openIssueCount}
+        reporterUserId={sessionWorkerUserId}
+        reporterReady={sessionWorkerUserId != null && !workersLoading}
+        items={detail.items ?? []}
+        fieldsSchema={detail.fieldsSchema}
+        onIssuesChanged={() => void loadRef.current()}
+      />
+    ) : null;
+
+  const hasOpenIssues = (detail?.openIssueCount ?? 0) > 0;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-6">
       <div className="flex items-start justify-between gap-3">
@@ -1088,7 +1172,7 @@ export function KioskStepDetailPanel({
           </p>
           <Link
             href="/kiosk"
-            className="mt-6 inline-flex min-h-14 items-center justify-center rounded-lg bg-slate-900 px-8 text-lg font-semibold text-white hover:bg-slate-800"
+            className={`${kioskPrimaryButtonClassName} mt-6 min-h-14 px-8 text-lg`}
           >
             Back to tasks
           </Link>
@@ -1109,7 +1193,7 @@ export function KioskStepDetailPanel({
           <div className="flex flex-col gap-3 sm:flex-row">
             <Link
               href="/kiosk/setup"
-              className="inline-flex min-h-14 items-center justify-center rounded-lg bg-slate-900 px-8 text-lg font-semibold text-white hover:bg-slate-800"
+              className={`${kioskPrimaryButtonClassName} min-h-14 px-8 text-lg`}
             >
               Open kiosk setup
             </Link>
@@ -1139,7 +1223,7 @@ export function KioskStepDetailPanel({
           </p>
           <Link
             href="/kiosk"
-            className="inline-flex min-h-14 min-w-[12rem] items-center justify-center rounded-lg bg-slate-900 px-8 text-lg font-semibold text-white hover:bg-slate-800 md:min-h-16 md:text-xl"
+            className={`${kioskPrimaryButtonClassName} min-h-14 min-w-[12rem] px-8 text-lg md:min-h-16 md:text-xl`}
           >
             Back to tasks
           </Link>
@@ -1203,27 +1287,14 @@ export function KioskStepDetailPanel({
 
               <div className="ml-auto flex flex-wrap items-center justify-end gap-3 md:gap-4">
                 {canStartStep ? (
-                  <>
-                    <p className="max-w-[min(100%,18rem)] truncate text-base text-slate-700 md:max-w-[22rem] md:text-lg">
-                      <span className="font-medium text-slate-600">
-                        Active worker:
-                      </span>{" "}
-                      <span className="font-semibold text-slate-900">
-                        {workersLoading ? "Loading…" : activeWorkerDisplayName}
-                      </span>
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => void runStepAction("start")}
-                      disabled={
-                        isSubmittingAction || sessionWorkerUserId == null
-                      }
-                      className="inline-flex min-h-14 min-w-[9.5rem] shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 text-base font-semibold text-slate-800 shadow-sm hover:border-slate-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 md:min-h-16 md:text-lg"
-                    >
-                      <Play className="size-5 shrink-0 text-slate-500" aria-hidden />
-                      Start
-                    </button>
-                  </>
+                  <p className="max-w-[min(100%,18rem)] truncate text-base text-slate-700 md:max-w-[22rem] md:text-lg">
+                    <span className="font-medium text-slate-600">
+                      Active worker:
+                    </span>{" "}
+                    <span className="font-semibold text-slate-900">
+                      {workersLoading ? "Loading…" : activeWorkerDisplayName}
+                    </span>
+                  </p>
                 ) : null}
                 {canCompleteStep ? (
                   <button
@@ -1257,16 +1328,7 @@ export function KioskStepDetailPanel({
             ) : null}
           </header>
 
-          <KioskStepIssuesSection
-            jobId={detail.jobId}
-            stepId={detail.stepId}
-            openIssueCount={detail.openIssueCount}
-            reporterUserId={sessionWorkerUserId}
-            reporterReady={sessionWorkerUserId != null && !workersLoading}
-            items={detail.items ?? []}
-            fieldsSchema={detail.fieldsSchema}
-            onIssuesChanged={() => void loadRef.current()}
-          />
+          {hasOpenIssues ? issuesSection : null}
 
           {showSpecDiffUi && specDiff ? (
             <KioskSpecDiffBanner
@@ -1276,30 +1338,116 @@ export function KioskStepDetailPanel({
             />
           ) : null}
 
-          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:p-6">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <h2 className="text-lg font-semibold text-slate-900 md:text-xl">
-                Item data
-              </h2>
-              <aside className="flex w-full flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:w-auto">
-                <p className="shrink-0 text-sm font-semibold tabular-nums text-slate-900">
-                  {triggerDoneCount}/{triggerTotalCount}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => openWorkList()}
-                  className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-100"
+          <section
+            className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:p-6"
+            aria-labelledby="kiosk-work-zone-heading"
+          >
+            <h2
+              id="kiosk-work-zone-heading"
+              className="text-lg font-semibold text-slate-900 md:text-xl"
+            >
+              Work
+            </h2>
+
+            {triggerTotalCount > 0 ? (
+              <div className="mt-4 space-y-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-base font-medium text-slate-800 md:text-lg">
+                    {workRemainingCount > 0
+                      ? `${workRemainingCount} ${workProgressUnitLabel} remaining`
+                      : `All ${workProgressUnitLabel} done`}
+                  </p>
+                  <p className="text-sm font-semibold tabular-nums text-slate-600 md:text-base">
+                    {triggerDoneCount}/{triggerTotalCount}
+                  </p>
+                </div>
+                <div
+                  className="h-3 w-full overflow-hidden rounded-full bg-slate-200"
+                  role="progressbar"
+                  aria-valuenow={triggerDoneCount}
+                  aria-valuemin={0}
+                  aria-valuemax={triggerTotalCount}
+                  aria-label={`${triggerDoneCount} of ${triggerTotalCount} ${workProgressUnitLabel} completed`}
                 >
-                  Open work list
-                </button>
-              </aside>
-            </div>
+                  <div
+                    className={kioskPrimaryProgressClassName}
+                    style={{ width: `${workProgressPercent}%` }}
+                  />
+                </div>
+              </div>
+            ) : null}
+
+            {canStartStep || canCompleteStep ? (
+              <div className={triggerTotalCount > 0 ? "mt-5" : "mt-4"}>
+                {canStartStep ? (
+                  <button
+                    type="button"
+                    onClick={() => void runStepAction("start")}
+                    disabled={
+                      isSubmittingAction || sessionWorkerUserId == null
+                    }
+                    className={`${kioskPrimaryButtonClassName} min-h-14 w-full gap-2 px-6 text-lg shadow-sm md:min-h-16 md:text-xl`}
+                  >
+                    <Play className="size-5 shrink-0" aria-hidden />
+                    Start work
+                    <ChevronRight className="size-5 shrink-0" aria-hidden />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openWorkList()}
+                    className={`${kioskPrimaryButtonClassName} min-h-14 w-full gap-2 px-6 text-lg shadow-sm md:min-h-16 md:text-xl`}
+                  >
+                    Continue work
+                    <ChevronRight className="size-5 shrink-0" aria-hidden />
+                  </button>
+                )}
+                <p className="mt-2 text-center text-sm text-slate-600 md:text-base">
+                  {workZoneHelperText}
+                </p>
+              </div>
+            ) : null}
+          </section>
+
+          <section
+            className="rounded-lg border border-slate-200 bg-slate-50/80"
+            aria-labelledby="kiosk-item-specifications-heading"
+          >
+            <button
+              type="button"
+              onClick={() => setItemSpecificationsOpen((open) => !open)}
+              className="flex w-full min-h-12 items-center justify-between gap-3 px-4 py-3 text-left md:min-h-14 md:px-5"
+              aria-expanded={itemSpecificationsOpen}
+            >
+              <div className="min-w-0">
+                <span
+                  id="kiosk-item-specifications-heading"
+                  className="text-base font-semibold text-slate-800 md:text-lg"
+                >
+                  Item specifications
+                </span>
+                {!itemSpecificationsOpen ? (
+                  <p className="mt-0.5 truncate text-sm text-slate-600 md:text-base">
+                    {itemSpecificationsPreview}
+                  </p>
+                ) : null}
+              </div>
+              <ChevronDown
+                className={`size-5 shrink-0 text-slate-500 transition-transform md:size-6 ${
+                  itemSpecificationsOpen ? "rotate-180" : ""
+                }`}
+                aria-hidden
+              />
+            </button>
+
+            {itemSpecificationsOpen ? (
+              <div className="border-t border-slate-200 px-4 pb-5 pt-4 md:px-5">
             {itemSections.length === 0 || !activeItemSection ? (
-              <p className="mt-4 text-lg text-slate-600 md:text-xl">
+              <p className="text-lg text-slate-600 md:text-xl">
                 No extra fields for this task.
               </p>
             ) : (
-              <div className="mt-4 space-y-4">
+              <div className="space-y-4">
                 {itemSections.length > 1 ? (
                   <div className="flex flex-wrap gap-2" role="tablist" aria-label="Sections">
                     {itemSections.map((section) => {
@@ -1314,7 +1462,7 @@ export function KioskStepDetailPanel({
                           onClick={() => setItemSectionTabId(section.sectionId)}
                           className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
                             selected
-                              ? "border-slate-900 bg-slate-900 text-white"
+                              ? kioskSelectedChipClassName
                               : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                           }`}
                         >
@@ -1482,6 +1630,8 @@ export function KioskStepDetailPanel({
                 </div>
               </div>
             )}
+              </div>
+            ) : null}
           </section>
 
           <KioskWorkListModal
@@ -1505,11 +1655,13 @@ export function KioskStepDetailPanel({
           />
 
           <div className="flex flex-col gap-3">
-            <KioskCuttingMapEntry
-              sectionId={detail.sectionId}
-              sectionName={detail.sectionName}
-              sectionItems={detail.items ?? []}
-            />
+            {hasCuttingPlan && cuttingPlanFetchSettled ? (
+              <KioskCuttingMapEntry
+                sectionId={detail.sectionId}
+                sectionName={detail.sectionName}
+                sectionItems={detail.items ?? []}
+              />
+            ) : null}
 
             <section
               className="rounded-lg border border-slate-200 bg-slate-50/80"
@@ -1576,6 +1728,8 @@ export function KioskStepDetailPanel({
               ) : null}
             </section>
           </div>
+
+          {!hasOpenIssues ? issuesSection : null}
 
         </div>
       ) : null}

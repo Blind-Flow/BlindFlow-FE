@@ -32,11 +32,12 @@ import type { CategoryResponse } from "@/types/category";
 import type { ClientResponse } from "@/types/client";
 import {
   JOB_LIST_PRIORITY_FILTER_OPTIONS,
-  OFFICE_JOB_STATUS_LABEL,
   formatJobListPriority,
+  formatOfficeJobStatusLabel,
+  getJobListPriorityAccentBarClass,
   getJobListPriorityCellClass,
   getJobListPriorityRowClass,
-  normalizeOfficeJobStatus,
+  getOfficeJobListStatusBadgeClass,
 } from "@/constants/job";
 import {
   OFFICE_JOBS_ARCHIVE_TAB_KEYS,
@@ -57,6 +58,7 @@ import {
   archiveRegisteredMonthQueryParams,
   buildArchiveYearOptions,
   defaultArchiveRegisteredFilter,
+  getSydneyYearMonth,
   type ArchiveRegisteredMonthFilter,
   type ArchiveRegisteredYearFilter,
 } from "@/lib/datetime/sydneyCalendar";
@@ -77,15 +79,11 @@ function activeCategoriesSorted(list: CategoryResponse[]) {
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
-function getArchiveStatusBadgeClass(status: string): string {
-  const normalized = normalizeOfficeJobStatus(status);
-  if (normalized === "shipped") {
-    return "bg-emerald-100 text-emerald-800";
-  }
-  if (normalized === "cancelled") {
-    return "bg-slate-200 text-slate-700";
-  }
-  return "bg-slate-100 text-slate-700";
+function isOfficeJobRowInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest("a, button, input, label, select, textarea, [role='dialog']")
+  );
 }
 
 function OfficeJobsArchivePageContent() {
@@ -168,7 +166,7 @@ function OfficeJobsArchivePageContent() {
       setArchiveFilterYear(year);
       setArchiveFilterMonth((prev) =>
         prev === ARCHIVE_REGISTERED_FILTER_ALL
-          ? defaultArchiveRegisteredFilter().month
+          ? getSydneyYearMonth().month
           : prev
       );
     }
@@ -364,6 +362,14 @@ function OfficeJobsArchivePageContent() {
     setPage(0);
   };
 
+  const handleJobRowClick = (
+    event: React.MouseEvent<HTMLTableRowElement>,
+    jobId: number
+  ) => {
+    if (isOfficeJobRowInteractiveTarget(event.target)) return;
+    router.push(officeJobDetailHref(jobId, archiveNavContext));
+  };
+
   const SortableTh = ({
     field,
     label,
@@ -391,6 +397,16 @@ function OfficeJobsArchivePageContent() {
       </button>
     </th>
   );
+
+  const formatOrderAtDate = (s: string | null | undefined) => {
+    if (!s) return "—";
+    try {
+      const d = new Date(s);
+      return d.toLocaleDateString("en-GB", { dateStyle: "short" });
+    } catch {
+      return s;
+    }
+  };
 
   const formatDateTime = (s: string | null | undefined) => {
     if (!s) return "—";
@@ -795,14 +811,11 @@ function OfficeJobsArchivePageContent() {
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-300 bg-white shadow-sm">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[880px] text-left text-sm">
+            <table className="w-full min-w-[840px] text-left text-sm">
               <thead className="bg-slate-50/80">
-                <tr className="border-b border-slate-300">
-                  <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">
-                    #
-                  </th>
+                <tr className="border-b border-slate-200">
                   <SortableTh field="priority" label="Priority" />
                   <th className="px-4 py-3 font-medium text-slate-700">
                     Status
@@ -825,16 +838,14 @@ function OfficeJobsArchivePageContent() {
                 </tr>
               </thead>
               <tbody>
-                {content.map((job, i) => {
-                  const statusKey = normalizeOfficeJobStatus(job.status);
-                  return (
+                {content.map((job, i) => (
                     <tr
                       key={job.jobId}
-                      className={`border-b border-slate-200 last:border-b-0 hover:bg-slate-50 ${getJobListPriorityRowClass(job.priority)}`}
+                      onClick={(event) => handleJobRowClick(event, job.jobId)}
+                      className={`group cursor-pointer border-b border-l-[3px] border-b-slate-200 last:border-b-0 hover:bg-slate-50/80 ${
+                        i % 2 === 1 ? "bg-slate-50/30" : "bg-white"
+                      } ${getJobListPriorityRowClass(job.priority)} ${getJobListPriorityAccentBarClass(job.priority)}`}
                     >
-                      <td className="w-10 px-2 py-3 text-center text-xs text-slate-500">
-                        {page * PAGE_SIZE + i + 1}
-                      </td>
                       <td className="px-4 py-3">
                         <span className={getJobListPriorityCellClass(job.priority)}>
                           {formatJobListPriority(job.priority)}
@@ -842,36 +853,39 @@ function OfficeJobsArchivePageContent() {
                       </td>
                       <td className="px-4 py-3">
                         <span
-                          className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${getArchiveStatusBadgeClass(job.status)}`}
+                          className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${getOfficeJobListStatusBadgeClass(job.status)}`}
                         >
-                          {statusKey
-                            ? OFFICE_JOB_STATUS_LABEL[statusKey]
-                            : job.status}
+                          {formatOfficeJobStatusLabel(job.status)}
                         </span>
                       </td>
-                      <td className="px-4 py-3 font-medium text-slate-900">
-                        {job.jobNo}
+                      <td className="px-4 py-3">
+                        <Link
+                          href={officeJobDetailHref(job.jobId, archiveNavContext)}
+                          className="font-semibold text-[#0070ba] hover:underline"
+                        >
+                          {job.jobNo}
+                        </Link>
                       </td>
-                      <td className="px-4 py-3 text-slate-600">
+                      <td className="px-4 py-3 text-slate-500">
                         {job.orderNo ?? "—"}
                       </td>
-                      <td className="px-4 py-3 text-slate-600">
+                      <td className="px-4 py-3 font-medium text-slate-800">
                         {job.clientName ?? `#${job.clientId}`}
                       </td>
-                      <td className="px-4 py-3 text-slate-600">
-                        {formatDateTime(job.orderAt)}
+                      <td className="px-4 py-3 text-xs text-slate-500">
+                        {formatOrderAtDate(job.orderAt)}
                       </td>
-                      <td className="px-4 py-3 text-slate-600">
+                      <td className="px-4 py-3 text-xs text-slate-500">
                         {formatDateTime(job.updatedAt ?? job.createdAt)}
                       </td>
-                      <td className="px-4 py-3 text-slate-600">
+                      <td className="px-4 py-3 text-xs text-slate-500">
                         {job.createdByName?.trim() || "—"}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end">
                           <Link
                             href={officeJobDetailHref(job.jobId, archiveNavContext)}
-                            className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0070ba]"
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 opacity-0 transition-opacity hover:bg-slate-100 hover:text-[#0070ba] focus-visible:opacity-100 group-hover:opacity-100"
                             title="View detail"
                           >
                             <ExternalLink className="h-4 w-4" aria-hidden />
@@ -880,8 +894,7 @@ function OfficeJobsArchivePageContent() {
                         </div>
                       </td>
                     </tr>
-                  );
-                })}
+                ))}
               </tbody>
             </table>
           </div>

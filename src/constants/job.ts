@@ -308,6 +308,20 @@ export function getJobListPriorityRowClass(priority: number): string {
 
 
 
+/** Active job list — 행 좌측 accent bar (Super Urgent / Urgent). */
+
+export function getJobListPriorityAccentBarClass(priority: number): string {
+
+  if (isSuperUrgentJobListPriority(priority)) return "border-l-red-500";
+
+  if (isUrgentJobListPriority(priority)) return "border-l-amber-400";
+
+  return "border-l-transparent";
+
+}
+
+
+
 /** Priority 셀 텍스트 스타일 */
 
 export function getJobListPriorityCellClass(priority: number): string {
@@ -373,6 +387,82 @@ export function normalizeOfficeJobStatus(value: unknown): OfficeJobStatusValue |
   }
 
   return null;
+
+}
+
+
+
+/** Active/archive job list — status badge label (unknown values fall back to raw). */
+
+export function formatOfficeJobStatusLabel(status: string): string {
+
+  const key = normalizeOfficeJobStatus(status);
+
+  return key ? OFFICE_JOB_STATUS_LABEL[key] : status;
+
+}
+
+
+
+/** Active job list — status badge Tailwind classes. */
+
+export function getOfficeJobListStatusBadgeClass(status: string): string {
+
+  const key = normalizeOfficeJobStatus(status);
+
+  switch (key) {
+
+    case "pending":
+
+      return "bg-slate-100 text-slate-700";
+
+    case "in_progress":
+
+      return "bg-sky-100 text-sky-800";
+
+    case "remake_in_progress":
+
+      return "bg-violet-100 text-violet-800";
+
+    case "ready_for_review":
+
+      return "bg-amber-100 text-amber-900";
+
+    case "hold":
+
+      return "bg-orange-100 text-orange-900";
+
+    case "ready_for_pickup":
+
+      return "bg-purple-100 text-purple-800";
+
+    case "ready_for_invoice":
+
+      return "bg-fuchsia-100 text-fuchsia-900";
+
+    case "invoiced":
+
+      return "bg-teal-100 text-teal-900";
+
+    case "pickup_scheduled":
+
+    case "in_transit":
+
+      return "bg-indigo-100 text-indigo-900";
+
+    case "shipped":
+
+      return "bg-emerald-100 text-emerald-800";
+
+    case "cancelled":
+
+      return "bg-slate-200 text-slate-700";
+
+    default:
+
+      return "bg-slate-100 text-slate-700";
+
+  }
 
 }
 

@@ -27,6 +27,8 @@ export type OfficeJobPickupSchedulePanelProps = {
   onMutation: (options?: { jobLeftQueue?: boolean }) => void;
   initialPickupRequestId?: number | null;
   onInitialRequestHandled?: () => void;
+  /** Master office — CONFIRM/REJECT, phone-confirm, edit schedule */
+  canMutatePickupSchedule?: boolean;
 };
 
 function statusBadgeClass(status: string): string {
@@ -116,6 +118,7 @@ export function OfficeJobPickupSchedulePanel({
   onMutation,
   initialPickupRequestId,
   onInitialRequestHandled,
+  canMutatePickupSchedule = false,
 }: OfficeJobPickupSchedulePanelProps) {
   const {
     proposed,
@@ -145,9 +148,9 @@ export function OfficeJobPickupSchedulePanel({
     initialRequestHandledRef.current = initialPickupRequestId;
     onInitialRequestHandled?.();
 
-    if (row.status === "PROPOSED") {
+    if (row.status === "PROPOSED" && canMutatePickupSchedule) {
       setReviewRow(row);
-    } else if (row.status === "OFFICE_CONFIRMED") {
+    } else if (row.status === "OFFICE_CONFIRMED" && canMutatePickupSchedule) {
       setScheduleRow(row);
     }
   }, [
@@ -156,6 +159,7 @@ export function OfficeJobPickupSchedulePanel({
     proposed,
     history,
     onInitialRequestHandled,
+    canMutatePickupSchedule,
   ]);
 
   useEffect(() => {
@@ -254,14 +258,18 @@ export function OfficeJobPickupSchedulePanel({
                     <RequestCard
                       key={row.requestId}
                       row={row}
-                      onReview={() => setReviewRow(row)}
+                      onReview={
+                        canMutatePickupSchedule
+                          ? () => setReviewRow(row)
+                          : undefined
+                      }
                     />
                   ))}
                 </div>
               )}
             </section>
 
-            {!hasPendingProposed ? (
+            {!hasPendingProposed && canMutatePickupSchedule ? (
               <section className="mt-6 space-y-3">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                   Phone confirmation
@@ -292,7 +300,11 @@ export function OfficeJobPickupSchedulePanel({
                     <RequestCard
                       key={row.requestId}
                       row={row}
-                      onEditSchedule={() => setScheduleRow(row)}
+                      onEditSchedule={
+                        canMutatePickupSchedule
+                          ? () => setScheduleRow(row)
+                          : undefined
+                      }
                     />
                   ))}
                 </div>
@@ -312,29 +324,33 @@ export function OfficeJobPickupSchedulePanel({
         </aside>
       </div>
 
-      <OfficePickupRequestReviewModal
-        row={reviewRow}
-        open={reviewRow != null}
-        onClose={() => setReviewRow(null)}
-        onSuccess={() => {
-          handlePanelMutation({ jobLeftQueue: true });
-        }}
-        onOptimisticLockConflict={() => {
-          handlePanelMutation();
-        }}
-      />
+      {canMutatePickupSchedule ? (
+        <>
+          <OfficePickupRequestReviewModal
+            row={reviewRow}
+            open={reviewRow != null}
+            onClose={() => setReviewRow(null)}
+            onSuccess={() => {
+              handlePanelMutation({ jobLeftQueue: true });
+            }}
+            onOptimisticLockConflict={() => {
+              handlePanelMutation();
+            }}
+          />
 
-      <OfficePickupConfirmedScheduleModal
-        row={scheduleRow}
-        open={scheduleRow != null}
-        onClose={() => setScheduleRow(null)}
-        onSuccess={() => {
-          handlePanelMutation();
-        }}
-        onOptimisticLockConflict={() => {
-          handlePanelMutation();
-        }}
-      />
+          <OfficePickupConfirmedScheduleModal
+            row={scheduleRow}
+            open={scheduleRow != null}
+            onClose={() => setScheduleRow(null)}
+            onSuccess={() => {
+              handlePanelMutation();
+            }}
+            onOptimisticLockConflict={() => {
+              handlePanelMutation();
+            }}
+          />
+        </>
+      ) : null}
     </>
   );
 }

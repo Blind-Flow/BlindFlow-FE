@@ -42,7 +42,12 @@ export function KioskAppShell({ children }: { children: React.ReactNode }) {
   }
 
   if (!isClockedIn) {
-    return <KioskClockInScreen />;
+    return (
+      <>
+        <KioskMenuBar />
+        <KioskClockInScreen />
+      </>
+    );
   }
 
   return (

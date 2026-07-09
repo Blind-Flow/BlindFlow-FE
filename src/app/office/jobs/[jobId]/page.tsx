@@ -73,6 +73,7 @@ import {
   resolveOfficeJobBackHref,
   resolveOfficeJobBackLabel,
 } from "@/lib/office/officeJobBackHref";
+import { formatOrderDateDisplay } from "@/lib/office/orderAtField";
 
 type JobDetailView =
   | "section"
@@ -631,8 +632,8 @@ export default function JobDetailPage() {
                 <OrderInfoSubsection title="Schedule">
                   <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
                     <div className="flex flex-col gap-0.5 sm:col-span-2">
-                      <p className="text-xs text-slate-600">Order date & time</p>
-                      {readOnlyBox(formatDisplayDateTime(job.orderAt ?? null))}
+                      <p className="text-xs text-slate-600">Order date</p>
+                      {readOnlyBox(formatOrderDateDisplay(job.orderAt))}
                     </div>
                     <div className="flex flex-col gap-0.5 sm:col-span-2">
                       <p className="text-xs text-slate-600">Created</p>

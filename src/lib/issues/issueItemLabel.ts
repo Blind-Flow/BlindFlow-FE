@@ -18,7 +18,7 @@ export function formatIssueItemLabel(
   displayIndex: number | null | undefined,
   options?: { removed?: boolean }
 ): string | null {
-  if (options?.removed) return "Item (removed)";
+  if (options?.removed) return "(removed)";
   if (
     displayIndex == null ||
     !Number.isFinite(displayIndex) ||
@@ -26,7 +26,7 @@ export function formatIssueItemLabel(
   ) {
     return null;
   }
-  return `Item ${displayIndex}`;
+  return String(displayIndex);
 }
 
 /** Resolve label from items already loaded on the page. */
@@ -48,7 +48,7 @@ export function formatIssueItemIdsListLabel(
 ): string | null {
   if (itemIds == null || itemIds.length === 0) return null;
   const sorted = [...itemIds].sort((a, b) => a - b);
-  if (sorted.length === 1) return `Item #${sorted[0]}`;
+  if (sorted.length === 1) return `#${sorted[0]}`;
   return sorted.map((id) => `#${id}`).join(", ");
 }
 
@@ -73,5 +73,5 @@ export function formatIssueItemLabelsFromSnapshots(
 ): string | null {
   if (items.length === 0) return null;
   const sorted = [...items].sort((a, b) => a.itemOrdinal - b.itemOrdinal);
-  return sorted.map((i) => `Item ${i.itemOrdinal}`).join(", ");
+  return sorted.map((i) => String(i.itemOrdinal)).join(", ");
 }

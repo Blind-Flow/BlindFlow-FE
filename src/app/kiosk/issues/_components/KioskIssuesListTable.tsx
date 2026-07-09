@@ -8,20 +8,6 @@ import { IssueWorkstationsCell } from "@/components/issues/IssueWorkstationsCell
 import { formatKioskIssueStepScopeLabel } from "@/lib/kiosk/kioskStepIssues";
 import type { KioskIssueListItemResponse } from "@/types/kioskIssue";
 
-function formatDateTime(iso: string) {
-  try {
-    return new Date(iso).toLocaleString(undefined, {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return iso;
-  }
-}
-
 export function KioskIssuesListTable({
   items,
 }: {
@@ -37,7 +23,7 @@ export function KioskIssuesListTable({
 
   return (
     <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-      <table className="w-full min-w-[760px] text-left text-base md:text-lg">
+      <table className="w-full min-w-[680px] text-left text-base md:text-lg">
         <thead className="border-b border-slate-200 bg-slate-50 text-sm font-semibold uppercase tracking-wide text-slate-600 md:text-base">
           <tr>
             <th className="px-4 py-3 md:px-5">Title</th>
@@ -47,7 +33,6 @@ export function KioskIssuesListTable({
             <th className="px-4 py-3 md:px-5">Workstations</th>
             <th className="px-4 py-3 md:px-5">Status</th>
             <th className="px-4 py-3 md:px-5">Priority</th>
-            <th className="px-4 py-3 md:px-5">Updated</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
@@ -79,7 +64,10 @@ export function KioskIssuesListTable({
                 {formatKioskIssueStepScopeLabel(row.stepId, row.stepName)}
               </td>
               <td className="max-w-[140px] truncate px-4 py-3 md:px-5">
-                <IssueItemsListCell itemIds={row.itemIds ?? []} />
+                <IssueItemsListCell
+                  itemIds={row.itemIds ?? []}
+                  items={row.items ?? []}
+                />
               </td>
               <td className="max-w-[180px] truncate px-4 py-3 md:px-5">
                 <IssueWorkstationsCell workstations={row.workstations} />
@@ -89,9 +77,6 @@ export function KioskIssuesListTable({
               </td>
               <td className="px-4 py-3 md:px-5">
                 <IssuePriorityBadge priority={row.priority} />
-              </td>
-              <td className="whitespace-nowrap px-4 py-3 text-slate-600 md:px-5">
-                {formatDateTime(row.updatedAt)}
               </td>
             </tr>
           ))}

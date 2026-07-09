@@ -1,7 +1,8 @@
 import {
   formatIsoLocalDate,
-  formatIsoLocalDateTime,
+  formatIsoLocalDateTimeOrDate,
   formatIsoLocalTimeRange,
+  hasMeaningfulIsoLocalTimeRange,
   pickupConfirmedDiffersFromScheduled,
 } from "@/lib/datetime/formatIsoLocal";
 
@@ -29,14 +30,18 @@ export function resolvePickupScheduleDisplay(
       input.confirmedTimeStart,
       input.confirmedTimeEnd
     );
+    const showTime = hasMeaningfulIsoLocalTimeRange(
+      input.confirmedTimeStart,
+      input.confirmedTimeEnd
+    );
     const primary =
-      dateLabel && timeRange
+      dateLabel && showTime && timeRange
         ? `${dateLabel}, ${timeRange}`
-        : dateLabel || timeRange || "—";
+        : dateLabel || (showTime ? timeRange : "") || "—";
 
     let secondary: string | null = null;
     if (pickupConfirmedDiffersFromScheduled(input)) {
-      secondary = `Scheduled: ${formatIsoLocalDateTime(input.scheduledAt)}`;
+      secondary = `Scheduled: ${formatIsoLocalDateTimeOrDate(input.scheduledAt)}`;
     }
 
     return { primary, secondary, isConfirmed: true };
@@ -45,7 +50,7 @@ export function resolvePickupScheduleDisplay(
   const scheduled = input.scheduledAt?.trim();
   if (scheduled) {
     return {
-      primary: formatIsoLocalDateTime(scheduled),
+      primary: formatIsoLocalDateTimeOrDate(scheduled),
       secondary: null,
       isConfirmed: false,
     };

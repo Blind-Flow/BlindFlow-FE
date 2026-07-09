@@ -299,7 +299,7 @@ export function OfficePickupHandoffModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 py-8">
       <div
-        className="relative flex max-h-[min(90vh,900px)] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-xl"
+        className="relative flex max-h-[min(90vh,900px)] w-full max-w-6xl flex-col overflow-hidden rounded-xl bg-white shadow-xl"
         role="dialog"
         aria-labelledby="pickup-docket-modal-title"
       >

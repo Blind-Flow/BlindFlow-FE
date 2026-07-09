@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { getKioskIssues } from "@/lib/api/kioskIssues";
+import { kioskPrimaryButtonClassName } from "@/app/kiosk/_constants/kioskTheme";
 import { KioskPageHeader } from "@/app/kiosk/_components/KioskPageHeader";
 import {
   KIOSK_CLIENT_CODE_NO_CREDENTIALS,
@@ -112,7 +113,7 @@ export function KioskIssuesPanel() {
         </p>
         <Link
           href="/kiosk/setup"
-          className="inline-flex min-h-14 items-center justify-center rounded-lg bg-slate-900 px-8 text-lg font-semibold text-white hover:bg-slate-800"
+          className={`${kioskPrimaryButtonClassName} min-h-14 px-8 text-lg`}
         >
           Open kiosk setup
         </Link>

@@ -10,7 +10,7 @@ import {
   type KioskIssueCreateFormValues,
 } from "@/components/issues/KioskIssueCreateForm";
 import { getKioskIssues, postKioskIssue } from "@/lib/api/kioskIssues";
-import { formatIssueItemLabelsFromItems } from "@/lib/issues/issueItemLabel";
+import { formatIssueItemLabelsFromSnapshots } from "@/lib/issues/issueItemLabel";
 import {
   filterKioskStepVisibleIssues,
   formatKioskIssueStepScopeLabel,
@@ -22,19 +22,6 @@ import type { KioskIssueListItemResponse } from "@/types/kioskIssue";
 import { KioskOpenIssueBadge } from "@/app/kiosk/_components/KioskOpenIssueBadge";
 
 const ISSUES_PAGE_SIZE = 100;
-
-function formatIssueUpdated(iso: string) {
-  try {
-    return new Date(iso).toLocaleString(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return iso;
-  }
-}
 
 export function KioskStepIssuesSection({
   jobId,
@@ -228,9 +215,8 @@ export function KioskStepIssuesSection({
       ) : issues.length === 0 && !showCreate ? null : issues.length > 0 ? (
         <ul className="mt-4 divide-y divide-slate-100 rounded-lg border border-slate-200">
           {issues.map((issue) => {
-            const itemLabel = formatIssueItemLabelsFromItems(
-              issue.itemIds ?? [],
-              items
+            const itemLabel = formatIssueItemLabelsFromSnapshots(
+              issue.items ?? []
             );
             return (
               <li
@@ -247,8 +233,6 @@ export function KioskStepIssuesSection({
                   <p className="mt-1 text-sm text-slate-600 md:text-base">
                     {formatKioskIssueStepScopeLabel(issue.stepId, issue.stepName)}
                     {itemLabel ? ` · ${itemLabel}` : ""}
-                    {" · "}
-                    Updated {formatIssueUpdated(issue.updatedAt)}
                   </p>
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-2">

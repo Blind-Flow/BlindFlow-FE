@@ -27,6 +27,7 @@ import {
   X,
   Check,
   Mail,
+  SlidersHorizontal,
 } from "lucide-react";
 import {
   BtnBold,
@@ -86,8 +87,11 @@ import {
   OFFICE_JOB_STATUS_LABEL,
   JOB_LIST_PRIORITY_FILTER_OPTIONS,
   formatJobListPriority,
+  formatOfficeJobStatusLabel,
+  getJobListPriorityAccentBarClass,
   getJobListPriorityCellClass,
   getJobListPriorityRowClass,
+  getOfficeJobListStatusBadgeClass,
   normalizeOfficeJobStatus,
 } from "@/constants/job";
 import {
@@ -120,6 +124,7 @@ import {
 } from "@/lib/office/officePickupQueueHref";
 import { OpenIssueBadge } from "@/components/issues/OpenIssueBadge";
 import { OfficePickupBulkReviewModal } from "@/app/office/pickup-requests/_components/OfficePickupBulkReviewModal";
+import { useOfficeMe } from "@/lib/me/useOfficeMe";
 import {
   officePickupBulkSnapshotFromJobSummary,
   type OfficePickupBulkReviewItemSnapshot,
@@ -188,14 +193,17 @@ const ALL_ACTIVE_STATUS_OPTIONS = OFFICE_JOBS_ACTIVE_STATUSES.map((status) => ({
   label: OFFICE_JOB_STATUS_LABEL[status],
 }));
 
-function getOfficeJobStatusBadgeClass(_status: string): string {
-  return "bg-slate-100 text-slate-700";
-}
-
 function activeCategoriesSorted(list: CategoryResponse[]) {
   return list
     .filter((c) => c.isActive)
     .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+function isOfficeJobRowInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest("a, button, input, label, select, textarea, [role='dialog']")
+  );
 }
 
 function jobToPickupPanelJob(job: JobSummaryResponse): OfficeJobPickupSchedulePanelJob {
@@ -242,6 +250,7 @@ function OfficeJobsListPageContent() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { openManageCategories } = useOfficeCategoryModal();
+  const { canMutatePickupSchedule } = useOfficeMe();
   const [page, setPage] = useState(0);
   const [manualSort, setManualSort] = useState<{
     sortBy: OfficeJobListSortBy;
@@ -263,6 +272,8 @@ function OfficeJobsListPageContent() {
   const [clientSearchLoading, setClientSearchLoading] = useState(false);
   const clientFilterRef = useRef<HTMLDivElement>(null);
   const clientSearchInputRef = useRef<HTMLInputElement>(null);
+  const filtersPanelRef = useRef<HTMLDivElement>(null);
+  const [filtersPanelOpen, setFiltersPanelOpen] = useState(false);
   const [keyword, setKeyword] = useState("");
   const [appliedKeyword, setAppliedKeyword] = useState("");
   const [data, setData] = useState<{
@@ -467,6 +478,48 @@ function OfficeJobsListPageContent() {
     document.addEventListener("mousedown", handle);
     return () => document.removeEventListener("mousedown", handle);
   }, []);
+
+  useEffect(() => {
+    if (!filtersPanelOpen) return;
+    const handle = (e: MouseEvent) => {
+      if (
+        filtersPanelRef.current &&
+        !filtersPanelRef.current.contains(e.target as Node)
+      ) {
+        setFiltersPanelOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFiltersPanelOpen(false);
+    };
+    document.addEventListener("mousedown", handle);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handle);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [filtersPanelOpen]);
+
+  useEffect(() => {
+    if (!filtersPanelOpen) {
+      setClientSearchOpen(false);
+      setClientSearchQuery("");
+    }
+  }, [filtersPanelOpen]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setAppliedKeyword(keyword);
+    }, 320);
+    return () => window.clearTimeout(t);
+  }, [keyword]);
+
+  const prevAppliedKeywordRef = useRef(appliedKeyword);
+  useEffect(() => {
+    if (prevAppliedKeywordRef.current === appliedKeyword) return;
+    prevAppliedKeywordRef.current = appliedKeyword;
+    setPage(0);
+  }, [appliedKeyword]);
 
   useEffect(() => {
     if (!clientSearchOpen) return;
@@ -1450,9 +1503,120 @@ function OfficeJobsListPageContent() {
     setPage(0);
   };
 
-  const applyFilters = () => {
+  const activePanelFilterCount = useMemo(() => {
+    let count = 0;
+    if (priorityFilter) count += 1;
+    if (isAllActiveQueue && statusFilter) count += 1;
+    if (listClientFilter) count += 1;
+    if (categoryFilter) count += 1;
+    return count;
+  }, [
+    priorityFilter,
+    isAllActiveQueue,
+    statusFilter,
+    listClientFilter,
+    categoryFilter,
+  ]);
+
+  const activeFilterChips = useMemo(() => {
+    const chips: { key: string; label: string; onRemove: () => void }[] = [];
+    if (priorityFilter) {
+      const label =
+        PRIORITY_OPTIONS.find((o) => o.value === priorityFilter)?.label ??
+        priorityFilter;
+      chips.push({
+        key: "priority",
+        label: `Priority: ${label}`,
+        onRemove: () => {
+          setPriorityFilter("");
+          setPage(0);
+        },
+      });
+    }
+    if (isAllActiveQueue && statusFilter) {
+      const statusKey = normalizeOfficeJobStatus(statusFilter);
+      chips.push({
+        key: "status",
+        label: `Status: ${
+          statusKey ? OFFICE_JOB_STATUS_LABEL[statusKey] : statusFilter
+        }`,
+        onRemove: () => {
+          setStatusFilter("");
+          setPage(0);
+        },
+      });
+    }
+    if (listClientFilter) {
+      chips.push({
+        key: "client",
+        label: `Client: ${listClientFilter.code} — ${listClientFilter.name}`,
+        onRemove: () => {
+          setListClientFilter(null);
+          setClientSearchQuery("");
+          setClientSearchOpen(false);
+          setPage(0);
+        },
+      });
+    }
+    if (categoryFilter) {
+      const categoryName =
+        categoryOptions.find((c) => c.code === categoryFilter)?.name ??
+        categoryFilter;
+      chips.push({
+        key: "category",
+        label: `Category: ${categoryName}`,
+        onRemove: () => {
+          setCategoryFilter("");
+          setPage(0);
+        },
+      });
+    }
+    const trimmedKeyword = appliedKeyword.trim();
+    if (trimmedKeyword) {
+      chips.push({
+        key: "keyword",
+        label: `Keyword: "${trimmedKeyword}"`,
+        onRemove: () => {
+          setKeyword("");
+          setAppliedKeyword("");
+          setPage(0);
+        },
+      });
+    }
+    return chips;
+  }, [
+    priorityFilter,
+    isAllActiveQueue,
+    statusFilter,
+    listClientFilter,
+    categoryFilter,
+    categoryOptions,
+    appliedKeyword,
+  ]);
+
+  const clearAllListFilters = () => {
+    setPriorityFilter("");
+    setStatusFilter("");
+    setListClientFilter(null);
+    setCategoryFilter("");
+    setKeyword("");
+    setAppliedKeyword("");
+    setClientSearchQuery("");
+    setClientSearchOpen(false);
+    setPage(0);
+  };
+
+  const applyKeywordImmediately = () => {
     setAppliedKeyword(keyword);
     setPage(0);
+  };
+
+  const handleJobRowClick = (
+    event: React.MouseEvent<HTMLTableRowElement>,
+    jobId: number
+  ) => {
+    if (isOfficeJobRowInteractiveTarget(event.target)) return;
+    router.push(`/office/jobs/${jobId}`);
   };
 
   const SortableTh = ({
@@ -1542,41 +1706,341 @@ function OfficeJobsListPageContent() {
         </Link>
       </div>
 
-      <div className="mb-4 flex flex-wrap items-center justify-end gap-3">
-        <div
-          role="tablist"
-          aria-label="Jobs queue tabs"
-          className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-1"
-        >
-          {OFFICE_JOBS_QUEUE_KEYS.map((queueKey) => {
-            const isActive = queueKey === activeQueue;
-            const count =
-              jobsSummary != null
-                ? officeJobsSummaryCountForQueue(jobsSummary, queueKey)
-                : null;
-            const countLabel =
-              queueCountsLoading && count == null
-                ? "..."
-                : count == null
-                  ? "-"
-                  : String(count);
-            return (
-              <button
-                key={queueKey}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => selectQueue(queueKey)}
-                className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                  isActive
-                    ? "bg-[#0070ba] text-white"
-                    : "text-slate-700 hover:bg-slate-100"
-                }`}
-              >
-                {OFFICE_JOBS_QUEUE_LABEL_BY_KEY[queueKey]} ({countLabel})
-              </button>
-            );
-          })}
+      <div className="relative z-20 mb-4 flex justify-end">
+        <div className="w-fit max-w-full">
+          <div className="overflow-x-auto">
+            <div
+              role="tablist"
+              aria-label="Jobs queue tabs"
+              className="inline-flex w-max flex-nowrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-1"
+            >
+            {OFFICE_JOBS_QUEUE_KEYS.map((queueKey) => {
+              const isActive = queueKey === activeQueue;
+              const count =
+                jobsSummary != null
+                  ? officeJobsSummaryCountForQueue(jobsSummary, queueKey)
+                  : null;
+              const countLabel =
+                queueCountsLoading && count == null
+                  ? "..."
+                  : count == null
+                    ? "-"
+                    : String(count);
+              return (
+                <button
+                  key={queueKey}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => selectQueue(queueKey)}
+                  className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                    isActive
+                      ? "bg-[#0070ba] text-white"
+                      : "text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  {OFFICE_JOBS_QUEUE_LABEL_BY_KEY[queueKey]} ({countLabel})
+                </button>
+              );
+            })}
+            </div>
+          </div>
+
+          {!isHandoffQueue ? (
+            <div className="mt-1 w-full">
+              <div className="flex items-stretch gap-1.5 rounded-lg border border-slate-200 bg-white p-1.5">
+                <div className="relative min-w-0 flex-1">
+                  <Search
+                    className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    aria-hidden
+                  />
+                  <input
+                    id="filter-keyword"
+                    type="search"
+                    placeholder="Job no. or remarks…"
+                    value={keyword}
+                    onChange={(e) => setKeyword(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && applyKeywordImmediately()}
+                    className="w-full rounded-md border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+                    aria-label="Search by job number or remarks"
+                  />
+                </div>
+                <div ref={filtersPanelRef} className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setFiltersPanelOpen((open) => !open)}
+                    aria-expanded={filtersPanelOpen}
+                    aria-haspopup="dialog"
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-[#0070ba] focus:ring-offset-1 ${
+                      filtersPanelOpen || activePanelFilterCount > 0
+                        ? "border-[#0070ba]/40 bg-sky-50 text-[#0070ba]"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden />
+                    Filters
+                    {activePanelFilterCount > 0 ? (
+                      <span className="inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-[#0070ba] px-1.5 text-xs font-semibold text-white">
+                        {activePanelFilterCount}
+                      </span>
+                    ) : null}
+                    <ChevronDown
+                      className={`h-4 w-4 shrink-0 transition-transform ${filtersPanelOpen ? "rotate-180" : ""}`}
+                      aria-hidden
+                    />
+                  </button>
+                  {filtersPanelOpen ? (
+                    <div
+                      role="dialog"
+                      aria-label="Job list filters"
+                      className="absolute right-0 top-full z-[100] mt-1 w-72 rounded-lg border border-slate-200 bg-white p-4 shadow-lg"
+                    >
+                      <div className="space-y-3">
+                        <div>
+                          <label
+                            htmlFor="filter-priority"
+                            className="mb-1 block text-xs font-medium text-slate-600"
+                          >
+                            Priority
+                          </label>
+                          <select
+                            id="filter-priority"
+                            value={priorityFilter}
+                            onChange={(e) => {
+                              setPriorityFilter(e.target.value);
+                              setPage(0);
+                            }}
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+                          >
+                            <option value="">All priorities</option>
+                            {PRIORITY_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        {isAllActiveQueue ? (
+                          <div>
+                            <label
+                              htmlFor="filter-status"
+                              className="mb-1 block text-xs font-medium text-slate-600"
+                            >
+                              Status
+                            </label>
+                            <select
+                              id="filter-status"
+                              value={statusFilter}
+                              onChange={(e) => {
+                                setStatusFilter(e.target.value);
+                                setPage(0);
+                              }}
+                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+                            >
+                              <option value="">All statuses</option>
+                              {ALL_ACTIVE_STATUS_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ) : null}
+                        <div>
+                          <span className="mb-1 block text-xs font-medium text-slate-600">
+                            Client
+                          </span>
+                          <div ref={clientFilterRef} className="relative">
+                            <div className="flex w-full items-center rounded-md border border-slate-300 bg-white focus-within:border-[#0070ba] focus-within:ring-1 focus-within:ring-[#0070ba]">
+                              <button
+                                type="button"
+                                id="filter-client"
+                                aria-expanded={clientSearchOpen}
+                                aria-haspopup="listbox"
+                                aria-label="Client filter"
+                                onClick={() => setClientSearchOpen((o) => !o)}
+                                className={`min-w-0 flex-1 truncate px-2.5 py-2 text-left text-sm ${
+                                  listClientFilter
+                                    ? "font-medium text-slate-900"
+                                    : "text-slate-400"
+                                }`}
+                              >
+                                {listClientFilter
+                                  ? `${listClientFilter.code} — ${listClientFilter.name}`
+                                  : "All clients"}
+                              </button>
+                              {listClientFilter ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setListClientFilter(null);
+                                    setClientSearchQuery("");
+                                    setClientSearchOpen(false);
+                                    setPage(0);
+                                  }}
+                                  className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                                  aria-label="Clear client filter"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                onClick={() => setClientSearchOpen((o) => !o)}
+                                className="shrink-0 px-2 py-2 text-slate-500"
+                                aria-label="Toggle client search"
+                              >
+                                <ChevronDown
+                                  className={`h-4 w-4 transition-transform ${clientSearchOpen ? "rotate-180" : ""}`}
+                                  aria-hidden
+                                />
+                              </button>
+                            </div>
+                            {clientSearchOpen ? (
+                              <div className="absolute left-0 right-0 top-full z-[110] mt-1 overflow-hidden rounded-lg border border-slate-300 bg-white shadow-lg">
+                                <div className="border-b border-slate-100 p-1.5">
+                                  <input
+                                    ref={clientSearchInputRef}
+                                    type="search"
+                                    value={clientSearchQuery}
+                                    onChange={(e) =>
+                                      setClientSearchQuery(e.target.value)
+                                    }
+                                    placeholder="Search by code or name…"
+                                    autoComplete="off"
+                                    aria-controls="job-list-client-results"
+                                    className="w-full rounded-md border border-slate-200 px-2 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+                                  />
+                                </div>
+                                <ul
+                                  id="job-list-client-results"
+                                  role="listbox"
+                                  aria-label="Clients"
+                                  className="max-h-48 overflow-y-auto py-1"
+                                >
+                                  {clientSearchLoading ? (
+                                    <li className="flex items-center justify-center gap-2 px-3 py-4 text-sm text-slate-500">
+                                      <Loader2
+                                        className="h-4 w-4 animate-spin"
+                                        aria-hidden
+                                      />
+                                      Searching…
+                                    </li>
+                                  ) : clientSearchResults.length === 0 ? (
+                                    <li className="px-3 py-3 text-sm text-slate-500">
+                                      No clients match. Try another search.
+                                    </li>
+                                  ) : (
+                                    clientSearchResults.map((c) => (
+                                      <li key={c.clientId} role="presentation">
+                                        <button
+                                          type="button"
+                                          role="option"
+                                          onMouseDown={(e) => e.preventDefault()}
+                                          onClick={() => {
+                                            setListClientFilter({
+                                              clientId: c.clientId,
+                                              code: c.code,
+                                              name: c.name,
+                                            });
+                                            setClientSearchQuery("");
+                                            setClientSearchOpen(false);
+                                            setPage(0);
+                                          }}
+                                          className="flex w-full px-3 py-2 text-left text-sm hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
+                                        >
+                                          <span className="font-medium text-slate-900">
+                                            {c.code}
+                                          </span>
+                                          <span className="ml-2 truncate text-slate-600">
+                                            {c.name}
+                                          </span>
+                                        </button>
+                                      </li>
+                                    ))
+                                  )}
+                                </ul>
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="filter-category"
+                            className="mb-1 block text-xs font-medium text-slate-600"
+                          >
+                            Category
+                          </label>
+                          <select
+                            id="filter-category"
+                            value={categoryFilter}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              if (v === "__manage__") {
+                                openManageCategories((list) => {
+                                  const active = activeCategoriesSorted(list);
+                                  setCategoryOptions(active);
+                                  setCategoryFilter((prev) => {
+                                    if (
+                                      prev &&
+                                      !active.some((c) => c.code === prev)
+                                    ) {
+                                      setPage(0);
+                                      return "";
+                                    }
+                                    return prev;
+                                  });
+                                });
+                                return;
+                              }
+                              setCategoryFilter(v);
+                              setPage(0);
+                            }}
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+                          >
+                            <option value="">All categories</option>
+                            {categoryOptions.map((c) => (
+                              <option key={c.categoryId} value={c.code}>
+                                {c.name}
+                              </option>
+                            ))}
+                            <option value="__manage__">Manage categories…</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+              {activeFilterChips.length > 0 ? (
+                <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5">
+                  {activeFilterChips.map((chip) => (
+                    <span
+                      key={chip.key}
+                      className="inline-flex max-w-full items-center gap-1 rounded-full border border-slate-200 bg-slate-50 py-0.5 pl-2.5 pr-1 text-xs text-slate-700"
+                    >
+                      <span className="truncate">{chip.label}</span>
+                      <button
+                        type="button"
+                        onClick={chip.onRemove}
+                        className="shrink-0 rounded-full p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-800"
+                        aria-label={`Remove ${chip.label}`}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={clearAllListFilters}
+                    className="text-xs font-medium text-[#0070ba] hover:underline"
+                  >
+                    Clear all
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -1587,231 +2051,6 @@ function OfficeJobsListPageContent() {
         />
       ) : (
         <>
-      {/* Filters — Priority → Status(All) → Client → Category */}
-      <div className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
-        <div className="min-w-[140px]">
-          <label
-            htmlFor="filter-priority"
-            className="mb-1 block text-xs font-medium text-slate-600"
-          >
-            Priority
-          </label>
-          <select
-            id="filter-priority"
-            value={priorityFilter}
-            onChange={(e) => {
-              setPriorityFilter(e.target.value);
-              setPage(0);
-            }}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-          >
-            <option value="">All</option>
-            {PRIORITY_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        {isAllActiveQueue ? (
-          <div className="min-w-[150px]">
-            <label
-              htmlFor="filter-status"
-              className="mb-1 block text-xs font-medium text-slate-600"
-            >
-              Status
-            </label>
-            <select
-              id="filter-status"
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value);
-                setPage(0);
-              }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-            >
-              <option value="">All statuses</option>
-              {ALL_ACTIVE_STATUS_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        ) : null}
-        <div
-          ref={clientFilterRef}
-          className="relative min-w-[220px] max-w-[min(100%,280px)]"
-        >
-          <span className="mb-1 block text-xs font-medium text-slate-600">
-            Client
-          </span>
-          <div className="flex items-stretch gap-2">
-            <button
-              type="button"
-              id="filter-client"
-              aria-expanded={clientSearchOpen}
-              aria-haspopup="listbox"
-              onClick={() => setClientSearchOpen((o) => !o)}
-              className="flex min-h-[38px] flex-1 items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-            >
-              <span
-                className={
-                  listClientFilter ? "truncate font-medium" : "text-slate-400"
-                }
-              >
-                {listClientFilter
-                  ? `${listClientFilter.code} — ${listClientFilter.name}`
-                  : "All clients"}
-              </span>
-              <ChevronDown
-                className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${clientSearchOpen ? "rotate-180" : ""}`}
-                aria-hidden
-              />
-            </button>
-            {listClientFilter ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setListClientFilter(null);
-                  setClientSearchQuery("");
-                  setClientSearchOpen(false);
-                  setPage(0);
-                }}
-                className="inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white px-2 text-slate-500 hover:bg-slate-50 hover:text-slate-700"
-                aria-label="Clear client filter"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            ) : null}
-          </div>
-          {clientSearchOpen && (
-            <div className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden rounded-lg border border-slate-300 bg-white shadow-lg">
-              <div className="border-b border-slate-100 p-1.5">
-                <input
-                  ref={clientSearchInputRef}
-                  type="search"
-                  value={clientSearchQuery}
-                  onChange={(e) => setClientSearchQuery(e.target.value)}
-                  placeholder="Search by code or name…"
-                  autoComplete="off"
-                  aria-controls="job-list-client-results"
-                  className="w-full rounded-md border border-slate-200 px-2 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-                />
-              </div>
-              <ul
-                id="job-list-client-results"
-                role="listbox"
-                aria-label="Clients"
-                className="max-h-48 overflow-y-auto py-1"
-              >
-                {clientSearchLoading ? (
-                  <li className="flex items-center justify-center gap-2 px-3 py-4 text-sm text-slate-500">
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                    Searching…
-                  </li>
-                ) : clientSearchResults.length === 0 ? (
-                  <li className="px-3 py-3 text-sm text-slate-500">
-                    No clients match. Try another search.
-                  </li>
-                ) : (
-                  clientSearchResults.map((c) => (
-                    <li key={c.clientId} role="presentation">
-                      <button
-                        type="button"
-                        role="option"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => {
-                          setListClientFilter({
-                            clientId: c.clientId,
-                            code: c.code,
-                            name: c.name,
-                          });
-                          setClientSearchQuery("");
-                          setClientSearchOpen(false);
-                          setPage(0);
-                        }}
-                        className="flex w-full px-3 py-2 text-left text-sm hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
-                      >
-                        <span className="font-medium text-slate-900">{c.code}</span>
-                        <span className="ml-2 truncate text-slate-600">{c.name}</span>
-                      </button>
-                    </li>
-                  ))
-                )}
-              </ul>
-            </div>
-          )}
-        </div>
-        <div className="min-w-[160px]">
-          <label
-            htmlFor="filter-category"
-            className="mb-1 block text-xs font-medium text-slate-600"
-          >
-            Category
-          </label>
-          <select
-            id="filter-category"
-            value={categoryFilter}
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v === "__manage__") {
-                openManageCategories((list) => {
-                  const active = activeCategoriesSorted(list);
-                  setCategoryOptions(active);
-                  setCategoryFilter((prev) => {
-                    if (prev && !active.some((c) => c.code === prev)) {
-                      setPage(0);
-                      return "";
-                    }
-                    return prev;
-                  });
-                });
-                return;
-              }
-              setCategoryFilter(v);
-              setPage(0);
-            }}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-          >
-            <option value="">All categories</option>
-            {categoryOptions.map((c) => (
-              <option key={c.categoryId} value={c.code}>
-                {c.name}
-              </option>
-            ))}
-            <option value="__manage__">Manage categories…</option>
-          </select>
-        </div>
-        <div className="min-w-[220px] flex-1 basis-[200px]">
-          <span className="mb-1 block text-xs font-medium text-slate-600">
-            Keyword
-          </span>
-          <div className="relative">
-            <Search
-              className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-              aria-hidden
-            />
-            <input
-              id="filter-keyword"
-              type="search"
-              placeholder="Job no. or remarks…"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && applyFilters()}
-              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-              aria-label="Search by job number or remarks"
-            />
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={applyFilters}
-          className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#0070ba] focus:ring-offset-2"
-        >
-          Apply
-        </button>
-      </div>
 
       {feedback ? (
         <div
@@ -1887,21 +2126,23 @@ function OfficeJobsListPageContent() {
                 ? ` · ${selectedBulkPickupCount} with pickup proposals`
                 : null}
             </span>
-            <button
-              type="button"
-              onClick={() => setPickupBulkReviewOpen(true)}
-              disabled={
-                selectedBulkPickupCount === 0 || pickupBulkReviewOverLimit
-              }
-              title={
-                pickupBulkReviewOverLimit
-                  ? `Select at most ${PICKUP_BATCH_MAX_ITEMS} jobs with pickup proposals`
-                  : undefined
-              }
-              className="inline-flex items-center gap-2 rounded-md border border-[#0070ba] bg-white px-3 py-1.5 text-sm font-medium text-[#0070ba] hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-60"
-            >
-              Bulk pickup review ({selectedBulkPickupCount})
-            </button>
+            {canMutatePickupSchedule ? (
+              <button
+                type="button"
+                onClick={() => setPickupBulkReviewOpen(true)}
+                disabled={
+                  selectedBulkPickupCount === 0 || pickupBulkReviewOverLimit
+                }
+                title={
+                  pickupBulkReviewOverLimit
+                    ? `Select at most ${PICKUP_BATCH_MAX_ITEMS} jobs with pickup proposals`
+                    : undefined
+                }
+                className="inline-flex items-center gap-2 rounded-md border border-[#0070ba] bg-white px-3 py-1.5 text-sm font-medium text-[#0070ba] hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-60"
+              >
+                Bulk pickup review ({selectedBulkPickupCount})
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={handleSendInvoiceEmailSelected}
@@ -2012,14 +2253,11 @@ function OfficeJobsListPageContent() {
           </Link>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-300 bg-white shadow-sm">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[880px] text-left text-sm">
+            <table className="w-full min-w-[840px] text-left text-sm">
               <thead className="bg-slate-50/80">
-                <tr className="border-b border-slate-300">
-                  <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">
-                    #
-                  </th>
+                <tr className="border-b border-slate-200">
                   {isSelectableQueue ? (
                     <th className="w-10 px-2 py-3 text-center text-xs font-medium text-slate-500">
                       <span className="sr-only">Select</span>
@@ -2062,13 +2300,13 @@ function OfficeJobsListPageContent() {
                   return (
                   <tr
                     key={job.jobId}
-                    className={`border-b border-slate-200 last:border-b-0 hover:bg-slate-50 ${
-                      selectedIdSet.has(job.jobId) ? "bg-blue-50/60" : ""
-                    } ${isPickupPanelOpen ? "bg-sky-50/70" : ""} ${getJobListPriorityRowClass(job.priority)}`}
+                    onClick={(event) => handleJobRowClick(event, job.jobId)}
+                    className={`group cursor-pointer border-b border-l-[3px] border-b-slate-200 last:border-b-0 hover:bg-slate-50/80 ${
+                      i % 2 === 1 ? "bg-slate-50/30" : "bg-white"
+                    } ${selectedIdSet.has(job.jobId) ? "!bg-blue-50/60" : ""} ${
+                      isPickupPanelOpen ? "!bg-sky-50/70" : ""
+                    } ${getJobListPriorityRowClass(job.priority)} ${getJobListPriorityAccentBarClass(job.priority)}`}
                   >
-                    <td className="w-10 px-2 py-3 text-center text-xs text-slate-500">
-                      {page * PAGE_SIZE + i + 1}
-                    </td>
                     {isSelectableQueue ? (
                       <td className="w-10 px-2 py-3 text-center">
                         <input
@@ -2089,9 +2327,9 @@ function OfficeJobsListPageContent() {
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span
-                          className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${getOfficeJobStatusBadgeClass(job.status)}`}
+                          className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${getOfficeJobListStatusBadgeClass(job.status)}`}
                         >
-                          {job.status}
+                          {formatOfficeJobStatusLabel(job.status)}
                         </span>
                         {normalizeOfficeJobStatus(job.status) ===
                         "remake_in_progress" ? (
@@ -2101,28 +2339,24 @@ function OfficeJobsListPageContent() {
                         ) : null}
                       </div>
                     </td>
-                    <td className="px-4 py-3 font-medium text-slate-900">
-                      {isPickupQueue ? (
-                        <Link
-                          href={`/office/jobs/${job.jobId}`}
-                          className="text-[#0070ba] hover:underline"
-                        >
-                          {job.jobNo}
-                        </Link>
-                      ) : (
-                        job.jobNo
-                      )}
+                    <td className="px-4 py-3">
+                      <Link
+                        href={`/office/jobs/${job.jobId}`}
+                        className="font-semibold text-[#0070ba] hover:underline"
+                      >
+                        {job.jobNo}
+                      </Link>
                     </td>
-                    <td className="px-4 py-3 text-slate-600">
+                    <td className="px-4 py-3 text-slate-500">
                       {job.orderNo ?? "—"}
                     </td>
-                    <td className="px-4 py-3 text-slate-600">
+                    <td className="px-4 py-3 font-medium text-slate-800">
                       {job.clientName ?? `#${job.clientId}`}
                     </td>
-                    <td className="px-4 py-3 text-slate-600">
+                    <td className="px-4 py-3 text-xs text-slate-500">
                       {formatOrderAtDate(job.orderAt)}
                     </td>
-                    <td className="px-4 py-3 text-slate-600">
+                    <td className="px-4 py-3 text-xs text-slate-500">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span>{job.createdByName?.trim() || "—"}</span>
                         <OpenIssueBadge count={openIssueCount} size="sm" />
@@ -2182,7 +2416,7 @@ function OfficeJobsListPageContent() {
                         {!isPickupQueue ? (
                           <Link
                             href={`/office/jobs/${job.jobId}`}
-                            className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0070ba]"
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 opacity-0 transition-opacity hover:bg-slate-100 hover:text-[#0070ba] focus-visible:opacity-100 group-hover:opacity-100"
                             title="View detail"
                           >
                             <ExternalLink className="h-4 w-4" />
@@ -2240,6 +2474,7 @@ function OfficeJobsListPageContent() {
             onMutation={handlePickupPanelMutation}
             initialPickupRequestId={pickupPanelInitialRequestId}
             onInitialRequestHandled={clearPickupPanelInitialRequestId}
+            canMutatePickupSchedule={canMutatePickupSchedule}
           />
         ) : null}
       </div>
@@ -2247,23 +2482,25 @@ function OfficeJobsListPageContent() {
         </>
       )}
 
-      <OfficePickupBulkReviewModal
-        open={pickupBulkReviewOpen}
-        items={selectedBulkPickupList}
-        onClose={() => setPickupBulkReviewOpen(false)}
-        onSuccess={(message) => {
-          setFeedback({ tone: "success", message });
-          const bulkJobIds = new Set(
-            selectedBulkPickupList.map((item) => item.jobId)
-          );
-          setSelectedJobIds((prev) =>
-            prev.filter((id) => !bulkJobIds.has(id))
-          );
-          setPickupBulkReviewOpen(false);
-          triggerReload();
-        }}
-        onListRefresh={triggerReload}
-      />
+      {canMutatePickupSchedule ? (
+        <OfficePickupBulkReviewModal
+          open={pickupBulkReviewOpen}
+          items={selectedBulkPickupList}
+          onClose={() => setPickupBulkReviewOpen(false)}
+          onSuccess={(message) => {
+            setFeedback({ tone: "success", message });
+            const bulkJobIds = new Set(
+              selectedBulkPickupList.map((item) => item.jobId)
+            );
+            setSelectedJobIds((prev) =>
+              prev.filter((id) => !bulkJobIds.has(id))
+            );
+            setPickupBulkReviewOpen(false);
+            triggerReload();
+          }}
+          onListRefresh={triggerReload}
+        />
+      ) : null}
 
       {invoiceUploadModalJob ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">

@@ -3,20 +3,27 @@
 import {
   formatIssueItemIdsListLabel,
   formatIssueItemLabelsFromItems,
+  formatIssueItemLabelsFromSnapshots,
 } from "@/lib/issues/issueItemLabel";
+import type { IssueItemListRef } from "@/types/officeIssue";
 
 export function IssueItemsListCell({
-  itemIds,
+  itemIds = [],
+  items,
   liveItems,
 }: {
-  itemIds: number[];
-  /** When provided, show table ordinals (Item 1, Item 3) instead of raw IDs. */
+  itemIds?: number[];
+  /** Creation-time ordinals from list API; preferred over live section items. */
+  items?: readonly IssueItemListRef[];
+  /** When provided without snapshot items, show current table ordinals. */
   liveItems?: readonly { itemId: number }[];
 }) {
   const label =
-    liveItems != null && liveItems.length > 0
-      ? formatIssueItemLabelsFromItems(itemIds, liveItems)
-      : formatIssueItemIdsListLabel(itemIds);
+    items != null && items.length > 0
+      ? formatIssueItemLabelsFromSnapshots(items)
+      : liveItems != null && liveItems.length > 0
+        ? formatIssueItemLabelsFromItems(itemIds, liveItems)
+        : formatIssueItemIdsListLabel(itemIds);
 
   if (!label) {
     return <span className="text-slate-400">—</span>;

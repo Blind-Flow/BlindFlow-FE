@@ -33,7 +33,7 @@ export function JobIssuesPanel({
         jobId,
         page,
         size: PAGE_SIZE,
-        sortBy: "updatedAt",
+        sortBy: "createdAt",
       });
       setItems(res.content);
       setTotalPages(res.totalPages);

@@ -40,6 +40,17 @@ export function getKioskWorkstationId(): number | null {
   return n;
 }
 
+/** Persist device auth only (e.g. before GET /kiosk/workstations on setup). */
+export function setKioskAuthCredentials(
+  deviceCode: string,
+  rawToken: string
+): void {
+  const s = getStorage();
+  if (!s) return;
+  s.setItem(STORAGE_KEY_DEVICE_CODE, deviceCode.trim());
+  s.setItem(STORAGE_KEY_RAW_TOKEN, rawToken.trim());
+}
+
 export function setKioskCredentials(
   deviceCode: string,
   rawToken: string,

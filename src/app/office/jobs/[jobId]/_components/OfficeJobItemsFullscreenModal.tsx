@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 
-import { OfficeJobSectionItemsTable } from "./OfficeJobSectionItemsTable";
+import { OfficeSectionItemsWithVersions } from "./OfficeSectionItemsWithVersions";
 import type { SectionDetailDto } from "@/types/job";
 
 export function OfficeJobItemsFullscreenModal({
@@ -131,7 +131,7 @@ export function OfficeJobItemsFullscreenModal({
 
       <div className="min-h-0 flex-1 overflow-auto p-4 md:p-6">
         {activeSection ? (
-          <OfficeJobSectionItemsTable
+          <OfficeSectionItemsWithVersions
             section={activeSection}
             scrollClassName=""
             onOpenIssueNavigate={onOpenIssueNavigate}

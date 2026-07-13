@@ -16,20 +16,13 @@ import {
   Loader2,
   PenLine,
   RefreshCw,
-  Search,
   Users,
-  X,
 } from "lucide-react";
 import { getOfficeJobPickups } from "@/lib/api/officeJobPickups";
 import { getOfficePickupQueue } from "@/lib/api/officePickupQueue";
 import { isOfficeForbiddenError } from "@/lib/api/office";
-import { getCategoryList } from "@/lib/api/categories";
-import { searchClients } from "@/lib/api/clients";
 import { formatOfficePickupSignatureError } from "@/lib/office/officePickupSignatureErrorMessage";
 import { OfficeEquipmentForbiddenNotice } from "@/app/office/_components/OfficeEquipmentForbiddenNotice";
-import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryModalContext";
-import type { ClientResponse } from "@/types/client";
-import type { CategoryResponse } from "@/types/category";
 import type { OfficeJobListSortBy } from "@/types/job";
 import type {
   GetOfficePickupQueueParams,
@@ -42,7 +35,6 @@ import {
   resolvePickupHandoffStep,
 } from "@/lib/office/officePickupHandoffStep";
 import {
-  JOB_LIST_PRIORITY_FILTER_OPTIONS,
   formatJobListPriority,
   getJobListPriorityCellClass,
   getJobListPriorityRowClass,
@@ -55,10 +47,7 @@ import {
   BATCH_HANDOFF_CLIENT_MISMATCH_MESSAGE,
   PICKUP_BATCH_MAX_ITEMS,
 } from "@/constants/pickupBatch";
-import {
-  isAdHocPickupKind,
-  pickupDateFilterToQueueParams,
-} from "@/lib/office/formatPickupQueueDisplay";
+import { isAdHocPickupKind } from "@/lib/office/formatPickupQueueDisplay";
 import { OfficePickupEarlyPickupBadge } from "./OfficePickupEarlyPickupBadge";
 import { OfficePickupHandoffModal } from "./OfficePickupHandoffModal";
 import { OfficePickupQueueScheduledCell } from "./OfficePickupQueueScheduledCell";
@@ -66,12 +55,11 @@ import { OfficePickupQueueStatusCell } from "./OfficePickupQueueStatusCell";
 
 type SortDir = "asc" | "desc";
 
-const PRIORITY_OPTIONS = JOB_LIST_PRIORITY_FILTER_OPTIONS;
-
-function activeCategoriesSorted(list: CategoryResponse[]) {
-  return list
-    .filter((c) => c.isActive)
-    .sort((a, b) => a.sortOrder - b.sortOrder);
+export interface OfficePickupHandoffQueueFilters {
+  priority?: string;
+  category?: string;
+  keyword?: string;
+  clientId?: number;
 }
 
 function isPickupSignatureRow(row: OfficePickupQueueItem): boolean {
@@ -193,14 +181,16 @@ export interface OfficePickupSignatureQueueListProps {
    * 부모가 래핑할 때 전달. `inner`는 체크박스·선택 수·버튼 묶음.
    */
   renderSelectionToolbar?: (inner: ReactNode) => ReactNode;
+  /** Jobs 페이지 공통 필터와 동기화 */
+  filters?: OfficePickupHandoffQueueFilters;
 }
 
 export function OfficePickupSignatureQueueList({
   embedded = false,
   onQueueMutation,
   renderSelectionToolbar,
+  filters,
 }: OfficePickupSignatureQueueListProps = {}) {
-  const { openManageCategories } = useOfficeCategoryModal();
   const [rows, setRows] = useState<OfficePickupQueueItem[]>([]);
   const [handoffRow, setHandoffRow] = useState<OfficePickupQueueItem | null>(
     null
@@ -220,31 +210,6 @@ export function OfficePickupSignatureQueueList({
   const [initialLoading, setInitialLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
-
-  const [priorityFilter, setPriorityFilter] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("");
-  const [categoryOptions, setCategoryOptions] = useState<CategoryResponse[]>(
-    []
-  );
-  const [listClientFilter, setListClientFilter] = useState<{
-    clientId: number;
-    code: string;
-    name: string;
-  } | null>(null);
-  const [clientSearchOpen, setClientSearchOpen] = useState(false);
-  const [clientSearchQuery, setClientSearchQuery] = useState("");
-  const [clientSearchResults, setClientSearchResults] = useState<
-    ClientResponse[]
-  >([]);
-  const [clientSearchLoading, setClientSearchLoading] = useState(false);
-  const clientFilterRef = useRef<HTMLDivElement>(null);
-  const clientSearchInputRef = useRef<HTMLInputElement>(null);
-
-  const [keyword, setKeyword] = useState("");
-  const [appliedKeyword, setAppliedKeyword] = useState("");
-
-  const [pickupDate, setPickupDate] = useState("");
-  const [appliedPickupDate, setAppliedPickupDate] = useState("");
 
   /** null이면 서버 queueSortAt 정렬 */
   const [jobSort, setJobSort] = useState<{
@@ -269,11 +234,10 @@ export function OfficePickupSignatureQueueList({
   const queueParams = useMemo((): GetOfficePickupQueueParams => {
     const base = {
       include: ["PICKUP_SIGNATURE"] as PickupQueueItemType[],
-      priority: priorityFilter || undefined,
-      category: categoryFilter !== "" ? categoryFilter : undefined,
-      keyword: appliedKeyword.trim() || undefined,
-      clientId: listClientFilter?.clientId,
-      ...pickupDateFilterToQueueParams(appliedPickupDate),
+      priority: filters?.priority || undefined,
+      category: filters?.category || undefined,
+      keyword: filters?.keyword?.trim() || undefined,
+      clientId: filters?.clientId,
       ...(effectiveJobSort
         ? {
             sortBy: effectiveJobSort.sortBy,
@@ -282,14 +246,7 @@ export function OfficePickupSignatureQueueList({
         : {}),
     };
     return base;
-  }, [
-    priorityFilter,
-    categoryFilter,
-    appliedKeyword,
-    listClientFilter?.clientId,
-    appliedPickupDate,
-    effectiveJobSort,
-  ]);
+  }, [filters, effectiveJobSort]);
 
   const load = useCallback(
     async (mode: "initial" | "refresh") => {
@@ -326,59 +283,6 @@ export function OfficePickupSignatureQueueList({
     }
     void load("refresh");
   }, [load]);
-
-  useEffect(() => {
-    getCategoryList({ active: true })
-      .then((list) => setCategoryOptions(activeCategoriesSorted(list)))
-      .catch(() => setCategoryOptions([]));
-  }, []);
-
-  useEffect(() => {
-    if (!clientSearchOpen) return;
-    const t = setTimeout(() => {
-      const q = clientSearchQuery.trim();
-      setClientSearchLoading(true);
-      searchClients({ q: q || undefined, size: 25 })
-        .then((pageRes) => setClientSearchResults(pageRes.content ?? []))
-        .catch(() => setClientSearchResults([]))
-        .finally(() => setClientSearchLoading(false));
-    }, 320);
-    return () => clearTimeout(t);
-  }, [clientSearchQuery, clientSearchOpen]);
-
-  useEffect(() => {
-    const handle = (e: MouseEvent) => {
-      if (
-        clientFilterRef.current &&
-        !clientFilterRef.current.contains(e.target as Node)
-      ) {
-        setClientSearchOpen(false);
-        setClientSearchQuery("");
-      }
-    };
-    document.addEventListener("mousedown", handle);
-    return () => document.removeEventListener("mousedown", handle);
-  }, []);
-
-  useEffect(() => {
-    if (!clientSearchOpen) return;
-    const id = requestAnimationFrame(() =>
-      clientSearchInputRef.current?.focus()
-    );
-    return () => cancelAnimationFrame(id);
-  }, [clientSearchOpen]);
-
-  const applyFilters = () => {
-    setAppliedKeyword(keyword);
-    setAppliedPickupDate(pickupDate.trim());
-  };
-
-  const clearPickupDateFilter = () => {
-    setPickupDate("");
-    setAppliedPickupDate("");
-  };
-
-  const hasActivePickupDateFilter = appliedPickupDate !== "";
 
   const handleSort = (field: OfficeJobListSortBy) => {
     setJobSort((prev) => {
@@ -587,226 +491,6 @@ export function OfficePickupSignatureQueueList({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
-        <div className="min-w-[140px]">
-          <label
-            htmlFor="pickup-queue-filter-priority"
-            className="mb-1 block text-xs font-medium text-slate-600"
-          >
-            Priority
-          </label>
-          <select
-            id="pickup-queue-filter-priority"
-            value={priorityFilter}
-            onChange={(e) => setPriorityFilter(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-          >
-            <option value="">All</option>
-            {PRIORITY_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div
-          ref={clientFilterRef}
-          className="relative min-w-[220px] max-w-[min(100%,280px)]"
-        >
-          <span className="mb-1 block text-xs font-medium text-slate-600">
-            Client
-          </span>
-          <div className="flex items-stretch gap-2">
-            <button
-              type="button"
-              id="pickup-queue-filter-client"
-              aria-expanded={clientSearchOpen}
-              aria-haspopup="listbox"
-              onClick={() => setClientSearchOpen((o) => !o)}
-              className="flex min-h-[38px] flex-1 items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-            >
-              <span
-                className={
-                  listClientFilter ? "truncate font-medium" : "text-slate-400"
-                }
-              >
-                {listClientFilter
-                  ? `${listClientFilter.code} — ${listClientFilter.name}`
-                  : "All clients"}
-              </span>
-              <ChevronDown
-                className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${clientSearchOpen ? "rotate-180" : ""}`}
-                aria-hidden
-              />
-            </button>
-            {listClientFilter ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setListClientFilter(null);
-                  setClientSearchQuery("");
-                  setClientSearchOpen(false);
-                }}
-                className="inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white px-2 text-slate-500 hover:bg-slate-50 hover:text-slate-700"
-                aria-label="Clear client filter"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            ) : null}
-          </div>
-          {clientSearchOpen && (
-            <div className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden rounded-lg border border-slate-300 bg-white shadow-lg">
-              <div className="border-b border-slate-100 p-1.5">
-                <input
-                  ref={clientSearchInputRef}
-                  type="search"
-                  value={clientSearchQuery}
-                  onChange={(e) => setClientSearchQuery(e.target.value)}
-                  placeholder="Search by code or name…"
-                  autoComplete="off"
-                  aria-controls="pickup-queue-client-results"
-                  className="w-full rounded-md border border-slate-200 px-2 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-                />
-              </div>
-              <ul
-                id="pickup-queue-client-results"
-                role="listbox"
-                aria-label="Clients"
-                className="max-h-48 overflow-y-auto py-1"
-              >
-                {clientSearchLoading ? (
-                  <li className="flex items-center justify-center gap-2 px-3 py-4 text-sm text-slate-500">
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                    Searching…
-                  </li>
-                ) : clientSearchResults.length === 0 ? (
-                  <li className="px-3 py-3 text-sm text-slate-500">
-                    No clients match. Try another search.
-                  </li>
-                ) : (
-                  clientSearchResults.map((c) => (
-                    <li key={c.clientId} role="presentation">
-                      <button
-                        type="button"
-                        role="option"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => {
-                          setListClientFilter({
-                            clientId: c.clientId,
-                            code: c.code,
-                            name: c.name,
-                          });
-                          setClientSearchQuery("");
-                          setClientSearchOpen(false);
-                        }}
-                        className="flex w-full px-3 py-2 text-left text-sm hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
-                      >
-                        <span className="font-medium text-slate-900">
-                          {c.code}
-                        </span>
-                        <span className="ml-2 truncate text-slate-600">
-                          {c.name}
-                        </span>
-                      </button>
-                    </li>
-                  ))
-                )}
-              </ul>
-            </div>
-          )}
-        </div>
-        <div className="min-w-[160px]">
-          <label
-            htmlFor="pickup-queue-filter-category"
-            className="mb-1 block text-xs font-medium text-slate-600"
-          >
-            Category
-          </label>
-          <select
-            id="pickup-queue-filter-category"
-            value={categoryFilter}
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v === "__manage__") {
-                openManageCategories((list) => {
-                  const active = activeCategoriesSorted(list);
-                  setCategoryOptions(active);
-                  setCategoryFilter((prev) => {
-                    if (prev && !active.some((c) => c.code === prev)) {
-                      return "";
-                    }
-                    return prev;
-                  });
-                });
-                return;
-              }
-              setCategoryFilter(v);
-            }}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-          >
-            <option value="">All categories</option>
-            {categoryOptions.map((c) => (
-              <option key={c.categoryId} value={c.code}>
-                {c.name}
-              </option>
-            ))}
-            <option value="__manage__">Manage categories…</option>
-          </select>
-        </div>
-        <div className="min-w-[160px]">
-          <label
-            htmlFor="pickup-queue-filter-date"
-            className="mb-1 block text-xs font-medium text-slate-600"
-          >
-            Pickup date
-          </label>
-          <input
-            id="pickup-queue-filter-date"
-            type="date"
-            value={pickupDate}
-            onChange={(e) => setPickupDate(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-          />
-        </div>
-        <div className="min-w-[220px] flex-1 basis-[200px]">
-          <span className="mb-1 block text-xs font-medium text-slate-600">
-            Keyword
-          </span>
-          <div className="relative">
-            <Search
-              className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-              aria-hidden
-            />
-            <input
-              id="pickup-queue-filter-keyword"
-              type="search"
-              placeholder="Job no. or remarks…"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && applyFilters()}
-              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-              aria-label="Search by job number or remarks"
-            />
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={applyFilters}
-          className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#0070ba] focus:ring-offset-2"
-        >
-          Apply
-        </button>
-        {hasActivePickupDateFilter ? (
-          <button
-            type="button"
-            onClick={clearPickupDateFilter}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
-          >
-            Clear pickup date
-          </button>
-        ) : null}
-      </div>
-
       {batchPrepareError ? (
         <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
           {batchPrepareError}

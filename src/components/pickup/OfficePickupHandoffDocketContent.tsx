@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  formatHandoffDocketBayTypeLabel,
   formatHandoffDocketDate,
   formatHandoffDocketDisplayText,
   formatHandoffDocketPickupTypeLabel,
@@ -98,7 +99,7 @@ function HandoffDocketTable({
 
   return (
     <div className="w-full overflow-x-auto rounded-lg border border-slate-200">
-      <table className="w-full min-w-[48rem] divide-y divide-slate-200 text-left text-sm">
+      <table className="w-full min-w-[56rem] divide-y divide-slate-200 text-left text-sm">
         <thead className="bg-slate-50 text-xs font-medium uppercase tracking-wide text-slate-500">
           <tr>
             <th className="px-3 py-2">#</th>
@@ -110,7 +111,9 @@ function HandoffDocketTable({
             <th className="px-3 py-2">Type</th>
             <th className="px-3 py-2">Delivery date</th>
             <th className="px-3 py-2">Bay</th>
+            <th className="px-3 py-2">Bay type</th>
             <th className="px-3 py-2">EA</th>
+            <th className="px-3 py-2">Note</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100 bg-white text-slate-900">
@@ -163,9 +166,19 @@ function HandoffDocketTable({
                   ? formatHandoffDocketDisplayText(bodyRow.assignment.bayNumber)
                   : "—"}
               </td>
+              <td className="whitespace-nowrap px-3 py-2">
+                {bodyRow.assignment != null
+                  ? formatHandoffDocketBayTypeLabel(bodyRow.assignment.type)
+                  : "—"}
+              </td>
               <td className="whitespace-nowrap px-3 py-2 tabular-nums">
                 {bodyRow.assignment != null
                   ? formatHandoffDocketDisplayText(bodyRow.assignment.ea)
+                  : "—"}
+              </td>
+              <td className="max-w-[14rem] px-3 py-2 whitespace-normal break-words">
+                {bodyRow.assignment != null
+                  ? formatHandoffDocketDisplayText(bodyRow.assignment.note)
                   : "—"}
               </td>
             </tr>

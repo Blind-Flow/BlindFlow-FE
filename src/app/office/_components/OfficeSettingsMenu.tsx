@@ -54,20 +54,12 @@ export function OfficeSettingsMenu({ active }: { active?: boolean }) {
             Clients
           </Link>
           <Link
-            href="/office/workstations"
+            href="/office/equipment"
             role="menuitem"
             className={officeNavMenuLinkClass}
             onClick={close}
           >
-            Workstations
-          </Link>
-          <Link
-            href="/office/kiosks"
-            role="menuitem"
-            className={officeNavMenuLinkClass}
-            onClick={close}
-          >
-            Kiosks
+            Equipment
           </Link>
           <div className="my-1 border-t border-slate-100" role="separator" />
           <button

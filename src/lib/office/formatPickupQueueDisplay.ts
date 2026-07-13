@@ -76,12 +76,3 @@ export function formatPickupQueueStatusDisplay(input: {
 
   return { primary, stepHint };
 }
-
-/** Map applied pickup-date filter input to queue API params. */
-export function pickupDateFilterToQueueParams(
-  date: string
-): { confirmedDate?: string } {
-  const d = date.trim();
-  if (!d) return {};
-  return { confirmedDate: d };
-}

@@ -19,6 +19,7 @@ function isSettingsNavActive(pathname: string) {
     pathname.startsWith("/office/templates") ||
     pathname.startsWith("/office/users") ||
     pathname.startsWith("/office/clients") ||
+    pathname.startsWith("/office/equipment") ||
     pathname.startsWith("/office/workstations") ||
     pathname.startsWith("/office/kiosks")
   );

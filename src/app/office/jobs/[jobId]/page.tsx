@@ -51,7 +51,7 @@ import {
 } from "./_components/jobDetailShared";
 import { JobFilesPanel } from "./_components/JobFilesPanel";
 import { OfficeJobItemsFullscreenModal } from "./_components/OfficeJobItemsFullscreenModal";
-import { OfficeJobSectionItemsTable } from "./_components/OfficeJobSectionItemsTable";
+import { OfficeSectionItemsWithVersions } from "./_components/OfficeSectionItemsWithVersions";
 import { formatOfficeJobPriorityLabel } from "@/constants/job";
 import { ORDER_INFO_READONLY_BOX_CLASS } from "@/app/office/_components/orderInfoAppearance";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
@@ -777,7 +777,7 @@ export default function JobDetailPage() {
                             </button>
                           ) : null}
                         </div>
-                        <OfficeJobSectionItemsTable
+                        <OfficeSectionItemsWithVersions
                           section={section}
                           onOpenIssueNavigate={() => setDetailView("issues")}
                         />

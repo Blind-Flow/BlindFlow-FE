@@ -1,4 +1,6 @@
+import { BAY_ASSIGNMENT_TYPE_LABEL } from "@/constants/jobBayAssignment";
 import { isDeliverPickupType } from "@/lib/office/officePickupHandoffStep";
+import type { BayAssignmentType } from "@/types/bayAssignment";
 import type { OfficePickupHandoffDocketRow } from "@/types/officePickupSignature";
 
 const EM_DASH = "—";
@@ -13,6 +15,14 @@ export function formatHandoffDocketDisplayText(
   }
   const trimmed = value.trim();
   return trimmed || EM_DASH;
+}
+
+/** assignments.type → 화면 라벨 */
+export function formatHandoffDocketBayTypeLabel(
+  type: BayAssignmentType | null | undefined
+): string {
+  if (type == null) return EM_DASH;
+  return BAY_ASSIGNMENT_TYPE_LABEL[type] ?? EM_DASH;
 }
 
 /** pickups.pickup_type → 화면 라벨 */

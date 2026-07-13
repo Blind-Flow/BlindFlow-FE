@@ -402,6 +402,21 @@ function OfficeJobsListPageContent() {
   const activeSortField = manualSort?.sortBy ?? null;
   const activeSortDir = manualSort?.sortDir ?? null;
 
+  const handoffQueueFilters = useMemo(
+    () => ({
+      priority: priorityFilter || undefined,
+      category: categoryFilter !== "" ? categoryFilter : undefined,
+      keyword: appliedKeyword.trim() || undefined,
+      clientId: listClientFilter?.clientId,
+    }),
+    [
+      priorityFilter,
+      categoryFilter,
+      appliedKeyword,
+      listClientFilter?.clientId,
+    ]
+  );
+
   useEffect(() => {
     if (queueParam === activeQueue) return;
     const next = new URLSearchParams(searchParams.toString());
@@ -1746,8 +1761,7 @@ function OfficeJobsListPageContent() {
             </div>
           </div>
 
-          {!isHandoffQueue ? (
-            <div className="mt-1 w-full">
+          <div className="mt-1 w-full">
               <div className="flex items-stretch gap-1.5 rounded-lg border border-slate-200 bg-white p-1.5">
                 <div className="relative min-w-0 flex-1">
                   <Search
@@ -2040,7 +2054,6 @@ function OfficeJobsListPageContent() {
                 </div>
               ) : null}
             </div>
-          ) : null}
         </div>
       </div>
 
@@ -2048,6 +2061,7 @@ function OfficeJobsListPageContent() {
         <OfficePickupSignatureQueueList
           embedded
           onQueueMutation={triggerReload}
+          filters={handoffQueueFilters}
         />
       ) : (
         <>

@@ -27,10 +27,13 @@ export function KioskItemSpecWithVersions({
   sectionId,
   sectionName,
   liveTable,
+  resetToCurrentToken = 0,
 }: {
   sectionId: number;
   sectionName: string | null | undefined;
   liveTable: ReactNode;
+  /** Bump to force selection back to the current (live) version */
+  resetToCurrentToken?: number;
 }) {
   const [versions, setVersions] = useState<SectionVersionListItem[]>([]);
   const [versionsLoading, setVersionsLoading] = useState(true);
@@ -77,6 +80,13 @@ export function KioskItemSpecWithVersions({
   useEffect(() => {
     void loadVersions();
   }, [loadVersions]);
+
+  useEffect(() => {
+    if (resetToCurrentToken <= 0 || versions.length === 0) return;
+    const current =
+      versions.find((v) => v.isCurrent) ?? versions[versions.length - 1] ?? null;
+    setSelectedVersionId(current?.sectionVersionId ?? null);
+  }, [resetToCurrentToken, versions]);
 
   const selected = versions.find(
     (v) => v.sectionVersionId === selectedVersionId
@@ -139,7 +149,7 @@ export function KioskItemSpecWithVersions({
 
   return (
     <div className="space-y-3">
-      <div className="relative z-30 flex flex-wrap items-end justify-between gap-2">
+      <div className="relative z-20 flex flex-wrap items-end justify-between gap-2">
         <SectionVersionSelect
           versions={versions}
           selectedVersionId={selectedVersionId}

@@ -87,3 +87,23 @@ export function summarizeSpecDiffChanges(
   }
   return { modified, added, removed };
 }
+
+/** Prefer MODIFIED/ADDED rows still present in live items; else null (scroll to section). */
+export function findFirstFocusableSpecDiffChange(
+  changes: readonly SectionVersionDiffChange[],
+  liveItemIds: ReadonlySet<number>
+): SectionVersionDiffChange | null {
+  const preferred = changes.find(
+    (c) =>
+      (c.changeType === "MODIFIED" || c.changeType === "ADDED") &&
+      liveItemIds.has(c.itemId)
+  );
+  if (preferred) return preferred;
+  return (
+    changes.find(
+      (c) =>
+        c.changeType !== "REMOVED" && liveItemIds.has(c.itemId)
+    ) ?? null
+  );
+}
+

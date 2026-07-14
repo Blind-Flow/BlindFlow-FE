@@ -32,7 +32,7 @@ import {
   setJobCuttingPlanFlashMessage,
 } from "@/lib/cuttingPlan/autoCalculateCuttingPlansAfterSave";
 import type { TemplateSummaryDto, TemplateDetailDto } from "@/types/template";
-import { JOB_PICKUP_TYPE } from "@/constants/job";
+import { JOB_PICKUP_TYPE, JOB_PRIORITY_NUMBER } from "@/constants/job";
 import { orderDateInputToApiValue } from "@/lib/office/orderAtField";
 import {
   isJobNoErrorCode,
@@ -133,8 +133,8 @@ export default function JobNewPage() {
     jobNo: "",
     orderNo: "",
     remarks: "",
-    priority: "",
-    pickupType: "",
+    priority: JOB_PRIORITY_NUMBER.NORMAL,
+    pickupType: "Pick Up",
     orderAt: "",
   });
   const [sections, setSections] = useState<SectionFormItem[]>([]);
@@ -828,7 +828,100 @@ export default function JobNewPage() {
               <OrderInfoSubsection title="Identification">
                 <div className="flex min-h-0 flex-1 flex-col gap-1.5">
                   <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+                  <div className="grid shrink-0 grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
                   <div className="flex flex-col gap-0.5">
+                    <p
+                      id="orderinfo-jobno-caption"
+                      className="text-xs text-slate-600"
+                    >
+                      Job number
+                      {jobForm.categoryId > 0 ? (
+                        <span
+                          id="job-jobNo-preview"
+                          className="font-normal text-slate-500"
+                        >
+                          {jobNoPreviewLoading
+                            ? " (…)"
+                            : jobNoPreview
+                              ? ` (${jobNoPreview})`
+                              : null}
+                        </span>
+                      ) : null}
+                    </p>
+                    <input
+                      id="job-jobNo"
+                      type="text"
+                      aria-labelledby="orderinfo-jobno-caption"
+                      aria-describedby="job-jobNo-preview job-jobNo-error"
+                      aria-invalid={jobNoFieldError ? true : undefined}
+                      value={jobForm.jobNo}
+                      onChange={(e) => {
+                        setJobNoFieldError(null);
+                        setJobForm((prev) => ({ ...prev, jobNo: e.target.value }));
+                      }}
+                      maxLength={50}
+                      className={`w-full ${ORDER_FIELD_CLASS}${jobNoFieldError ? " border-red-400 focus:border-red-500 focus:ring-red-500" : ""}`}
+                    />
+                    {jobNoFieldError ? (
+                      <p
+                        id="job-jobNo-error"
+                        className="text-xs text-red-600"
+                        role="alert"
+                      >
+                        {jobNoFieldError}
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <p
+                      id="orderinfo-orderno-caption"
+                      className="text-xs text-slate-600"
+                    >
+                      Order number <span className="text-red-500">*</span>
+                    </p>
+                    <input
+                      id="job-orderNo"
+                      type="text"
+                      aria-labelledby="orderinfo-orderno-caption"
+                      value={jobForm.orderNo}
+                      onChange={(e) =>
+                        setJobForm((prev) => ({ ...prev, orderNo: e.target.value }))
+                      }
+                      placeholder="e.g. ORD-12345"
+                      maxLength={50}
+                      className={`w-full ${ORDER_FIELD_CLASS}`}
+                    />
+                  </div>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <p
+                        id="orderinfo-client-caption"
+                        className="text-xs text-slate-600"
+                      >
+                        Client <span className="text-red-500">*</span>
+                      </p>
+                      {selectedClientRecord?.remarks?.trim() ? (
+                        <ClientNotesPin
+                          remarks={selectedClientRecord.remarks}
+                          clientId={selectedClientRecord.clientId}
+                        />
+                      ) : null}
+                    </div>
+                    <SearchableSelect
+                      id="job-clientId"
+                      aria-labelledby="orderinfo-client-caption"
+                      options={clientSelectOptions}
+                      value={jobForm.clientId}
+                      onChange={(clientId) =>
+                        setJobForm((prev) => ({ ...prev, clientId }))
+                      }
+                      searchPlaceholder="Search client…"
+                      emptyMessage="No clients match"
+                    />
+                  </div>
+                  </div>
+                  <div className="mt-auto flex shrink-0 flex-col gap-0.5">
                     <p
                       id="orderinfo-ref-jobs-caption"
                       className="text-xs text-slate-600"
@@ -942,99 +1035,6 @@ export default function JobNewPage() {
                           </ul>
                         )}
                     </div>
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <div className="flex items-center gap-1.5">
-                      <p
-                        id="orderinfo-client-caption"
-                        className="text-xs text-slate-600"
-                      >
-                        Client <span className="text-red-500">*</span>
-                      </p>
-                      {selectedClientRecord?.remarks?.trim() ? (
-                        <ClientNotesPin
-                          remarks={selectedClientRecord.remarks}
-                          clientId={selectedClientRecord.clientId}
-                        />
-                      ) : null}
-                    </div>
-                    <SearchableSelect
-                      id="job-clientId"
-                      aria-labelledby="orderinfo-client-caption"
-                      options={clientSelectOptions}
-                      value={jobForm.clientId}
-                      onChange={(clientId) =>
-                        setJobForm((prev) => ({ ...prev, clientId }))
-                      }
-                      searchPlaceholder="Search client…"
-                      emptyMessage="No clients match"
-                    />
-                  </div>
-                  </div>
-                  <div className="mt-auto grid shrink-0 grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
-                  <div className="flex flex-col gap-0.5">
-                    <p
-                      id="orderinfo-jobno-caption"
-                      className="text-xs text-slate-600"
-                    >
-                      Job number
-                    </p>
-                    <input
-                      id="job-jobNo"
-                      type="text"
-                      aria-labelledby="orderinfo-jobno-caption"
-                      aria-describedby="job-jobNo-preview job-jobNo-error"
-                      aria-invalid={jobNoFieldError ? true : undefined}
-                      value={jobForm.jobNo}
-                      onChange={(e) => {
-                        setJobNoFieldError(null);
-                        setJobForm((prev) => ({ ...prev, jobNo: e.target.value }));
-                      }}
-                      maxLength={50}
-                      className={`w-full ${ORDER_FIELD_CLASS}${jobNoFieldError ? " border-red-400 focus:border-red-500 focus:ring-red-500" : ""}`}
-                    />
-                    {jobNoFieldError ? (
-                      <p
-                        id="job-jobNo-error"
-                        className="text-xs text-red-600"
-                        role="alert"
-                      >
-                        {jobNoFieldError}
-                      </p>
-                    ) : null}
-                    {jobForm.categoryId > 0 ? (
-                      <p
-                        id="job-jobNo-preview"
-                        className="text-xs text-slate-500"
-                      >
-                        {jobNoPreviewLoading
-                          ? "Loading next number…"
-                          : jobNoPreview
-                            ? `Next number: ${jobNoPreview}`
-                            : null}
-                      </p>
-                    ) : null}
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <p
-                      id="orderinfo-orderno-caption"
-                      className="text-xs text-slate-600"
-                    >
-                      Order number <span className="text-red-500">*</span>
-                    </p>
-                    <input
-                      id="job-orderNo"
-                      type="text"
-                      aria-labelledby="orderinfo-orderno-caption"
-                      value={jobForm.orderNo}
-                      onChange={(e) =>
-                        setJobForm((prev) => ({ ...prev, orderNo: e.target.value }))
-                      }
-                      placeholder="e.g. ORD-12345"
-                      maxLength={50}
-                      className={`w-full ${ORDER_FIELD_CLASS}`}
-                    />
-                  </div>
                   </div>
                 </div>
               </OrderInfoSubsection>
@@ -1219,13 +1219,13 @@ export default function JobNewPage() {
                 </div>
               </OrderInfoSubsection>
 
-              <OrderInfoSubsection title="Remarks">
+              <OrderInfoSubsection title="Comments">
                 <div className="flex min-h-0 flex-1 flex-col gap-0.5">
                   <p
                     id="orderinfo-remarks-caption"
                     className="shrink-0 text-xs text-slate-600"
                   >
-                    Remarks
+                    Comments
                   </p>
                   <textarea
                     id="job-remarks"

@@ -181,12 +181,20 @@ export default function EditTemplatePage() {
     setFields((prev) => prev.filter((_, i) => i !== fieldIndex));
   }, []);
 
-  const moveField = useCallback((fieldIndex: number, direction: "left" | "right") => {
+  const reorderFields = useCallback((fromIndex: number, toIndex: number) => {
     setFields((prev) => {
+      if (
+        fromIndex === toIndex ||
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= prev.length ||
+        toIndex >= prev.length
+      ) {
+        return prev;
+      }
       const next = [...prev];
-      const target = direction === "left" ? fieldIndex - 1 : fieldIndex + 1;
-      if (target < 0 || target >= next.length) return prev;
-      [next[fieldIndex], next[target]] = [next[target], next[fieldIndex]];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
       return next;
     });
   }, []);
@@ -419,7 +427,7 @@ export default function EditTemplatePage() {
               <TemplateFieldsEditor
                 fields={fields}
                 onRemoveField={removeField}
-                onMoveField={moveField}
+                onReorderFields={reorderFields}
                 onUpdateLabel={(fieldIndex, label) =>
                   updateField(fieldIndex, { label })
                 }

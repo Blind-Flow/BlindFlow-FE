@@ -34,6 +34,7 @@ import { KioskItemSpecWithVersions } from "./KioskItemSpecWithVersions";
 import { JOB_SECTION_STEP_STATUS } from "@/constants/jobSectionStepOffice";
 import { isKioskJobStatusWorkBlocking } from "@/constants/kioskWsUx";
 import { getKioskCuttingPlan } from "@/lib/api/cuttingPlan";
+import { getKioskMe } from "@/lib/api/kioskMe";
 import {
   getKioskStepDetail,
   getKioskSectionVersionDiff,
@@ -44,6 +45,7 @@ import {
   KIOSK_CLIENT_CODE_NO_CREDENTIALS,
   KioskApiError,
 } from "@/lib/api/kioskFetcher";
+import { isCuttingMapAllowedWorkstation } from "@/lib/kiosk/cuttingMapWorkstation";
 import { hasKioskCredentials } from "@/lib/kiosk/kioskCredentials";
 import { useKioskWorker } from "@/lib/kiosk/KioskWorkerContext";
 import { useKioskResumeRefetch } from "@/lib/kiosk/useKioskResumeRefetch";
@@ -79,6 +81,7 @@ import {
 } from "@/lib/kiosk/itemWorkList";
 import {
   buildSpecDiffByItemId,
+  findFirstFocusableSpecDiffChange,
   findSpecDiffFieldChange,
   formatSpecDiffFieldInline,
   isKioskSpecDiffUiPending,
@@ -310,6 +313,7 @@ export function KioskStepDetailPanel({
   const workListOpenSectionVersionRef = useRef<number | null>(null);
   const [cuttingPlan, setCuttingPlan] = useState<CuttingPlanResponse | null>(null);
   const [cuttingPlanFetchSettled, setCuttingPlanFetchSettled] = useState(false);
+  const [cuttingMapAllowed, setCuttingMapAllowed] = useState(false);
   const [completedCutKeys, setCompletedCutKeys] = useState<string[]>([]);
   const [hasHydratedCutProgress, setHasHydratedCutProgress] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
@@ -320,6 +324,10 @@ export function KioskStepDetailPanel({
   const [specDiffAckVersionId, setSpecDiffAckVersionId] = useState<
     number | null
   >(null);
+  const [specDiffFocusToken, setSpecDiffFocusToken] = useState(0);
+  const [specDiffFocusItemId, setSpecDiffFocusItemId] = useState<number | null>(
+    null
+  );
 
   const pendingAutoOpenWorkListRef = useRef(false);
   const hasAutoOpenedWorkListOnEntryRef = useRef(false);
@@ -653,6 +661,61 @@ export function KioskStepDetailPanel({
     setSpecDiffAckVersionId(detail.currentSectionVersionId);
   }, [detail?.currentSectionVersionId, stepId]);
 
+  const handleReviewSpecDiffChanges = useCallback(() => {
+    if (specDiff == null) return;
+    setItemSectionTabId(specDiff.sectionId);
+    setItemSpecificationsOpen(true);
+    setSpecDiffFocusToken((t) => t + 1);
+  }, [specDiff]);
+
+  useEffect(() => {
+    if (specDiffFocusToken <= 0 || !itemSpecificationsOpen || specDiff == null) {
+      return;
+    }
+    const liveIds = new Set(
+      (activeItemSection?.items ?? []).map((item) => item.itemId)
+    );
+    const focusChange = findFirstFocusableSpecDiffChange(
+      specDiff.changes,
+      liveIds
+    );
+    const targetItemId = focusChange?.itemId ?? null;
+    setSpecDiffFocusItemId(targetItemId);
+
+    let cancelled = false;
+    let attempts = 0;
+    const tryScroll = () => {
+      if (cancelled) return;
+      attempts += 1;
+      const el =
+        targetItemId != null
+          ? document.getElementById(`kiosk-spec-item-${targetItemId}`)
+          : document.getElementById("kiosk-item-specifications");
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
+      if (attempts < 24) {
+        window.setTimeout(tryScroll, 50);
+      }
+    };
+    const startTimer = window.setTimeout(tryScroll, 50);
+    const clearFocusTimer = window.setTimeout(() => {
+      if (!cancelled) setSpecDiffFocusItemId(null);
+    }, 3500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(startTimer);
+      window.clearTimeout(clearFocusTimer);
+    };
+  }, [
+    specDiffFocusToken,
+    itemSpecificationsOpen,
+    specDiff,
+    activeItemSection,
+  ]);
+
   const showSpecDiffRowHighlight = showSpecDiffUi;
 
   const currentItemIds = useMemo(() => {
@@ -674,7 +737,8 @@ export function KioskStepDetailPanel({
 
   const progressTotalCount = currentItemIds.length;
 
-  const hasCuttingPlan = isCuttingPlanWorkable(cuttingPlan);
+  const hasCuttingPlan =
+    cuttingMapAllowed && isCuttingPlanWorkable(cuttingPlan);
 
   const allCutEntries = useMemo(() => {
     if (!cuttingPlan?.planData) return [];
@@ -884,17 +948,31 @@ export function KioskStepDetailPanel({
     if (!detail?.sectionId) {
       setCuttingPlan(null);
       setCuttingPlanFetchSettled(false);
+      setCuttingMapAllowed(false);
       return;
     }
     setCuttingPlanFetchSettled(false);
+    setCuttingPlan(null);
+    setCuttingMapAllowed(false);
     let cancelled = false;
     void (async () => {
       try {
+        const me = await getKioskMe();
+        if (cancelled) return;
+        const allowed = isCuttingMapAllowedWorkstation(me.workstationName);
+        setCuttingMapAllowed(allowed);
+        if (!allowed) {
+          setCuttingPlan(null);
+          return;
+        }
         const res = await getKioskCuttingPlan(detail.sectionId);
         if (cancelled) return;
         setCuttingPlan(isCuttingPlanWorkable(res) ? res : null);
       } catch {
-        if (!cancelled) setCuttingPlan(null);
+        if (!cancelled) {
+          setCuttingPlan(null);
+          setCuttingMapAllowed(false);
+        }
       } finally {
         if (!cancelled) setCuttingPlanFetchSettled(true);
       }
@@ -1336,6 +1414,7 @@ export function KioskStepDetailPanel({
               specDiff={specDiff}
               incremental={specDiffIncremental}
               onAcknowledge={handleSpecDiffAcknowledge}
+              onReviewChanges={handleReviewSpecDiffChanges}
             />
           ) : null}
 
@@ -1411,7 +1490,8 @@ export function KioskStepDetailPanel({
           </section>
 
           <section
-            className="rounded-lg border border-slate-200 bg-slate-50/80"
+            id="kiosk-item-specifications"
+            className="scroll-mt-28 rounded-lg border border-slate-200 bg-slate-50/80 md:scroll-mt-32"
             aria-labelledby="kiosk-item-specifications-heading"
           >
             <button
@@ -1477,6 +1557,7 @@ export function KioskStepDetailPanel({
                 <KioskItemSpecWithVersions
                   sectionId={activeItemSection.sectionId}
                   sectionName={activeItemSection.sectionName}
+                  resetToCurrentToken={specDiffFocusToken}
                   liveTable={
                 <div className="rounded-lg border border-slate-200">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
@@ -1545,6 +1626,9 @@ export function KioskStepDetailPanel({
                         const itemChange = specDiffByItemId.get(item.itemId);
                         const highlightRow =
                           showSpecDiffRowHighlight && itemChange != null;
+                        const focusPulse =
+                          specDiffFocusItemId != null &&
+                          specDiffFocusItemId === item.itemId;
                         const rowIndexClass = highlightRow
                           ? "sticky left-0 z-10 bg-orange-100 text-orange-950 shadow-[inset_-1px_0_0_0_rgb(226_232_240)]"
                           : `text-slate-700 ${kioskItemTableSticky.rowIndexCell}`;
@@ -1552,7 +1636,15 @@ export function KioskStepDetailPanel({
                           ? "bg-orange-100 text-orange-950"
                           : "text-slate-900";
                         return (
-                          <tr key={`${item.itemId}-${index}`}>
+                          <tr
+                            key={`${item.itemId}-${index}`}
+                            id={`kiosk-spec-item-${item.itemId}`}
+                            className={`scroll-mt-28 md:scroll-mt-32 ${
+                              focusPulse
+                                ? "ring-2 ring-inset ring-orange-500"
+                                : ""
+                            }`}
+                          >
                             <td
                               className={`border-b border-r border-slate-200 px-3 py-2 ${rowIndexClass}`}
                             >

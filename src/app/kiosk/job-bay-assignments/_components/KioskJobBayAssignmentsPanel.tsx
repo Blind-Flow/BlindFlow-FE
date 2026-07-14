@@ -77,6 +77,7 @@ type RowDraftState = {
   eaText: string;
   type: BayAssignmentType;
   bayText: string;
+  noteText: string;
   dirty: boolean;
   error: string | null;
   saved: boolean;
@@ -132,6 +133,7 @@ const jobBayAssignmentsTableColGroup = (
     <col className="w-[8.5rem]" />
     <col className="w-[4.5rem]" />
     <col />
+    <col className="w-[14rem]" />
   </colgroup>
 );
 
@@ -250,6 +252,32 @@ function JobBayAssignmentsTable({
           )}
         </td>
         <td className="px-3 py-2 align-middle">
+          {isEditing ? (
+            <input
+              value={draft?.noteText ?? ""}
+              onChange={(e) =>
+                onFieldChange(row.key, {
+                  noteText: e.target.value,
+                  dirty: true,
+                  error: null,
+                  saved: false,
+                })
+              }
+              maxLength={255}
+              className="min-h-10 w-full rounded-md border border-slate-300 px-2"
+              disabled={fieldsDisabled}
+              placeholder="Optional note"
+            />
+          ) : (
+            <span
+              className="block min-h-10 break-words py-2 text-slate-900"
+              title={draft?.noteText?.trim() || undefined}
+            >
+              {draft?.noteText?.trim() ? draft.noteText : "—"}
+            </span>
+          )}
+        </td>
+        <td className="px-3 py-2 align-middle">
           <div className="flex flex-wrap items-center gap-2">
             {row.isNew ? (
               <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-800">
@@ -327,7 +355,7 @@ function JobBayAssignmentsTable({
 
   return (
     <div className="min-w-0 overflow-x-auto rounded-md border border-slate-200 bg-white">
-      <table className="w-full min-w-[34rem] table-fixed text-left text-sm md:text-base">
+      <table className="w-full min-w-[42rem] table-fixed text-left text-sm md:text-base">
         {jobBayAssignmentsTableColGroup}
         <thead className="border-b border-slate-200 bg-slate-50">
             <tr>
@@ -335,13 +363,14 @@ function JobBayAssignmentsTable({
               <th className="px-3 py-2 font-semibold text-slate-700">EA</th>
               <th className="px-3 py-2 font-semibold text-slate-700">Type</th>
               <th className="px-3 py-2 font-semibold text-slate-700">Bay</th>
+              <th className="px-3 py-2 font-semibold text-slate-700">Note</th>
               <th className="px-3 py-2 font-semibold text-slate-700">Actions</th>
             </tr>
           </thead>
           <tbody>
             {groups.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-3 py-4 text-slate-500">
+                <td colSpan={6} className="px-3 py-4 text-slate-500">
                   No rows.
                 </td>
               </tr>
@@ -369,6 +398,7 @@ function JobBayAssignmentsTable({
                           {group.bundle.jobStatus}
                         </span>
                       </td>
+                      <td className="px-3 py-2 align-middle text-slate-900">—</td>
                       <td className="px-3 py-2 align-middle text-slate-900">—</td>
                       <td className="px-3 py-2 align-middle text-slate-900">—</td>
                       <td className="px-3 py-2 align-middle text-slate-900">—</td>
@@ -429,7 +459,7 @@ function JobBayAssignmentsTable({
                       key={`${group.bundle.jobId}-add`}
                       className="border-b border-slate-200 bg-slate-50/60"
                     >
-                      <td colSpan={5} className="px-3 py-1.5">
+                      <td colSpan={6} className="px-3 py-1.5">
                         <button
                           type="button"
                           onClick={() => onAddBay(group.bundle.jobId)}
@@ -586,6 +616,9 @@ export function KioskJobBayAssignmentsPanel() {
               : assignment?.bayNumber != null
                 ? String(assignment.bayNumber)
                 : "",
+            noteText: existing?.dirty
+              ? existing.noteText
+              : (assignment?.note ?? ""),
             dirty: existing?.dirty ?? false,
             error: existing?.error ?? null,
             saved: false,
@@ -640,6 +673,7 @@ export function KioskJobBayAssignmentsPanel() {
             eaText: String(assignment.ea),
             type: assignment.type,
             bayText: String(assignment.bayNumber),
+            noteText: assignment.note ?? "",
             dirty: false,
             error: null,
             saved: false,
@@ -684,6 +718,7 @@ export function KioskJobBayAssignmentsPanel() {
       const parsed = parseAssignmentFields({
         eaText: draft.eaText,
         bayText: draft.bayText,
+        noteText: draft.noteText,
       });
       if ("error" in parsed) {
         handleRowFieldChange(row.key, { error: parsed.error });
@@ -698,6 +733,7 @@ export function KioskJobBayAssignmentsPanel() {
             type: draft.type,
             bayNumber: parsed.bayNumber,
             workerUserId: sessionWorkerUserId,
+            ...(parsed.note ? { note: parsed.note } : {}),
           });
         } else {
           const body = buildKioskAssignmentPatchBody(
@@ -801,11 +837,6 @@ export function KioskJobBayAssignmentsPanel() {
     searchMode === "BAY_NUMBER" ? bayLoading : gridLoading;
 
   const noCredentials = !hasKioskCreds && !gridLoading;
-
-  const [leftGroups, rightGroups] = useMemo(() => {
-    const splitIndex = Math.ceil(jobGroups.length / 2);
-    return [jobGroups.slice(0, splitIndex), jobGroups.slice(splitIndex)];
-  }, [jobGroups]);
 
   const lastIdx = lastPageIndex(totalElements, pageSize);
   const canPrev = page > 0 && !gridLoading;
@@ -1010,23 +1041,9 @@ export function KioskJobBayAssignmentsPanel() {
           ) : bundles.length === 0 ? (
             <p className="mt-4 text-slate-600">No jobs in this view.</p>
           ) : (
-            <div className="mt-4 grid min-w-0 gap-4 lg:grid-cols-2">
+            <div className="mt-4 min-w-0">
               <JobBayAssignmentsTable
-                groups={leftGroups}
-                rowDrafts={rowDrafts}
-                editingRowKeys={editingRowKeys}
-                savingRowKey={savingRowKey}
-                deletingRowKey={deletingRowKey}
-                onFieldChange={handleRowFieldChange}
-                onSaveRow={handleSaveRow}
-                onDeleteRow={handleDeleteRow}
-                onCancelNewRow={handleCancelNewRow}
-                onStartEditRow={handleStartEditRow}
-                onCancelEditRow={handleCancelEditRow}
-                onAddBay={handleAddBay}
-              />
-              <JobBayAssignmentsTable
-                groups={rightGroups}
+                groups={jobGroups}
                 rowDrafts={rowDrafts}
                 editingRowKeys={editingRowKeys}
                 savingRowKey={savingRowKey}

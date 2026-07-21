@@ -96,6 +96,10 @@ import {
   orderDateInputToApiValue,
 } from "@/lib/office/orderAtField";
 import {
+  jobAmountToInputValue,
+  parseJobAmountInput,
+} from "@/lib/office/jobAmount";
+import {
   JobStepsSectionTabBar,
   formatJobSectionFieldHeaderLabel,
   formatStepUserLabel,
@@ -280,6 +284,7 @@ export default function JobEditPage() {
   const invoiceFilesInputRef = useRef<HTMLInputElement | null>(null);
 
   const [remarks, setRemarks] = useState("");
+  const [amountInput, setAmountInput] = useState("");
   const [priorityValue, setPriorityValue] = useState("");
   const [pickupType, setPickupType] = useState("");
   const [itemsJson, setItemsJson] = useState<Record<number, string>>({});
@@ -992,6 +997,7 @@ export default function JobEditPage() {
         if (loadJobSeqRef.current !== loadSeq) return;
         setJob(res);
         setRemarks(res.remarks ?? "");
+        setAmountInput(jobAmountToInputValue(res.amount));
         setJobNoValue(res.jobNo ?? "");
         setOrderNoValue(res.orderNo ?? "");
         setPriorityValue(officeJobPrioritySlug(res.priority));
@@ -1134,6 +1140,24 @@ export default function JobEditPage() {
         return;
       }
 
+      const amountParsed = parseJobAmountInput(amountInput);
+      if (amountParsed.ok === false) {
+        setError(amountParsed.message);
+        return;
+      }
+
+      const applyAmountDelta = (body: JobUpdateRequest) => {
+        // Empty input = omit (keep existing). Clear is not supported.
+        if (amountParsed.value == null) return;
+        const current =
+          job.amount == null || !Number.isFinite(job.amount)
+            ? null
+            : Math.round(job.amount * 100) / 100;
+        if (current !== amountParsed.value) {
+          body.amount = amountParsed.value;
+        }
+      };
+
       if (isOfficeTerminalJobStatus(job.status)) {
         const body: JobUpdateRequest = {};
         if (trimmedRemarks !== (job.remarks ?? "")) {
@@ -1142,6 +1166,7 @@ export default function JobEditPage() {
         if (trimmedOrderNo !== (job.orderNo ?? "")) {
           body.orderNo = trimmedOrderNo;
         }
+        applyAmountDelta(body);
         if (Object.keys(body).length === 0) {
           setError("No changes to save.");
           return;
@@ -1181,6 +1206,8 @@ export default function JobEditPage() {
       if (trimmedOrderNo !== (job.orderNo ?? "")) {
         body.orderNo = trimmedOrderNo;
       }
+
+      applyAmountDelta(body);
 
       if (priorityValue !== officeJobPrioritySlug(job.priority)) {
         body.priority = prioritySlugToNumber(priorityValue);
@@ -1338,6 +1365,7 @@ export default function JobEditPage() {
       job,
       jobId,
       remarks,
+      amountInput,
       orderNoValue,
       orderAtValue,
       priorityValue,
@@ -1816,7 +1844,7 @@ export default function JobEditPage() {
                 {savingContent
                   ? "Saving…"
                   : isTerminalJob
-                    ? "Save remarks"
+                    ? "Save remarks & amount"
                     : "Save changes"}
               </button>
             ) : null}
@@ -1856,9 +1884,9 @@ export default function JobEditPage() {
               role="status"
             >
               This is a shipped or cancelled order. Only{" "}
-              <strong>Remarks</strong> and <strong>Order number</strong> can be
-              edited. View pickup history and receipts on the Pickups tab of the
-              job detail page.
+              <strong>Remarks</strong>, <strong>Order number</strong>, and{" "}
+              <strong>Amount</strong> can be edited. View pickup history and
+              receipts on the Pickups tab of the job detail page.
             </div>
           ) : null}
           {/* Order info: four subsections in one row under Job detail */}
@@ -2047,7 +2075,7 @@ export default function JobEditPage() {
                       className={`${ORDER_INFO_EDIT_CONTROL_CLASS} cursor-not-allowed bg-slate-100 text-slate-500`}
                     />
                   </div>
-                  <div className="flex flex-col gap-0.5">
+                  <div className="flex min-w-0 flex-col gap-0.5">
                     <p
                       id="orderinfo-edit-orderno-caption"
                       className="text-xs text-slate-600"
@@ -2070,9 +2098,12 @@ export default function JobEditPage() {
               <OrderInfoSubsection title="Product & handling">
                 <div className="flex min-h-0 flex-1 flex-col gap-1.5">
                 <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-x-3 gap-y-1.5 sm:grid-cols-2">
-                  <div className="flex flex-col gap-0.5">
+                  <div className="flex min-w-0 flex-col gap-0.5">
                     <p className="text-xs text-slate-600">Category</p>
-                    <div className={ORDER_INFO_READONLY_BOX_CLASS}>
+                    <div
+                      className={`${ORDER_INFO_READONLY_BOX_CLASS} truncate`}
+                      title={categoryDisplay}
+                    >
                       {categoryDisplay}
                     </div>
                   </div>
@@ -2142,23 +2173,23 @@ export default function JobEditPage() {
                     </select>
                   </div>
                 </div>
-                <div className="mt-auto flex min-w-0 shrink-0 flex-col gap-0.5">
+                <div className="mt-auto grid min-w-0 shrink-0 grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
+                  <div className="flex min-w-0 flex-col gap-0.5">
                     <p className="text-xs text-slate-600">Files</p>
-                    <div className={ORDER_INFO_READONLY_BOX_CLASS}>
-                      {isTerminalJob ? (
-                        <JobFilesPanel
-                          variant="detail"
-                          align="right"
-                          attachments={attachments}
-                          invoiceDocuments={invoiceDocuments}
-                          loadingAttachments={loadingAttachments}
-                          loadingInvoiceDocuments={loadingInvoiceDocuments}
-                          downloadingAttachmentId={downloadingAttachmentId}
-                          downloadingInvoiceDocumentId={downloadingInvoiceDocumentId}
-                          onDownloadAttachment={handleDownloadAttachment}
-                          onDownloadInvoiceDocument={handleDownloadInvoiceDocument}
-                        />
-                      ) : (
+                    {isTerminalJob ? (
+                      <JobFilesPanel
+                        variant="detail"
+                        align="right"
+                        attachments={attachments}
+                        invoiceDocuments={invoiceDocuments}
+                        loadingAttachments={loadingAttachments}
+                        loadingInvoiceDocuments={loadingInvoiceDocuments}
+                        downloadingAttachmentId={downloadingAttachmentId}
+                        downloadingInvoiceDocumentId={downloadingInvoiceDocumentId}
+                        onDownloadAttachment={handleDownloadAttachment}
+                        onDownloadInvoiceDocument={handleDownloadInvoiceDocument}
+                      />
+                    ) : (
                       <JobFilesPanel
                         variant="edit"
                         align="right"
@@ -2194,8 +2225,32 @@ export default function JobEditPage() {
                         onDeleteInvoiceDocument={handleDeleteInvoiceDocument}
                         deletingInvoiceDocumentId={deletingInvoiceDocumentId}
                       />
-                      )}
-                    </div>
+                    )}
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <p
+                      id="orderinfo-edit-amount-caption"
+                      className="text-xs text-slate-600"
+                    >
+                      Amount (AUD)
+                    </p>
+                    <input
+                      id="job-amount"
+                      type="text"
+                      inputMode="decimal"
+                      aria-labelledby="orderinfo-edit-amount-caption"
+                      value={amountInput}
+                      onChange={(e) => setAmountInput(e.target.value)}
+                      placeholder="Optional"
+                      className={ORDER_INFO_EDIT_CONTROL_CLASS}
+                    />
+                    {job?.amount != null && Number.isFinite(job.amount) ? (
+                      <p className="text-[11px] text-slate-500">
+                        Leave blank to keep the current amount (clear not
+                        supported).
+                      </p>
+                    ) : null}
+                  </div>
                 </div>
                 </div>
               </OrderInfoSubsection>

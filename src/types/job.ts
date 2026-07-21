@@ -29,6 +29,8 @@ export interface JobCreateRequest {
   jobNo?: string | null;
   orderNo: string;
   remarks?: string;
+  /** Optional AUD amount (NUMERIC(12,2)). Omit when unset. */
+  amount?: number | null;
   priority?: 0 | 1 | 2 | 3;
   pickupType?: string;
   orderAt?: string; // ISO datetime
@@ -176,6 +178,8 @@ export interface JobSummaryResponse {
   /** 0–100, 완료 스텝 ÷ 전체 스텝(정수 내림) */
   productionProgressPercent: number;
   orderAt: string | null; // ISO datetime
+  /** Optional AUD amount (NUMERIC(12,2)); null/omit when unset */
+  amount?: number | null;
   referencedJobIds: number[] | null;
   createdAt: string; // ISO 8601
   createdByUserId?: number;
@@ -243,6 +247,8 @@ export interface JobDetailResponse {
   jobNo: string;
   orderNo: string | null;
   remarks: string | null;
+  /** Optional AUD amount (NUMERIC(12,2)); null/omit when unset */
+  amount?: number | null;
   priority: string;
   pickupType: string | null;
   status: string;
@@ -331,6 +337,12 @@ export interface JobUpdateRequest {
   priority?: 0 | 1 | 2 | 3;
   /** ISO datetime. null이면 주문 일시 제거 */
   orderAt?: string | null;
+  /**
+   * Optional AUD amount (NUMERIC(12,2)).
+   * Omit key (or null from BE) = no change. FE sends number only when changed;
+   * clear is not supported.
+   */
+  amount?: number | null;
   /** 미전송 시 변경 없음, 빈 배열([])이면 참조 전부 제거 */
   referencedJobIds?: number[];
   items?: JobUpdateItem[];

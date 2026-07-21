@@ -34,6 +34,7 @@ import {
 import type { TemplateSummaryDto, TemplateDetailDto } from "@/types/template";
 import { JOB_PICKUP_TYPE, JOB_PRIORITY_NUMBER } from "@/constants/job";
 import { orderDateInputToApiValue } from "@/lib/office/orderAtField";
+import { parseJobAmountInput } from "@/lib/office/jobAmount";
 import {
   isJobNoErrorCode,
   resolveJobNoErrorMessage,
@@ -124,6 +125,7 @@ export default function JobNewPage() {
     jobNo: string;
     orderNo: string;
     remarks: string;
+    amount: string;
     priority: 0 | 1 | 2 | 3 | "";
     pickupType: "" | "Pick Up" | "Delivery";
     orderAt: string;
@@ -133,6 +135,7 @@ export default function JobNewPage() {
     jobNo: "",
     orderNo: "",
     remarks: "",
+    amount: "",
     priority: JOB_PRIORITY_NUMBER.NORMAL,
     pickupType: "Pick Up",
     orderAt: "",
@@ -653,6 +656,11 @@ export default function JobNewPage() {
         items: prepared.items.map((itemData) => ({ itemData })),
       });
     }
+    const amountParsed = parseJobAmountInput(jobForm.amount);
+    if (amountParsed.ok === false) {
+      return { payload: {} as JobCreateRequest, error: amountParsed.message };
+    }
+
     return {
       payload: {
         clientId: jobForm.clientId,
@@ -660,6 +668,7 @@ export default function JobNewPage() {
         ...(jobForm.jobNo.trim() ? { jobNo: jobForm.jobNo.trim() } : {}),
         orderNo: jobForm.orderNo.trim(),
         remarks: jobForm.remarks.trim() || undefined,
+        ...(amountParsed.value != null ? { amount: amountParsed.value } : {}),
         priority:
           jobForm.priority === ""
             ? undefined
@@ -1131,59 +1140,82 @@ export default function JobNewPage() {
                     </select>
                   </div>
                 </div>
-                <div className="mt-auto flex min-w-0 shrink-0 flex-col gap-0.5">
+                <div className="mt-auto grid min-w-0 shrink-0 grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
+                  <div className="flex min-w-0 flex-col gap-0.5">
                     <p className="text-xs text-slate-600">Original document (PDF)</p>
-                    <div className={ORDER_INFO_READONLY_BOX_CLASS}>
-                      <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <input
-                          id="job-originalFile"
-                          type="file"
-                          accept="application/pdf"
-                          className="hidden"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0] ?? null;
-                            if (originalFilePreviewUrl) {
-                              URL.revokeObjectURL(originalFilePreviewUrl);
-                            }
-                            if (file) {
-                              setOriginalFile(file);
-                              setOriginalFilePreviewUrl(URL.createObjectURL(file));
-                            } else {
-                              setOriginalFile(null);
-                              setOriginalFilePreviewUrl(null);
-                            }
-                          }}
-                        />
-                        <label
-                          htmlFor="job-originalFile"
-                          className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border-2 border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
-                        >
-                          {originalFile ? "Replace file" : "Upload file"}
-                        </label>
+                    <div
+                      className={`${ORDER_INFO_READONLY_BOX_CLASS} flex min-w-0 flex-nowrap items-center gap-2`}
+                    >
+                      <input
+                        id="job-originalFile"
+                        type="file"
+                        accept="application/pdf"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] ?? null;
+                          if (originalFilePreviewUrl) {
+                            URL.revokeObjectURL(originalFilePreviewUrl);
+                          }
+                          if (file) {
+                            setOriginalFile(file);
+                            setOriginalFilePreviewUrl(URL.createObjectURL(file));
+                          } else {
+                            setOriginalFile(null);
+                            setOriginalFilePreviewUrl(null);
+                          }
+                        }}
+                      />
+                      <label
+                        htmlFor="job-originalFile"
+                        className="inline-flex shrink-0 cursor-pointer items-center rounded-md border border-slate-200 bg-white px-2.5 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        {originalFile ? "Replace" : "Upload file"}
+                      </label>
+                      {originalFilePreviewUrl && originalFile ? (
                         <button
                           type="button"
-                          disabled={!originalFilePreviewUrl}
                           onClick={() => {
-                            if (originalFilePreviewUrl) {
-                              window.open(
-                                originalFilePreviewUrl,
-                                "_blank",
-                                "noopener,noreferrer"
-                              );
-                            }
+                            window.open(
+                              originalFilePreviewUrl,
+                              "_blank",
+                              "noopener,noreferrer"
+                            );
                           }}
-                          className="inline-flex shrink-0 items-center gap-2 rounded-lg border-2 border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                          className="min-w-0 flex-1 truncate text-left text-sm text-[#0070ba] hover:underline"
+                          title={`${originalFile.name} — click to view`}
                         >
-                          View file
+                          {originalFile.name}
                         </button>
-                        <p
-                          className="min-w-0 flex-1 truncate text-xs text-slate-500 sm:text-sm"
-                          title={originalFile?.name}
-                        >
-                          {originalFile?.name ?? "No file selected"}
-                        </p>
-                      </div>
+                      ) : (
+                        <span className="min-w-0 flex-1 truncate text-sm text-slate-500">
+                          No file selected
+                        </span>
+                      )}
                     </div>
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <p
+                      id="orderinfo-amount-caption"
+                      className="text-xs text-slate-600"
+                    >
+                      Amount (AUD)
+                    </p>
+                    <input
+                      id="job-amount"
+                      type="text"
+                      inputMode="decimal"
+                      aria-labelledby="orderinfo-amount-caption"
+                      value={jobForm.amount}
+                      onChange={(e) =>
+                        setJobForm((prev) => ({
+                          ...prev,
+                          amount: e.target.value,
+                        }))
+                      }
+                      placeholder="Optional"
+                      className={`w-full ${ORDER_FIELD_CLASS}`}
+                    />
+                  </div>
                 </div>
                 </div>
               </OrderInfoSubsection>

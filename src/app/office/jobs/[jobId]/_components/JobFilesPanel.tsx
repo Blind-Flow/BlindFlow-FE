@@ -3,6 +3,10 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { ChevronDown } from "lucide-react";
 import { INVOICE_UPLOAD_LIMITS_HINT } from "@/lib/office/invoiceDocumentLimits";
+import {
+  ORDER_INFO_EDIT_CONTROL_CLASS,
+  ORDER_INFO_READONLY_BOX_CLASS,
+} from "@/app/office/_components/orderInfoAppearance";
 import type { JobFileAttachment, JobInvoiceDocumentItem } from "@/types/job";
 
 type Align = "left" | "right";
@@ -81,9 +85,12 @@ export function JobFilesPanel(props: JobFilesPanelProps) {
   }, [open]);
 
   const alignClass = align === "right" ? "right-0" : "left-0";
+  const triggerClass = isEdit
+    ? `${ORDER_INFO_EDIT_CONTROL_CLASS} flex items-center justify-between gap-1.5 text-left font-medium hover:bg-slate-100`
+    : `${ORDER_INFO_READONLY_BOX_CLASS} flex w-full items-center justify-between gap-1.5 text-left font-medium hover:bg-slate-100`;
 
   return (
-    <div className="relative inline-block shrink-0" ref={rootRef}>
+    <div className="relative w-full min-w-0" ref={rootRef}>
       <button
         type="button"
         id={triggerId}
@@ -91,11 +98,11 @@ export function JobFilesPanel(props: JobFilesPanelProps) {
         aria-haspopup="true"
         aria-controls={panelId}
         onClick={() => setOpen((prev) => !prev)}
-        className="inline-flex items-center gap-1.5 rounded-lg border-2 border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+        className={triggerClass}
       >
-        Files ({totalCount})
+        <span>Files ({totalCount})</span>
         <ChevronDown
-          className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`}
+          className={`h-4 w-4 shrink-0 transition-transform ${open ? "rotate-180" : ""}`}
           aria-hidden
         />
       </button>

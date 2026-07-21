@@ -107,6 +107,7 @@ import {
   OFFICE_JOB_LIST_SCOPE,
   OFFICE_JOB_LIST_ACTIVE_DEFAULT_SORT,
 } from "@/constants/officeJobList";
+import { formatAud } from "@/lib/office/jobAmount";
 import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryModalContext";
 import { OfficeJobListProductionCell } from "@/app/office/jobs/_components/OfficeJobListProductionCell";
 import {
@@ -2293,6 +2294,11 @@ function OfficeJobsListPageContent() {
                   <th className="px-4 py-3 font-medium text-slate-700">
                     Order at
                   </th>
+                  {isInvoiceQueue ? (
+                    <th className="px-4 py-3 font-medium text-slate-700">
+                      Amount
+                    </th>
+                  ) : null}
                   <th className="px-4 py-3 font-medium text-slate-700">By</th>
                   <th className="w-24 px-3 py-3 font-medium text-slate-700">
                     Progress
@@ -2370,6 +2376,11 @@ function OfficeJobsListPageContent() {
                     <td className="px-4 py-3 text-xs text-slate-500">
                       {formatOrderAtDate(job.orderAt)}
                     </td>
+                    {isInvoiceQueue ? (
+                      <td className="px-4 py-3 text-sm tabular-nums text-slate-700">
+                        {formatAud(job.amount)}
+                      </td>
+                    ) : null}
                     <td className="px-4 py-3 text-xs text-slate-500">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span>{job.createdByName?.trim() || "—"}</span>

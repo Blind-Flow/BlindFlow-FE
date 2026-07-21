@@ -4,58 +4,12 @@ import { ChevronDown, Download, FileText, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import {
-  getKioskJobFiles,
-  postKioskJobFilePresign,
-} from "@/lib/api/kioskJobFiles";
-import {
-  KIOSK_CLIENT_CODE_NO_CREDENTIALS,
-  KioskApiError,
-} from "@/lib/api/kioskFetcher";
+  getKioskJobFilePresignErrorMessage,
+  getKioskJobFilesErrorMessage,
+  loadKioskJobFiles,
+  openKioskJobFileInNewTab,
+} from "@/lib/kiosk/kioskJobFileActions";
 import type { KioskJobFileListItem } from "@/types/kioskJobFiles";
-
-function isKioskApiError(e: unknown): e is KioskApiError {
-  return e instanceof KioskApiError;
-}
-
-function getKioskJobFilesErrorMessage(e: unknown): string {
-  if (isKioskApiError(e)) {
-    if (
-      e.code === KIOSK_CLIENT_CODE_NO_CREDENTIALS ||
-      e.httpStatus === 401
-    ) {
-      return "Sign-in failed. Open kiosk setup and enter your device code again.";
-    }
-    if (e.httpStatus === 403) {
-      return "These files are not available from this station for this job. The job may be assigned elsewhere or the step may already be completed.";
-    }
-    const code = e.code.toUpperCase();
-    if (
-      code.includes("MISMATCH") ||
-      code.includes("JOBSTEP") ||
-      code.includes("403")
-    ) {
-      return "These files are not available from this station for this job. The job may be assigned elsewhere or the step may already be completed.";
-    }
-    return e.message || "Failed to load job files.";
-  }
-  return e instanceof Error ? e.message : "Failed to load job files.";
-}
-
-function getKioskJobFilePresignErrorMessage(e: unknown): string {
-  if (isKioskApiError(e)) {
-    if (
-      e.code === KIOSK_CLIENT_CODE_NO_CREDENTIALS ||
-      e.httpStatus === 401
-    ) {
-      return "Sign-in failed. Open kiosk setup and try again.";
-    }
-    if (e.httpStatus === 403) {
-      return "Download is not available from this station for this file.";
-    }
-    return e.message || "Failed to get download link.";
-  }
-  return e instanceof Error ? e.message : "Failed to get download link.";
-}
 
 export function KioskStepJobFilesSection({ jobId }: { jobId: number }) {
   const [open, setOpen] = useState(false);
@@ -67,7 +21,7 @@ export function KioskStepJobFilesSection({ jobId }: { jobId: number }) {
   const loadFiles = useCallback(async () => {
     setListError(null);
     try {
-      const list = await getKioskJobFiles(jobId);
+      const list = await loadKioskJobFiles(jobId);
       setFiles(list);
     } catch (e) {
       setListError(getKioskJobFilesErrorMessage(e));
@@ -83,12 +37,8 @@ export function KioskStepJobFilesSection({ jobId }: { jobId: number }) {
     setDownloadError(null);
     setDownloadingId(file.fileId);
     try {
-      const { downloadUrl } = await postKioskJobFilePresign(
-        jobId,
-        file.fileId
-      );
-      const w = window.open(downloadUrl, "_blank", "noopener,noreferrer");
-      if (w == null) {
+      const opened = await openKioskJobFileInNewTab(jobId, file.fileId);
+      if (!opened) {
         setDownloadError(
           "The browser blocked the download window. Allow popups for this page or try again."
         );

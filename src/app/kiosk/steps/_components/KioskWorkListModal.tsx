@@ -7,6 +7,7 @@ import { kioskSelectedChipClassName } from "@/app/kiosk/_constants/kioskTheme";
 
 import { KioskCuttingWorkModePanel } from "./KioskCuttingWorkModeModal";
 import { KioskItemWorkListPanel } from "./KioskItemWorkListModal";
+import { KioskWorkListJobFilesButton } from "./KioskWorkListJobFilesButton";
 import {
   CUT_WIDTH_FILTER_ALL,
   CUT_WIDTH_FILTER_STORAGE_KEY,
@@ -34,6 +35,7 @@ export function KioskWorkListModal({
   open,
   onClose,
   stepId,
+  jobId,
   hasCuttingPlan,
   cuttingPlan,
   sectionItems,
@@ -52,6 +54,7 @@ export function KioskWorkListModal({
   open: boolean;
   onClose: () => void;
   stepId: number;
+  jobId: number;
   hasCuttingPlan: boolean;
   cuttingPlan: CuttingPlanResponse | null;
   sectionItems: ItemDetailDto[];
@@ -199,6 +202,7 @@ export function KioskWorkListModal({
               </select>
             </label>
           ) : null}
+          <KioskWorkListJobFilesButton jobId={jobId} />
           <button
             type="button"
             onClick={onClose}

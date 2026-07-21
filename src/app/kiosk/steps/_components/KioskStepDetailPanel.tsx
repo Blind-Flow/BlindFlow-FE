@@ -1737,6 +1737,7 @@ export function KioskStepDetailPanel({
             open={workListOpen}
             onClose={closeWorkList}
             stepId={detail.stepId}
+            jobId={detail.jobId}
             hasCuttingPlan={hasCuttingPlan}
             cuttingPlan={hasCuttingPlan ? cuttingPlan : null}
             sectionItems={detail.items ?? []}

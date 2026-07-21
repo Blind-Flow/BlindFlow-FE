@@ -54,6 +54,7 @@ import { OfficeJobItemsFullscreenModal } from "./_components/OfficeJobItemsFulls
 import { OfficeSectionItemsWithVersions } from "./_components/OfficeSectionItemsWithVersions";
 import { formatOfficeJobPriorityLabel } from "@/constants/job";
 import { ORDER_INFO_READONLY_BOX_CLASS } from "@/app/office/_components/orderInfoAppearance";
+import { formatAud } from "@/lib/office/jobAmount";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 import { useFabricCuttingSections } from "@/hooks/useFabricCuttingSections";
 import { consumeJobCuttingPlanFlashMessage } from "@/lib/cuttingPlan/autoCalculateCuttingPlansAfterSave";
@@ -491,7 +492,7 @@ export default function JobDetailPage() {
               >
                 <Pencil className="h-4 w-4" />
                 {isOfficeTerminalJobStatus(job.status)
-                  ? "Edit remarks"
+                  ? "Edit remarks & amount"
                   : "Edit"}
               </Link>
             ) : null}
@@ -574,18 +575,28 @@ export default function JobDetailPage() {
                       <p className="text-xs text-slate-600">Job number</p>
                       {readOnlyBox(job.jobNo?.trim() ? job.jobNo : "—")}
                     </div>
-                    <div className="flex flex-col gap-0.5">
+                    <div className="flex min-w-0 flex-col gap-0.5">
                       <p className="text-xs text-slate-600">Order number</p>
-                      {readOnlyBox(job.orderNo?.trim() ? job.orderNo : "—")}
+                      <div
+                        className={`${ORDER_INFO_READONLY_BOX_CLASS} overflow-x-auto`}
+                      >
+                        <span className="whitespace-nowrap">
+                          {job.orderNo?.trim() ? job.orderNo : "—"}
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </OrderInfoSubsection>
 
                 <OrderInfoSubsection title="Product & handling">
                   <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
-                    <div className="flex flex-col gap-0.5">
+                    <div className="flex min-w-0 flex-col gap-0.5">
                       <p className="text-xs text-slate-600">Category</p>
-                      {readOnlyBox(categoryDisplay)}
+                      {readOnlyBox(
+                        <span className="block truncate" title={categoryDisplay}>
+                          {categoryDisplay}
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-col gap-0.5">
                       <p className="text-xs text-slate-600">Priority</p>
@@ -609,9 +620,9 @@ export default function JobDetailPage() {
                       <p className="text-xs text-slate-600">Pickup type</p>
                       {readOnlyBox(job.pickupType?.trim() ? job.pickupType : "—")}
                     </div>
-                    <div className="flex min-w-0 flex-col gap-0.5 sm:col-span-2">
-                      <p className="text-xs text-slate-600">Files</p>
-                      <div className={ORDER_INFO_READONLY_BOX_CLASS}>
+                    <div className="grid min-w-0 grid-cols-1 gap-x-3 gap-y-1.5 sm:col-span-2 sm:grid-cols-2">
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <p className="text-xs text-slate-600">Files</p>
                         <JobFilesPanel
                           variant="detail"
                           align="left"
@@ -624,6 +635,10 @@ export default function JobDetailPage() {
                           onDownloadAttachment={handleDownloadAttachment}
                           onDownloadInvoiceDocument={handleDownloadInvoiceDocument}
                         />
+                      </div>
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <p className="text-xs text-slate-600">Amount (AUD)</p>
+                        {readOnlyBox(formatAud(job.amount))}
                       </div>
                     </div>
                   </div>

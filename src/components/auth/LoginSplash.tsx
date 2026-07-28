@@ -2,8 +2,6 @@
 
 import { BlindFlowBrand } from "@/components/brand/BlindFlowBrand";
 import {
-  blindflowCardClassName,
-  blindflowCardHeaderClassName,
   blindflowPageShellClassName,
   blindflowPrimaryButtonClassName,
 } from "@/lib/theme/blindflowTheme";
@@ -16,13 +14,15 @@ type LoginSplashProps = {
 const SPLASH_COPY = {
   client: {
     portalLabel: "Client portal",
-    tagline: "Track your orders from registration to pickup.",
-    cta: "Continue to sign in",
+    pitch: "Track your orders from registration to pickup.",
+    points: ["View your jobs", "Follow progress", "Manage pickups"] as const,
+    cta: "Get started",
   },
   office: {
     portalLabel: "Office portal",
-    tagline: "Connect your factory floor to one digital workspace.",
-    cta: "Continue to sign in",
+    pitch: "Connect your factory floor to one digital workspace.",
+    points: ["Run the floor", "Track every job", "Ship with confidence"] as const,
+    cta: "Get started",
   },
 } as const;
 
@@ -30,39 +30,49 @@ export function LoginSplash({ portal, onContinue }: LoginSplashProps) {
   const copy = SPLASH_COPY[portal];
 
   return (
-    <div
-      className={`flex min-h-dvh flex-col items-center justify-center px-5 py-8 sm:px-6 md:py-10 ${blindflowPageShellClassName}`}
-    >
-      <div className="animate-fade-in-up mx-auto flex w-full max-w-xl flex-col gap-6 md:max-w-2xl md:gap-8">
-        <div className={blindflowCardClassName}>
-          <div className={`${blindflowCardHeaderClassName} text-center sm:text-left`}>
-            <div className="flex justify-center sm:justify-start">
-              <BlindFlowBrand subtitle={copy.portalLabel} />
-            </div>
-            <h1 className="mt-4 text-2xl font-semibold tracking-tight text-slate-900 md:text-3xl">
-              Welcome
-            </h1>
-            <p className="mt-1 text-base text-slate-600">{copy.tagline}</p>
-          </div>
+    <main className={blindflowPageShellClassName}>
+      <div className="relative mx-auto flex min-h-dvh w-full max-w-md flex-col px-5 pt-[max(2rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        <div className="flex flex-1 flex-col items-center justify-center text-center">
+          <BlindFlowBrand
+            subtitle={copy.portalLabel}
+            size="xl"
+            layout="stack"
+            logoClassName="animate-splash-logo-in"
+            textClassName="animate-fade-in-up-delay-1"
+          />
+
+          <p className="animate-fade-in-up-delay-2 mt-8 max-w-sm text-base leading-relaxed text-slate-600">
+            {copy.pitch}
+          </p>
+
+          <ul className="mt-8 flex w-full max-w-xs flex-col gap-2.5 text-sm font-medium text-slate-800">
+            {copy.points.map((point, index) => (
+              <li
+                key={point}
+                className={
+                  index === 0
+                    ? "animate-fade-in-up-delay-3"
+                    : index === 1
+                      ? "animate-fade-in-up-delay-4"
+                      : "animate-fade-in-up-delay-5"
+                }
+              >
+                {point}
+              </li>
+            ))}
+          </ul>
         </div>
 
-        <div className="flex flex-col gap-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:gap-6 md:p-8">
-          <p className="text-center text-sm text-slate-600 md:text-base">
-            Sign in to view jobs, track progress, and manage your orders.
-          </p>
+        <div className="animate-fade-in-up-delay-6 flex shrink-0 flex-col gap-3">
           <button
             type="button"
             onClick={onContinue}
-            className={`${blindflowPrimaryButtonClassName} min-h-12 w-full px-6 text-base md:min-h-14 md:text-lg`}
+            className={`${blindflowPrimaryButtonClassName} min-h-12 w-full px-6 text-base`}
           >
             {copy.cta}
           </button>
         </div>
-
-        <p className="text-center text-xs text-slate-500 md:text-sm">
-          Digital manufacturing management for World Blinds
-        </p>
       </div>
-    </div>
+    </main>
   );
 }

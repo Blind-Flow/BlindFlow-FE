@@ -1772,7 +1772,7 @@ function OfficeJobsListPageContent() {
                   <input
                     id="filter-keyword"
                     type="search"
-                    placeholder="Job no. or remarks…"
+                    placeholder="JobNo or remarks"
                     value={keyword}
                     onChange={(e) => setKeyword(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && applyKeywordImmediately()}

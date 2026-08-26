@@ -66,7 +66,7 @@ export default function NewClientMemberPage() {
       }
       setSubmitting(true);
       registerUser(body)
-        .then(() => router.push(`/office/clients/${clientId}/edit#members`))
+        .then(() => router.push(`/office/clients/${clientId}#members`))
         .catch((err) => {
           setError(registerUserErrorMessage(err));
         })
@@ -87,7 +87,7 @@ export default function NewClientMemberPage() {
     return (
       <div className="space-y-4">
         <Link
-          href={Number.isNaN(clientId) ? "/office/clients" : `/office/clients/${clientId}/edit`}
+          href={Number.isNaN(clientId) ? "/office/clients" : `/office/clients/${clientId}`}
           className="inline-flex items-center gap-1 text-slate-600 hover:text-[#0070ba]"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -104,7 +104,7 @@ export default function NewClientMemberPage() {
     <div className="animate-fade-in mx-auto max-w-xl">
       <div className="mb-6 flex items-center gap-4">
         <Link
-          href={`/office/clients/${clientId}/edit#members`}
+          href={`/office/clients/${clientId}#members`}
           className="inline-flex items-center gap-1 text-slate-600 hover:text-[#0070ba]"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -192,7 +192,7 @@ export default function NewClientMemberPage() {
             {submitting ? "Saving…" : "Save"}
           </button>
           <Link
-            href={`/office/clients/${clientId}/edit#members`}
+            href={`/office/clients/${clientId}#members`}
             className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
             Cancel

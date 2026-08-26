@@ -54,8 +54,8 @@ export function getCuttingPlanItemDimensionLine(
 }
 
 /**
- * Floating hover panel for office maps (CuttingMapRectHover).
- * Plan index (digits only), W×H mm, optional label — never item_id.
+ * Detail lines for a cut-map piece (plan index, W×H, optional label).
+ * Never includes item_id.
  */
 export function resolveCuttingPlanItemHoverDetail(
   items: CuttingPlanItemSnapshot[],

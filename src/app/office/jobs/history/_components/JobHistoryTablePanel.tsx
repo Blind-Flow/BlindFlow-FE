@@ -336,7 +336,7 @@ export default function JobHistoryTablePanel({
                       type="search"
                       value={jobSearchQuery}
                       onChange={(e) => setJobSearchQuery(e.target.value)}
-                      placeholder="Job no., client, remarks…"
+                      placeholder="JobNo"
                       autoComplete="off"
                       aria-controls="job-history-job-results"
                       className="w-full rounded-md border border-slate-200 px-2 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"

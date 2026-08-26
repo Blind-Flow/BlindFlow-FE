@@ -85,7 +85,7 @@ export function CuttingMapView({
     const key = cuttingCutReactKey(cut, cutIndex);
     if (isOfficeLayout) {
       return (
-        <div key={key} className="aspect-[4/3] w-full min-h-0">
+        <div key={key} className="aspect-[4/3] w-full min-h-0 overflow-visible">
           <CuttingMapCutCanvas
             cut={cut}
             items={items}

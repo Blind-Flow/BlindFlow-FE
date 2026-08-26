@@ -13,6 +13,7 @@ import {
   ChevronUp,
   ChevronDown,
   ChevronsUpDown,
+  FileText,
 } from "lucide-react";
 import { getClients, deleteClient, activateClient } from "@/lib/api/clients";
 import { CLIENTS_PAGE_SIZE } from "@/lib/clients/listQuery";
@@ -293,6 +294,14 @@ export default function ClientsListPage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">
+                        <Link
+                          href={`/office/clients/${c.clientId}`}
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                          title="Detail"
+                        >
+                          <FileText className="h-4 w-4" />
+                          <span className="sr-only sm:not-sr-only">Detail</span>
+                        </Link>
                         {c.isActive ? (
                           <>
                             <Link
@@ -324,6 +333,14 @@ export default function ClientsListPage() {
                             {activatingId === c.clientId ? "…" : "Activate"}
                           </button>
                         )}
+                        <Link
+                          href={`/office/clients/${c.clientId}`}
+                          className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                          title="Go"
+                          aria-label="View detail"
+                        >
+                          <ChevronRight className="h-4 w-4" />
+                        </Link>
                       </div>
                     </td>
                   </tr>

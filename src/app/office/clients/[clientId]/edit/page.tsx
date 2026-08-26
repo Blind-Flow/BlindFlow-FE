@@ -80,7 +80,7 @@ function EditClientPageContent() {
       }
       setSubmitting(true);
       updateClient(clientId, body)
-        .then(() => router.push("/office/clients"))
+        .then(() => router.push(`/office/clients/${clientId}`))
         .catch((err) => {
           setError(err instanceof Error ? err.message : "Update failed.");
         })
@@ -118,11 +118,11 @@ function EditClientPageContent() {
     <div className="animate-fade-in mx-auto max-w-3xl">
       <div className="mb-6 flex items-center gap-4">
         <Link
-          href="/office/clients"
+          href={`/office/clients/${clientId}`}
           className="inline-flex items-center gap-1 text-slate-600 hover:text-[#0070ba]"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to list
+          Detail
         </Link>
       </div>
 
@@ -217,7 +217,7 @@ function EditClientPageContent() {
             {submitting ? "Saving…" : "Save"}
           </button>
           <Link
-            href="/office/clients"
+            href={`/office/clients/${clientId}`}
             className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
             Cancel

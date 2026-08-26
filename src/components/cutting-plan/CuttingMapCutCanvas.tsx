@@ -1,25 +1,16 @@
 "use client";
 
-import { useId, useMemo, useState, type MouseEvent } from "react";
+import { useId, useMemo } from "react";
 import { layoutCut } from "@/lib/cuttingPlan/layoutCut";
-import {
-  classifyOfficeCutRectLabelMode,
-  OFFICE_CUT_MAP_FONT_PX,
-  type CutMapRectLabelMode,
-} from "@/lib/cuttingPlan/cuttingMapDisplay";
+import { OFFICE_CUT_MAP_FONT_PX } from "@/lib/cuttingPlan/cuttingMapDisplay";
 import { useOfficeCutMapFontSizeMm } from "@/hooks/useOfficeCutMapFontSizeMm";
 import {
   buildCuttingPlanItemDisplayIndex,
   formatCuttingMapItemIdInline,
-  resolveCuttingPlanItemHoverDetail,
   resolveCuttingPlanItemMapContent,
   resolveCuttingPlanItemOfficeMapLines,
 } from "@/lib/cuttingPlan/cuttingPlanItemLabel";
 import { cuttingMapRectFontSize } from "@/lib/cuttingPlan/cuttingMapRectFontSize";
-import {
-  CuttingMapRectHover,
-  type CuttingMapRectHoverState,
-} from "./CuttingMapRectHover";
 import type {
   CuttingPlanCut,
   CuttingPlanItemSnapshot,
@@ -60,10 +51,6 @@ export function CuttingMapCutCanvas({
     targetFontPx: compact ? OFFICE_CUT_MAP_FONT_PX - 1 : OFFICE_CUT_MAP_FONT_PX,
   });
 
-  const [rectHover, setRectHover] = useState<CuttingMapRectHoverState | null>(
-    null
-  );
-
   const hatchId = useId().replace(/:/g, "");
   const clipId = useId().replace(/:/g, "");
 
@@ -71,14 +58,15 @@ export function CuttingMapCutCanvas({
     ? "text-sm font-medium text-slate-800"
     : "text-sm font-medium text-slate-900";
 
+  // Office labels may overflow piece bounds; keep frame visible so text is not clipped.
   const mapFrameClass = isOfficeDisplay
-    ? "h-full min-h-0 w-full overflow-hidden rounded-lg border border-slate-300 bg-white"
+    ? "h-full min-h-0 w-full overflow-visible rounded-lg border border-slate-300 bg-white"
     : "w-full overflow-hidden rounded-lg border border-slate-300 bg-white";
 
   const mapFrameStyle = isOfficeDisplay ? undefined : { maxWidth: maxWidthPx };
 
   const svgClass = isOfficeDisplay
-    ? "block h-full w-full"
+    ? "block h-full w-full overflow-visible"
     : "block h-auto w-full";
 
   return (
@@ -87,7 +75,7 @@ export function CuttingMapCutCanvas({
         Cut #{cut.cut_sequence} · {cut.roll_width_mm} mm roll × {cut.pull_length_mm}{" "}
         mm pull
       </p>
-      <div className={isOfficeDisplay ? "min-h-0 flex-1" : undefined}>
+      <div className={isOfficeDisplay ? "min-h-0 flex-1 overflow-visible" : undefined}>
         <div
           ref={isOfficeDisplay ? mapFrameRef : undefined}
           className={mapFrameClass}
@@ -96,6 +84,7 @@ export function CuttingMapCutCanvas({
           <svg
             viewBox={`0 0 ${w} ${h}`}
             preserveAspectRatio={isOfficeDisplay ? "xMidYMid meet" : undefined}
+            overflow={isOfficeDisplay ? "visible" : undefined}
             className={svgClass}
             role="img"
             aria-label={`Cut ${cut.cut_sequence} layout`}
@@ -122,6 +111,7 @@ export function CuttingMapCutCanvas({
               </pattern>
             </defs>
 
+            {/* Geometry stays clipped to the cut; labels render above without clipping. */}
             <g clipPath={`url(#${clipId})`}>
               {rightMarginWidth > 0 ? (
                 <rect
@@ -137,104 +127,75 @@ export function CuttingMapCutCanvas({
                 const isWaste = rect.isWaste || rect.itemId == null;
                 const fill = rect.isWaste ? `url(#${hatchId})` : "#dbeafe";
                 const stroke = rect.isWaste ? "#94a3b8" : "#0070ba";
-                const cx = rect.x + rect.width / 2;
-                const cy = rect.y + rect.height / 2;
-
-                if (isOfficeDisplay) {
-                  const labelMode = classifyOfficeCutRectLabelMode({
-                    rectWidth: rect.width,
-                    rectHeight: rect.height,
-                    fontSizeMm: officeFontSizeMm,
-                    isWaste,
-                    itemId: rect.itemId,
-                  });
-                  const lines = resolveOfficeInlineLines(
-                    items,
-                    rect.itemId,
-                    labelMode,
-                    displayIndexByItemId
-                  );
-                  const showRectHover =
-                    labelMode === "id-only" || labelMode === "hidden";
-
-                  return (
-                    <g key={`${rect.columnSequence}-${index}`}>
-                      <rect
-                        x={rect.x}
-                        y={rect.y}
-                        width={rect.width}
-                        height={rect.height}
-                        fill={fill}
-                        stroke={stroke}
-                        strokeWidth={Math.max(1, w * 0.002)}
-                        style={showRectHover ? { cursor: "help" } : undefined}
-                        onMouseEnter={
-                          showRectHover
-                            ? (event) =>
-                                setRectHover(
-                                  buildOfficeRectHoverState(
-                                    event,
-                                    items,
-                                    rect.itemId,
-                                    isWaste,
-                                    displayIndexByItemId
-                                  )
-                                )
-                            : undefined
-                        }
-                        onMouseLeave={
-                          showRectHover ? () => setRectHover(null) : undefined
-                        }
-                      />
-                      <OfficeCutRectLabel
-                        cx={cx}
-                        cy={cy}
-                        fontSize={officeFontSizeMm}
-                        lines={lines}
-                        labelMode={labelMode}
-                        isWaste={isWaste}
-                      />
-                    </g>
-                  );
-                }
-
-                const content = isWaste
-                  ? { lines: ["Waste"], title: "Waste" }
-                  : resolveCuttingPlanItemMapContent(items, rect.itemId!, {
-                      displayIndex: displayIndexByItemId?.get(rect.itemId!),
-                      mode: "standard",
-                    });
-                const fontSize = cuttingMapRectFontSize(rect.width, rect.height);
 
                 return (
-                  <g key={`${rect.columnSequence}-${index}`}>
-                    <rect
-                      x={rect.x}
-                      y={rect.y}
-                      width={rect.width}
-                      height={rect.height}
-                      fill={fill}
-                      stroke={stroke}
-                      strokeWidth={Math.max(1, w * 0.002)}
-                    />
-                    <DefaultCutRectLabel
-                      cx={cx}
-                      cy={cy}
-                      rectWidth={rect.width}
-                      rectHeight={rect.height}
-                      fontSize={fontSize}
-                      lines={content.lines}
-                      title={content.title}
-                      isWaste={isWaste}
-                      twoLine={false}
-                    />
-                  </g>
+                  <rect
+                    key={`geom-${rect.columnSequence}-${index}`}
+                    x={rect.x}
+                    y={rect.y}
+                    width={rect.width}
+                    height={rect.height}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={Math.max(1, w * 0.002)}
+                  />
                 );
               })}
             </g>
+
+            {isOfficeDisplay
+              ? rects.map((rect, index) => {
+                  const isWaste = rect.isWaste || rect.itemId == null;
+                  const cx = rect.x + rect.width / 2;
+                  const cy = rect.y + rect.height / 2;
+                  const lines = resolveOfficeAlwaysVisibleLines(
+                    items,
+                    rect.itemId,
+                    isWaste,
+                    displayIndexByItemId
+                  );
+
+                  return (
+                    <OfficeCutRectLabel
+                      key={`label-${rect.columnSequence}-${index}`}
+                      cx={cx}
+                      cy={cy}
+                      fontSize={officeFontSizeMm}
+                      lines={lines}
+                      isWaste={isWaste}
+                    />
+                  );
+                })
+              : rects.map((rect, index) => {
+                  const isWaste = rect.isWaste || rect.itemId == null;
+                  const cx = rect.x + rect.width / 2;
+                  const cy = rect.y + rect.height / 2;
+                  const content = isWaste
+                    ? { lines: ["Waste"], title: "Waste" }
+                    : resolveCuttingPlanItemMapContent(items, rect.itemId!, {
+                        displayIndex: displayIndexByItemId?.get(rect.itemId!),
+                        mode: "standard",
+                      });
+                  const fontSize = cuttingMapRectFontSize(rect.width, rect.height);
+
+                  return (
+                    <g key={`label-${rect.columnSequence}-${index}`}>
+                      <DefaultCutRectLabel
+                        cx={cx}
+                        cy={cy}
+                        rectWidth={rect.width}
+                        rectHeight={rect.height}
+                        fontSize={fontSize}
+                        lines={content.lines}
+                        title={content.title}
+                        isWaste={isWaste}
+                        twoLine={false}
+                      />
+                    </g>
+                  );
+                })}
           </svg>
         </div>
-        {isOfficeDisplay ? <CuttingMapRectHover hover={rectHover} /> : null}
       </div>
       <p className="shrink-0 text-[11px] text-slate-500">
         Roll edge at right · blue = product · hatched = waste
@@ -243,58 +204,28 @@ export function CuttingMapCutCanvas({
   );
 }
 
-function buildOfficeRectHoverState(
-  event: MouseEvent<SVGRectElement>,
+/** Always show plan index + W×H (or Waste); may overflow the piece bounds. */
+function resolveOfficeAlwaysVisibleLines(
   items: CuttingPlanItemSnapshot[],
   itemId: number | null,
   isWaste: boolean,
   displayIndexByItemId: Map<number, number> | null
-): CuttingMapRectHoverState {
-  const anchor = event.currentTarget.getBoundingClientRect();
-
-  if (isWaste) {
-    return { anchor, lines: ["Waste"] };
-  }
-
-  if (itemId == null) {
-    return { anchor, lines: [] };
-  }
-
-  const { lines } = resolveCuttingPlanItemHoverDetail(items, itemId, {
-    displayIndex: displayIndexByItemId?.get(itemId),
-  });
-
-  return { anchor, lines };
-}
-
-function resolveOfficeInlineLines(
-  items: CuttingPlanItemSnapshot[],
-  itemId: number | null,
-  labelMode: CutMapRectLabelMode,
-  displayIndexByItemId: Map<number, number> | null
 ): string[] {
-  if (labelMode === "hidden") {
-    return [];
+  if (isWaste || itemId == null) {
+    return ["Waste"];
   }
-  if (labelMode === "full") {
-    if (itemId == null) {
-      return ["Waste"];
-    }
-    const displayIndex = displayIndexByItemId?.get(itemId);
-    if (displayIndex != null) {
-      const { indexLine, secondLine } = resolveCuttingPlanItemOfficeMapLines(
-        items,
-        itemId,
-        displayIndex
-      );
-      return [indexLine, secondLine];
-    }
-    return [formatCuttingMapItemIdInline(itemId)];
+
+  const displayIndex = displayIndexByItemId?.get(itemId);
+  if (displayIndex != null) {
+    const { indexLine, secondLine } = resolveCuttingPlanItemOfficeMapLines(
+      items,
+      itemId,
+      displayIndex
+    );
+    return [indexLine, secondLine];
   }
-  if (labelMode === "id-only" && itemId != null) {
-    return [formatCuttingMapItemIdInline(itemId)];
-  }
-  return [];
+
+  return [formatCuttingMapItemIdInline(itemId)];
 }
 
 function OfficeCutRectLabel({
@@ -302,23 +233,21 @@ function OfficeCutRectLabel({
   cy,
   fontSize,
   lines,
-  labelMode,
   isWaste,
 }: {
   cx: number;
   cy: number;
   fontSize: number;
   lines: string[];
-  labelMode: CutMapRectLabelMode;
   isWaste: boolean;
 }) {
-  if (labelMode === "hidden" || lines.length === 0) {
+  if (lines.length === 0) {
     return null;
   }
 
   const fill = isWaste ? "#64748b" : "#0f172a";
 
-  if (labelMode === "full" && lines.length >= 2) {
+  if (lines.length >= 2) {
     return (
       <text
         x={cx}

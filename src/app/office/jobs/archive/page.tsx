@@ -771,7 +771,7 @@ function OfficeJobsArchivePageContent() {
             <input
               id="archive-filter-keyword"
               type="search"
-              placeholder="Job no., order no., remarks…"
+              placeholder="JobNo or remarks"
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && applyFilters()}

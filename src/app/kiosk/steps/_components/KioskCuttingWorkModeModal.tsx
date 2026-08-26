@@ -348,7 +348,7 @@ export function KioskCuttingWorkModePanel({
                 </span>
               </div>
 
-              <div className="aspect-[4/3] w-full max-h-[min(40dvh,22rem)] min-h-[10rem] shrink-0">
+              <div className="aspect-[4/3] w-full max-h-[min(40dvh,22rem)] min-h-[10rem] shrink-0 overflow-visible">
                 <CuttingMapCutCanvas
                   cut={displayEntry.cut}
                   items={displayEntry.items}

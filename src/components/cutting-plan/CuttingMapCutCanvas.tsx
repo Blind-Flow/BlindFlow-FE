@@ -9,7 +9,6 @@ import {
 import { useOfficeCutMapFontSizeMm } from "@/hooks/useOfficeCutMapFontSizeMm";
 import {
   buildCuttingPlanItemDisplayIndex,
-  formatCuttingMapItemIdInline,
   resolveCuttingPlanItemMapContent,
   resolveCuttingPlanItemOfficeMapLines,
 } from "@/lib/cuttingPlan/cuttingPlanItemLabel";
@@ -247,7 +246,10 @@ function resolveOfficeAlwaysVisibleLines(
     return [indexLine, secondLine];
   }
 
-  return [formatCuttingMapItemIdInline(itemId)];
+  // itemId is in the calculated plan's snapshot but no longer among the section's
+  // current items (deleted after the plan was calculated) — never show the raw
+  // DB item_id to an operator, it's meaningless on the floor.
+  return ["Removed"];
 }
 
 function OfficeCutRectLabel({

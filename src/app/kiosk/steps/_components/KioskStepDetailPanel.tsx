@@ -34,18 +34,18 @@ import { KioskItemSpecWithVersions } from "./KioskItemSpecWithVersions";
 import { JOB_SECTION_STEP_STATUS } from "@/constants/jobSectionStepOffice";
 import { isKioskJobStatusWorkBlocking } from "@/constants/kioskWsUx";
 import { getKioskCuttingPlan } from "@/lib/api/cuttingPlan";
-import { getKioskMe } from "@/lib/api/kioskMe";
 import {
+  deleteKioskItemProgress,
   getKioskStepDetail,
   getKioskSectionVersionDiff,
   postKioskStepComplete,
   postKioskStepStart,
+  putKioskItemProgress,
 } from "@/lib/api/kioskSteps";
 import {
   KIOSK_CLIENT_CODE_NO_CREDENTIALS,
   KioskApiError,
 } from "@/lib/api/kioskFetcher";
-import { isCuttingMapAllowedWorkstation } from "@/lib/kiosk/cuttingMapWorkstation";
 import { hasKioskCredentials } from "@/lib/kiosk/kioskCredentials";
 import { useKioskWorker } from "@/lib/kiosk/KioskWorkerContext";
 import { useKioskResumeRefetch } from "@/lib/kiosk/useKioskResumeRefetch";
@@ -58,15 +58,14 @@ import {
 } from "@/lib/notifications/kioskWsReloadMatch";
 import { useKioskWsReload } from "@/lib/notifications/useKioskWsReload";
 import {
+  collectCutNonWasteItemIds,
   countCompletedCuts,
+  deriveCompletedCutKeys,
   flattenCuttingPlanCuts,
+  isCutEntryDone,
   isCuttingPlanWorkable,
-  pruneCompletedCutKeys,
-  readCutProgressMap,
 } from "@/lib/kiosk/cutWorkList";
 import {
-  CUT_PROGRESS_STORAGE_KEY,
-  ITEM_PROGRESS_STORAGE_KEY,
   WORK_LIST_EXCLUDED_COLUMNS_STORAGE_KEY,
   pruneKioskStepLocalStorageOnComplete,
   readSpecDiffAcknowledgedVersionId,
@@ -96,6 +95,7 @@ import type {
   SectionVersionDiffResponse,
 } from "@/types/kioskSteps";
 import { KioskSpecDiffBanner } from "./KioskSpecDiffBanner";
+import { KioskCuttingPlanStaleBanner } from "./KioskCuttingPlanStaleBanner";
 
 function isKioskApiError(e: unknown): e is KioskApiError {
   return e instanceof KioskApiError;
@@ -184,42 +184,6 @@ function getAllWorkDoneCompleteNudgeMessage(mode: "item" | "cut"): string {
 /** sessionStorage JSON: stepId string -> server-assigned worker userId after Start. */
 const SESSION_STEP_WORKER_MAP_KEY = "blindflow.kiosk.stepWorkerUserIdByStepId";
 
-type KioskStepItemProgressEntry = {
-  completedItemIds: number[];
-  updatedAt: string;
-};
-
-function readStepItemProgressMap(): Record<string, KioskStepItemProgressEntry> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(ITEM_PROGRESS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, KioskStepItemProgressEntry> = {};
-    Object.entries(parsed as Record<string, unknown>).forEach(([stepKey, value]) => {
-      if (!value || typeof value !== "object" || Array.isArray(value)) return;
-      const record = value as Record<string, unknown>;
-      const completedRaw = record.completedItemIds;
-      if (!Array.isArray(completedRaw)) return;
-      const completedItemIds = Array.from(
-        new Set(
-          completedRaw
-            .map((id) => (typeof id === "number" ? id : Number.parseInt(String(id), 10)))
-            .filter((id) => Number.isFinite(id))
-        )
-      );
-      out[stepKey] = {
-        completedItemIds,
-        updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : "",
-      };
-    });
-    return out;
-  } catch {
-    return {};
-  }
-}
-
 function readStepWorkerUserIdMap(): Record<string, number> {
   if (typeof window === "undefined") return {};
   try {
@@ -291,6 +255,8 @@ export function KioskStepDetailPanel({
   }, [stepIdParam]);
 
   const [detail, setDetail] = useState<KioskStepDetail | null>(null);
+  const detailRef = useRef(detail);
+  detailRef.current = detail;
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [authSetup, setAuthSetup] = useState(false);
@@ -305,7 +271,6 @@ export function KioskStepDetailPanel({
   const [hasHydratedWorkListColumns, setHasHydratedWorkListColumns] =
     useState(false);
   const [completedItemIds, setCompletedItemIds] = useState<number[]>([]);
-  const [hasHydratedItemProgress, setHasHydratedItemProgress] = useState(false);
   const [workListOpen, setWorkListOpen] = useState(false);
   const workListOpenRef = useRef(workListOpen);
   workListOpenRef.current = workListOpen;
@@ -313,9 +278,6 @@ export function KioskStepDetailPanel({
   const workListOpenSectionVersionRef = useRef<number | null>(null);
   const [cuttingPlan, setCuttingPlan] = useState<CuttingPlanResponse | null>(null);
   const [cuttingPlanFetchSettled, setCuttingPlanFetchSettled] = useState(false);
-  const [cuttingMapAllowed, setCuttingMapAllowed] = useState(false);
-  const [completedCutKeys, setCompletedCutKeys] = useState<string[]>([]);
-  const [hasHydratedCutProgress, setHasHydratedCutProgress] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [itemSpecificationsOpen, setItemSpecificationsOpen] = useState(false);
   const [specDiff, setSpecDiff] = useState<SectionVersionDiffResponse | null>(
@@ -328,6 +290,10 @@ export function KioskStepDetailPanel({
   const [specDiffFocusItemId, setSpecDiffFocusItemId] = useState<number | null>(
     null
   );
+  /** Set when job items changed (WS) while viewing a Fabric Cutting step — the cutting
+   * plan shown may reference removed items until Office recalculates it. Informational
+   * only; does not block checking items or completing the step. */
+  const [cuttingPlanMaybeStale, setCuttingPlanMaybeStale] = useState(false);
 
   const pendingAutoOpenWorkListRef = useRef(false);
   const hasAutoOpenedWorkListOnEntryRef = useRef(false);
@@ -423,11 +389,13 @@ export function KioskStepDetailPanel({
 
   useKioskWsReload(
     useCallback(({ event }: KioskWsReloadEventDetail) => {
-      if (
-        event.eventType === "JOB_CONTENT_CHANGED" &&
-        workListOpenRef.current
-      ) {
-        dismissWorkListForSpecChangeRef.current();
+      if (event.eventType === "JOB_CONTENT_CHANGED") {
+        if (workListOpenRef.current) {
+          dismissWorkListForSpecChangeRef.current();
+        }
+        if (detailRef.current?.isFabricCuttingTarget) {
+          setCuttingPlanMaybeStale(true);
+        }
       }
       void loadRef.current();
     }, []),
@@ -454,6 +422,7 @@ export function KioskStepDetailPanel({
   useEffect(() => {
     pendingAutoOpenWorkListRef.current = false;
     hasAutoOpenedWorkListOnEntryRef.current = false;
+    setCuttingPlanMaybeStale(false);
   }, [stepId]);
 
   const activeWorkerDisplayName = useMemo(() => {
@@ -498,15 +467,8 @@ export function KioskStepDetailPanel({
           workerUserId: workerForComplete,
         });
         clearStepWorkerUserId(detail.stepId);
-        pruneKioskStepLocalStorageOnComplete({
-          stepId: detail.stepId,
-          planId:
-            cuttingPlan != null && isCuttingPlanWorkable(cuttingPlan)
-              ? cuttingPlan.planId
-              : null,
-        });
+        pruneKioskStepLocalStorageOnComplete({ stepId: detail.stepId });
         setCompletedItemIds([]);
-        setCompletedCutKeys([]);
         setWorkListOpen(false);
         router.push("/kiosk");
         return;
@@ -551,7 +513,7 @@ export function KioskStepDetailPanel({
     } finally {
       setIsSubmittingAction(false);
     }
-  }, [cuttingPlan, detail, router, sessionWorkerUserId]);
+  }, [detail, router, sessionWorkerUserId]);
 
   runStepActionRef.current = runStepAction;
 
@@ -737,23 +699,26 @@ export function KioskStepDetailPanel({
 
   const progressTotalCount = currentItemIds.length;
 
+  const completedItemIdSet = useMemo(
+    () => new Set(completedItemIds),
+    [completedItemIds]
+  );
+
   const hasCuttingPlan =
-    cuttingMapAllowed && isCuttingPlanWorkable(cuttingPlan);
+    detail?.isFabricCuttingTarget === true && isCuttingPlanWorkable(cuttingPlan);
 
   const allCutEntries = useMemo(() => {
     if (!cuttingPlan?.planData) return [];
     return flattenCuttingPlanCuts(cuttingPlan.planData);
   }, [cuttingPlan]);
 
-  const validCutKeySet = useMemo(
-    () => new Set(allCutEntries.map((entry) => entry.cutKey)),
-    [allCutEntries]
+  /** No server-side "cut" concept — a cut's done state is derived from its items' done state. */
+  const completedCutKeys = useMemo(
+    () => deriveCompletedCutKeys(allCutEntries, completedItemIdSet),
+    [allCutEntries, completedItemIdSet]
   );
 
-  const cutProgressDoneCount = useMemo(
-    () => countCompletedCuts(allCutEntries, new Set(completedCutKeys)),
-    [allCutEntries, completedCutKeys]
-  );
+  const cutProgressDoneCount = completedCutKeys.length;
 
   const cutProgressTotalCount = allCutEntries.length;
 
@@ -905,74 +870,40 @@ export function KioskStepDetailPanel({
     }
   }, [excludedWorkListColumnsByTemplate, hasHydratedWorkListColumns]);
 
+  /** Server is the source of truth: re-sync from `detail.items[].done` on every fresh load. */
   useEffect(() => {
     if (!detail) {
       setCompletedItemIds([]);
-      setHasHydratedItemProgress(false);
       return;
     }
-    const map = readStepItemProgressMap();
-    const entry = map[String(detail.stepId)];
-    const allowed = new Set(currentItemIds);
-    const normalized = entry
-      ? entry.completedItemIds.filter((id) => allowed.has(id))
-      : [];
-    setCompletedItemIds(normalized);
-    setHasHydratedItemProgress(true);
-  }, [detail, currentItemIds]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (!detail || !hasHydratedItemProgress) return;
-    try {
-      const map = readStepItemProgressMap();
-      if (completedItemIds.length === 0) {
-        delete map[String(detail.stepId)];
-      } else {
-        map[String(detail.stepId)] = {
-          completedItemIds,
-          updatedAt: new Date().toISOString(),
-        };
-      }
-      if (Object.keys(map).length === 0) {
-        window.localStorage.removeItem(ITEM_PROGRESS_STORAGE_KEY);
-      } else {
-        window.localStorage.setItem(ITEM_PROGRESS_STORAGE_KEY, JSON.stringify(map));
-      }
-    } catch {
-      // Ignore storage failures (quota or restricted mode).
-    }
-  }, [completedItemIds, detail, hasHydratedItemProgress]);
+    const doneIds = (detail.items ?? [])
+      .filter((item) => item.done === true)
+      .map((item) => item.itemId)
+      .filter((id): id is number => Number.isFinite(id));
+    setCompletedItemIds(doneIds);
+  }, [detail]);
 
   useEffect(() => {
     if (!detail?.sectionId) {
       setCuttingPlan(null);
       setCuttingPlanFetchSettled(false);
-      setCuttingMapAllowed(false);
+      return;
+    }
+    if (!detail.isFabricCuttingTarget) {
+      setCuttingPlan(null);
+      setCuttingPlanFetchSettled(true);
       return;
     }
     setCuttingPlanFetchSettled(false);
     setCuttingPlan(null);
-    setCuttingMapAllowed(false);
     let cancelled = false;
     void (async () => {
       try {
-        const me = await getKioskMe();
-        if (cancelled) return;
-        const allowed = isCuttingMapAllowedWorkstation(me.workstationName);
-        setCuttingMapAllowed(allowed);
-        if (!allowed) {
-          setCuttingPlan(null);
-          return;
-        }
         const res = await getKioskCuttingPlan(detail.sectionId);
         if (cancelled) return;
         setCuttingPlan(isCuttingPlanWorkable(res) ? res : null);
       } catch {
-        if (!cancelled) {
-          setCuttingPlan(null);
-          setCuttingMapAllowed(false);
-        }
+        if (!cancelled) setCuttingPlan(null);
       } finally {
         if (!cancelled) setCuttingPlanFetchSettled(true);
       }
@@ -980,7 +911,7 @@ export function KioskStepDetailPanel({
     return () => {
       cancelled = true;
     };
-  }, [detail?.sectionId]);
+  }, [detail?.sectionId, detail?.isFabricCuttingTarget]);
 
   useEffect(() => {
     if (!pendingAutoOpenWorkListRef.current) return;
@@ -1019,48 +950,6 @@ export function KioskStepDetailPanel({
     stepWsActionBlocked,
     workListOpen,
   ]);
-
-  useEffect(() => {
-    if (!cuttingPlan?.planId || !isCuttingPlanWorkable(cuttingPlan)) {
-      setCompletedCutKeys([]);
-      setHasHydratedCutProgress(false);
-      return;
-    }
-    const map = readCutProgressMap();
-    const entry = map[String(cuttingPlan.planId)];
-    const normalized = pruneCompletedCutKeys(
-      entry?.completedCutKeys ?? [],
-      validCutKeySet
-    );
-    setCompletedCutKeys(normalized);
-    setHasHydratedCutProgress(true);
-  }, [cuttingPlan, validCutKeySet]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (!cuttingPlan?.planId || !hasHydratedCutProgress) return;
-    try {
-      const map = readCutProgressMap();
-      if (completedCutKeys.length === 0) {
-        delete map[String(cuttingPlan.planId)];
-      } else {
-        map[String(cuttingPlan.planId)] = {
-          completedCutKeys,
-          updatedAt: new Date().toISOString(),
-        };
-      }
-      if (Object.keys(map).length === 0) {
-        window.localStorage.removeItem(CUT_PROGRESS_STORAGE_KEY);
-      } else {
-        window.localStorage.setItem(
-          CUT_PROGRESS_STORAGE_KEY,
-          JSON.stringify(map)
-        );
-      }
-    } catch {
-      // Ignore storage failures.
-    }
-  }, [completedCutKeys, cuttingPlan?.planId, hasHydratedCutProgress]);
 
   useEffect(() => {
     if (!detail) return;
@@ -1122,52 +1011,134 @@ export function KioskStepDetailPanel({
 
   const toggleItemDone = useCallback(
     (itemId: number) => {
-      if (!Number.isFinite(itemId)) return;
+      if (!detail || !Number.isFinite(itemId)) return;
 
+      const workerUserId = sessionWorkerUserId;
+      if (workerUserId == null) {
+        setActionError("Please clock in first.");
+        return;
+      }
+
+      const wasDone = completedItemIds.includes(itemId);
       const allowed = new Set(currentItemIds);
       const prevDone = completedItemIds.filter((id) => allowed.has(id)).length;
-      const next = completedItemIds.includes(itemId)
+      const next = wasDone
         ? completedItemIds.filter((id) => id !== itemId)
         : [...completedItemIds, itemId];
       const nextDone = next.filter((id) => allowed.has(id)).length;
       const total = currentItemIds.length;
       const stepInProgress =
-        detail?.stepStatus.trim().toUpperCase() ===
+        detail.stepStatus.trim().toUpperCase() ===
         JOB_SECTION_STEP_STATUS.IN_PROGRESS;
 
+      // Optimistic: flip local state first, then sync to server (matches existing UX/design).
       setCompletedItemIds(next);
+      setActionError(null);
       maybeNudgeComplete("item", prevDone, nextDone, total, stepInProgress);
+
+      const stepId = detail.stepId;
+      const request = wasDone
+        ? deleteKioskItemProgress(stepId, itemId, { workerUserId })
+        : putKioskItemProgress(stepId, itemId, { workerUserId });
+
+      request.catch((e) => {
+        // Roll back the optimistic flip on failure.
+        setCompletedItemIds((current) =>
+          wasDone
+            ? current.includes(itemId)
+              ? current
+              : [...current, itemId]
+            : current.filter((id) => id !== itemId)
+        );
+        if (isKioskApiError(e)) {
+          setActionError(getKioskStepActionErrorMessage());
+        } else {
+          setActionError(e instanceof Error ? e.message : "Something went wrong.");
+        }
+      });
     },
     [
       completedItemIds,
       currentItemIds,
-      detail?.stepStatus,
+      detail,
       maybeNudgeComplete,
+      sessionWorkerUserId,
     ]
   );
 
   const toggleCutDone = useCallback(
     (cutKey: string) => {
-      if (!cutKey) return;
+      if (!detail || !cutKey) return;
 
+      const workerUserId = sessionWorkerUserId;
+      if (workerUserId == null) {
+        setActionError("Please clock in first.");
+        return;
+      }
+
+      const entry = allCutEntries.find((e) => e.cutKey === cutKey);
+      if (!entry) return;
+      const cutItemIds = collectCutNonWasteItemIds(entry.cut);
+      if (cutItemIds.length === 0) return;
+      const cutItemIdSet = new Set(cutItemIds);
+
+      const wasDone = isCutEntryDone(entry, completedItemIdSet);
       const prevDone = countCompletedCuts(allCutEntries, new Set(completedCutKeys));
-      const next = completedCutKeys.includes(cutKey)
-        ? completedCutKeys.filter((key) => key !== cutKey)
-        : [...completedCutKeys, cutKey];
-      const nextDone = countCompletedCuts(allCutEntries, new Set(next));
+
+      // Only sync the items that actually change: on undo, all of the cut's items
+      // (they were all done); on mark-done, only the ones not already checked.
+      const idsToSync = wasDone
+        ? cutItemIds
+        : cutItemIds.filter((id) => !completedItemIdSet.has(id));
+
+      const next = wasDone
+        ? completedItemIds.filter((id) => !cutItemIdSet.has(id))
+        : Array.from(new Set([...completedItemIds, ...idsToSync]));
+
+      const nextDone = deriveCompletedCutKeys(allCutEntries, new Set(next)).length;
       const total = allCutEntries.length;
       const stepInProgress =
-        detail?.stepStatus.trim().toUpperCase() ===
+        detail.stepStatus.trim().toUpperCase() ===
         JOB_SECTION_STEP_STATUS.IN_PROGRESS;
 
-      setCompletedCutKeys(next);
+      // Optimistic: flip local state first, then sync each affected item to the server.
+      setCompletedItemIds(next);
+      setActionError(null);
       maybeNudgeComplete("cut", prevDone, nextDone, total, stepInProgress);
+
+      const stepId = detail.stepId;
+      Promise.allSettled(
+        idsToSync.map((itemId) =>
+          wasDone
+            ? deleteKioskItemProgress(stepId, itemId, { workerUserId })
+            : putKioskItemProgress(stepId, itemId, { workerUserId })
+        )
+      ).then((results) => {
+        const failedIds = idsToSync.filter(
+          (_, index) => results[index].status === "rejected"
+        );
+        if (failedIds.length === 0) return;
+        // Roll back only the items whose request actually failed.
+        setCompletedItemIds((current) => {
+          const failedSet = new Set(failedIds);
+          if (wasDone) {
+            const merged = new Set(current);
+            failedIds.forEach((id) => merged.add(id));
+            return Array.from(merged);
+          }
+          return current.filter((id) => !failedSet.has(id));
+        });
+        setActionError(getKioskStepActionErrorMessage());
+      });
     },
     [
       allCutEntries,
       completedCutKeys,
-      detail?.stepStatus,
+      completedItemIdSet,
+      completedItemIds,
+      detail,
       maybeNudgeComplete,
+      sessionWorkerUserId,
     ]
   );
 
@@ -1415,6 +1386,12 @@ export function KioskStepDetailPanel({
               incremental={specDiffIncremental}
               onAcknowledge={handleSpecDiffAcknowledge}
               onReviewChanges={handleReviewSpecDiffChanges}
+            />
+          ) : null}
+
+          {cuttingPlanMaybeStale ? (
+            <KioskCuttingPlanStaleBanner
+              onDismiss={() => setCuttingPlanMaybeStale(false)}
             />
           ) : null}
 

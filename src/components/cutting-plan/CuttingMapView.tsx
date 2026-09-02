@@ -22,7 +22,7 @@ import {
 } from "@/lib/cuttingPlan/cuttingMapRollWidthBlocks";
 import type { CuttingPlanCut, CuttingPlanData, CuttingPlanFabricGroup } from "@/types/cuttingPlan";
 
-export type CuttingMapLayout = "default" | "office";
+export type CuttingMapLayout = "default" | "office" | "kiosk";
 
 export type { RollWidthSortOrder } from "./RollWidthSortControl";
 
@@ -47,7 +47,7 @@ export function CuttingMapView({
   planData: CuttingPlanData;
   compact?: boolean;
   maxCutWidthPx?: number;
-  /** Office job detail: denser grid and plan item indices on map */
+  /** Office/Kiosk: denser grid and plan item indices on map */
   layout?: CuttingMapLayout;
   rollWidthSort?: RollWidthSortOrder;
   onRollWidthSortChange?: (order: RollWidthSortOrder) => void;
@@ -58,8 +58,10 @@ export function CuttingMapView({
   sectionDisplayIndexByItemId?: Map<number, number> | null;
 }) {
   const isOfficeLayout = layout === "office";
+  /** Office and Kiosk share the dense grid + fixed-card treatment; only the map's waste display differs. */
+  const isDenseLayout = isOfficeLayout || layout === "kiosk";
   const resolvedMaxCutWidthPx = maxCutWidthPx ?? 720;
-  const cutsGridClass = isOfficeLayout
+  const cutsGridClass = isDenseLayout
     ? "grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
     : "grid gap-6 lg:grid-cols-2";
   const groups = planData.fabric_groups ?? [];
@@ -83,14 +85,14 @@ export function CuttingMapView({
     items: CuttingPlanFabricGroup["items"]
   ) {
     const key = cuttingCutReactKey(cut, cutIndex);
-    if (isOfficeLayout) {
+    if (isDenseLayout) {
       return (
         <div key={key} className="aspect-[4/3] w-full min-h-0 overflow-visible">
           <CuttingMapCutCanvas
             cut={cut}
             items={items}
             compact={compact}
-            display="office"
+            display={layout === "kiosk" ? "kiosk" : "office"}
             sectionDisplayIndexByItemId={sectionDisplayIndexByItemId}
           />
         </div>

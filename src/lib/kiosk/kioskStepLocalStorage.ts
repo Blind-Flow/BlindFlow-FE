@@ -3,16 +3,11 @@
 // =============================================================================
 
 import {
-  CUT_PROGRESS_STORAGE_KEY,
   CUT_SUMMARY_WIDTH_STORAGE_KEY,
   CUT_WIDTH_FILTER_STORAGE_KEY,
 } from "@/lib/kiosk/cutWorkList";
 
-export {
-  CUT_PROGRESS_STORAGE_KEY,
-  CUT_SUMMARY_WIDTH_STORAGE_KEY,
-  CUT_WIDTH_FILTER_STORAGE_KEY,
-};
+export { CUT_SUMMARY_WIDTH_STORAGE_KEY, CUT_WIDTH_FILTER_STORAGE_KEY };
 
 /**
  * templateId -> field keys excluded from the work list.
@@ -20,7 +15,6 @@ export {
  */
 export const WORK_LIST_EXCLUDED_COLUMNS_STORAGE_KEY =
   "kiosk-step-work-list-excluded-columns:v1";
-export const ITEM_PROGRESS_STORAGE_KEY = "kiosk-step-item-progress:v1";
 export const ITEM_WORK_LIST_PREFS_STORAGE_KEY =
   "kiosk-step-item-work-list-prefs:v1";
 export const WORK_LIST_TAB_STORAGE_KEY = "kiosk-step-work-list-tab:v1";
@@ -132,25 +126,18 @@ function deleteMapKey(storageKey: string, entryKey: string): void {
 
 export type PruneKioskStepLocalStorageParams = {
   stepId: number;
-  planId?: number | null;
 };
 
-/** Removes step-scoped kiosk UI/progress entries after successful step complete. */
+/** Removes step-scoped kiosk UI prefs after successful step complete. */
 export function pruneKioskStepLocalStorageOnComplete({
   stepId,
-  planId,
 }: PruneKioskStepLocalStorageParams): void {
   const stepKey = String(stepId);
 
   deleteMapKey(CUT_WIDTH_FILTER_STORAGE_KEY, stepKey);
   deleteMapKey(CUT_SUMMARY_WIDTH_STORAGE_KEY, stepKey);
-  deleteMapKey(ITEM_PROGRESS_STORAGE_KEY, stepKey);
   deleteMapKey(ITEM_WORK_LIST_PREFS_STORAGE_KEY, stepKey);
   deleteMapKey(WORK_LIST_TAB_STORAGE_KEY, stepKey);
   deleteMapKey(SPEC_DIFF_ACK_VERSION_STORAGE_KEY, stepKey);
   // Work-list column prefs are template-scoped and intentionally kept.
-
-  if (planId != null && Number.isInteger(planId) && planId > 0) {
-    deleteMapKey(CUT_PROGRESS_STORAGE_KEY, String(planId));
-  }
 }

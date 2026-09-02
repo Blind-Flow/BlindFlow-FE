@@ -2,6 +2,13 @@
 export const OFFICE_CUT_CARD_ASPECT = 4 / 3;
 
 /**
+ * Kiosk cut map: a trailing waste rect up to this height merges into the
+ * preceding item's rect (drawn as one uncut piece, no hatch/label) so the
+ * worker cuts it in one pass. Office always shows waste separately.
+ */
+export const KIOSK_WASTE_MERGE_THRESHOLD_MM = 800;
+
+/**
  * Target on-screen label size (px) for office cut maps — same across all cuts.
  * SVG fontSize in mm is derived per cut from viewBox + card size (meet scale).
  */

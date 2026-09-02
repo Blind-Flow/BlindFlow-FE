@@ -80,6 +80,8 @@ export interface KioskStepDetail {
   sectionId: number;
   /** JobSection.templateId — same template shares work-list column prefs on device */
   templateId: number;
+  /** Template.isFabricCuttingTarget — true means show the Cut work mode instead of a plain item checklist. */
+  isFabricCuttingTarget: boolean;
   /** Section display name when provided by kiosk step detail API */
   sectionName?: string | null;
   jobId: number;
@@ -149,6 +151,15 @@ export interface KioskStepStartRequest {
 
 /** POST /kiosk/steps/{stepId}/complete request body */
 export interface KioskStepCompleteRequest {
+  workerUserId: number;
+}
+
+// =============================================================================
+// Kiosk item progress toggle — PUT|DELETE /kiosk/steps/{stepId}/items/{itemId}/progress
+// =============================================================================
+
+/** PUT|DELETE .../items/{itemId}/progress request body (same shape both methods) */
+export interface KioskItemProgressRequest {
   workerUserId: number;
 }
 

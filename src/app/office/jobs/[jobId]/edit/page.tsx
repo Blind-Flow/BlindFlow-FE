@@ -129,6 +129,7 @@ import {
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 import { useFabricCuttingSections } from "@/hooks/useFabricCuttingSections";
 import { prepareSectionItemsForSubmit } from "@/lib/cuttingPlan/normalizeItemDataForCutting";
+import { getOfficeCuttingPlan } from "@/lib/api/cuttingPlan";
 import { CuttingPlanTabPanel } from "../_components/CuttingPlanTabPanel";
 import { OfficeJobSectionItemsTable } from "../_components/OfficeJobSectionItemsTable";
 import { JobIssuesPanel } from "@/app/office/issues/_components/JobIssuesPanel";
@@ -1114,6 +1115,55 @@ export default function JobEditPage() {
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [fabricFieldHighlight, detailView]);
 
+  /**
+   * Item removal on a section that already has a calculated cutting plan, while a step
+   * in that section is actively being worked on, can invalidate the layout an operator
+   * is physically cutting from. Warn before saving rather than recalculating silently
+   * (recalculation itself is safe for item-level progress, but reshuffles cut groupings
+   * mid-shift, which is confusing/unsafe for whoever is standing at the cutting table).
+   */
+  const confirmCuttingPlanRiskIfNeeded = useCallback(async (): Promise<boolean> => {
+    if (!job || removedItemIds.length === 0 || cuttingSections.length === 0) return true;
+
+    const removedSet = new Set(removedItemIds);
+    const affectedCuttingSectionIds = cuttingSections
+      .filter((section) => section.items.some((item) => removedSet.has(item.itemId)))
+      .map((section) => section.sectionId);
+    if (affectedCuttingSectionIds.length === 0) return true;
+
+    const [plans, stepsRes] = await Promise.all([
+      Promise.all(
+        affectedCuttingSectionIds.map((sectionId) =>
+          getOfficeCuttingPlan(sectionId).catch(() => null)
+        )
+      ),
+      getJobSteps(jobId).catch(() => null),
+    ]);
+
+    const sectionsWithCalculatedPlan = new Set(
+      affectedCuttingSectionIds.filter(
+        (_, index) => plans[index]?.status === "COMPLETED" && plans[index]?.planData != null
+      )
+    );
+    if (sectionsWithCalculatedPlan.size === 0) return true;
+
+    const sectionsWithActiveStep = new Set(
+      (stepsRes?.sections ?? [])
+        .filter((section) =>
+          section.steps.some((step) => step.status.trim().toUpperCase() === "IN_PROGRESS")
+        )
+        .map((section) => section.sectionId)
+    );
+    const isRisky = [...sectionsWithCalculatedPlan].some((id) =>
+      sectionsWithActiveStep.has(id)
+    );
+    if (!isRisky) return true;
+
+    return window.confirm(
+      "One or more sections you're removing items from already have a calculated cutting plan, and kiosk work on that section is in progress. Removing these items may invalidate the cutting layout an operator is currently using.\n\nAfter saving, recalculate the cutting plan for the affected section(s).\n\nContinue saving?"
+    );
+  }, [job, removedItemIds, cuttingSections, jobId]);
+
   const handleSubmitContent = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
@@ -1317,8 +1367,11 @@ export default function JobEditPage() {
 
       body.items = itemsPayload;
 
-      setSavingContent(true);
       void (async () => {
+        const proceed = await confirmCuttingPlanRiskIfNeeded();
+        if (!proceed) return;
+
+        setSavingContent(true);
         try {
           await updateJob(jobId, body);
           setSuccessMessage("Job updated.");
@@ -1378,6 +1431,7 @@ export default function JobEditPage() {
       loadJob,
       isoToOrderDate,
       orderDateToApi,
+      confirmCuttingPlanRiskIfNeeded,
     ]
   );
 

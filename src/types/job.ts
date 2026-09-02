@@ -210,6 +210,9 @@ export interface StepDetailDto {
   createdAt: string;
   updatedAt: string;
   workerSig?: string | null;
+  /** This step's own item-check progress (job_item_step_progress). Always populated on this endpoint. */
+  itemsDone: number;
+  itemsTotal: number;
 }
 
 /** 상세 응답의 Item (GET /office/jobs/{jobId} sections[].items; 스텝은 /steps에서만) */
@@ -222,6 +225,8 @@ export interface ItemDetailDto {
   itemDisplayData?: Record<string, unknown> | null;
   /** OPEN/IN_PROGRESS issue linked via issue_items (read-only aggregate). */
   hasOpenIssue?: boolean;
+  /** Kiosk step-scoped completion check (job_item_step_progress). Null when no step context (office). */
+  done?: boolean | null;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
 }

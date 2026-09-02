@@ -2,7 +2,10 @@
 
 import { useId, useMemo } from "react";
 import { layoutCut } from "@/lib/cuttingPlan/layoutCut";
-import { OFFICE_CUT_MAP_FONT_PX } from "@/lib/cuttingPlan/cuttingMapDisplay";
+import {
+  KIOSK_WASTE_MERGE_THRESHOLD_MM,
+  OFFICE_CUT_MAP_FONT_PX,
+} from "@/lib/cuttingPlan/cuttingMapDisplay";
 import { useOfficeCutMapFontSizeMm } from "@/hooks/useOfficeCutMapFontSizeMm";
 import {
   buildCuttingPlanItemDisplayIndex,
@@ -16,7 +19,7 @@ import type {
   CuttingPlanItemSnapshot,
 } from "@/types/cuttingPlan";
 
-export type CuttingMapCutDisplay = "default" | "office";
+export type CuttingMapCutDisplay = "default" | "office" | "kiosk";
 
 export function CuttingMapCutCanvas({
   cut,
@@ -31,23 +34,42 @@ export function CuttingMapCutCanvas({
   maxWidthPx?: number;
   /** Kiosk / dense layouts */
   compact?: boolean;
-  /** Office: fixed card, uniform labels, plan index + W×H */
+  /** Office/Kiosk: fixed card, uniform labels, plan index + W×H */
   display?: CuttingMapCutDisplay;
   /** Section items order (# column); overrides fabric-group snapshot numbering */
   sectionDisplayIndexByItemId?: Map<number, number> | null;
 }) {
-  const isOfficeDisplay = display === "office";
-  const layout = useMemo(() => layoutCut(cut), [cut]);
+  /** Office and Kiosk share frame/label rendering; only waste merging differs (kiosk-only). */
+  const isOfficeStyleDisplay = display === "office" || display === "kiosk";
+  /** A column's width_mm can be wider than an item actually stacked in it
+   * (BE's Step2 anchor+side pattern) — real widths let layoutCut split off
+   * that leftover as its own waste rect, in every display mode. */
+  const itemWidthMmById = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const item of items) {
+      if (item.width_mm != null) map.set(item.item_id, item.width_mm);
+    }
+    return map;
+  }, [items]);
+  const layout = useMemo(
+    () =>
+      layoutCut(cut, {
+        itemWidthMmById,
+        wasteMergeThresholdMm:
+          display === "kiosk" ? KIOSK_WASTE_MERGE_THRESHOLD_MM : undefined,
+      }),
+    [cut, display, itemWidthMmById]
+  );
   const displayIndexByItemId = useMemo(() => {
-    if (!isOfficeDisplay) return null;
+    if (!isOfficeStyleDisplay) return null;
     if (sectionDisplayIndexByItemId) return sectionDisplayIndexByItemId;
     return buildCuttingPlanItemDisplayIndex(items);
-  }, [items, isOfficeDisplay, sectionDisplayIndexByItemId]);
+  }, [items, isOfficeStyleDisplay, sectionDisplayIndexByItemId]);
   const { canvasWidth: w, canvasHeight: h, rects, rightMarginWidth, columnsWidthSum } =
     layout;
 
   const { mapFrameRef, officeFontSizeMm } = useOfficeCutMapFontSizeMm(w, h, {
-    enabled: isOfficeDisplay,
+    enabled: isOfficeStyleDisplay,
     targetFontPx: compact ? OFFICE_CUT_MAP_FONT_PX - 1 : OFFICE_CUT_MAP_FONT_PX,
   });
 
@@ -59,32 +81,32 @@ export function CuttingMapCutCanvas({
     : "text-sm font-medium text-slate-900";
 
   // Office labels may overflow piece bounds; keep frame visible so text is not clipped.
-  const mapFrameClass = isOfficeDisplay
+  const mapFrameClass = isOfficeStyleDisplay
     ? "h-full min-h-0 w-full overflow-visible rounded-lg border border-slate-300 bg-white"
     : "w-full overflow-hidden rounded-lg border border-slate-300 bg-white";
 
-  const mapFrameStyle = isOfficeDisplay ? undefined : { maxWidth: maxWidthPx };
+  const mapFrameStyle = isOfficeStyleDisplay ? undefined : { maxWidth: maxWidthPx };
 
-  const svgClass = isOfficeDisplay
+  const svgClass = isOfficeStyleDisplay
     ? "block h-full w-full overflow-visible"
     : "block h-auto w-full";
 
   return (
-    <div className={isOfficeDisplay ? "flex h-full min-h-0 flex-col space-y-2" : "space-y-2"}>
+    <div className={isOfficeStyleDisplay ? "flex h-full min-h-0 flex-col space-y-2" : "space-y-2"}>
       <p className={headerClass}>
         Cut #{cut.cut_sequence} · {cut.roll_width_mm} mm roll × {cut.pull_length_mm}{" "}
         mm pull
       </p>
-      <div className={isOfficeDisplay ? "min-h-0 flex-1 overflow-visible" : undefined}>
+      <div className={isOfficeStyleDisplay ? "min-h-0 flex-1 overflow-visible" : undefined}>
         <div
-          ref={isOfficeDisplay ? mapFrameRef : undefined}
+          ref={isOfficeStyleDisplay ? mapFrameRef : undefined}
           className={mapFrameClass}
           style={mapFrameStyle}
         >
           <svg
             viewBox={`0 0 ${w} ${h}`}
-            preserveAspectRatio={isOfficeDisplay ? "xMidYMid meet" : undefined}
-            overflow={isOfficeDisplay ? "visible" : undefined}
+            preserveAspectRatio={isOfficeStyleDisplay ? "xMidYMid meet" : undefined}
+            overflow={isOfficeStyleDisplay ? "visible" : undefined}
             className={svgClass}
             role="img"
             aria-label={`Cut ${cut.cut_sequence} layout`}
@@ -143,7 +165,7 @@ export function CuttingMapCutCanvas({
               })}
             </g>
 
-            {isOfficeDisplay
+            {isOfficeStyleDisplay
               ? rects.map((rect, index) => {
                   const isWaste = rect.isWaste || rect.itemId == null;
                   const cx = rect.x + rect.width / 2;

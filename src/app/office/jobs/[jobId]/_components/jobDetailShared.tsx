@@ -135,6 +135,8 @@ export function StepsTimeline({
                 <span>{formatDateTime(step.startedAt)}</span>
                 <span className="text-slate-500">Completed</span>
                 <span>{formatDateTime(step.completedAt)}</span>
+                <span className="text-slate-500">Items</span>
+                <span>{formatStepItemsProgress(step)}</span>
               </div>
             </div>
           </li>
@@ -142,6 +144,11 @@ export function StepsTimeline({
       })}
     </ul>
   );
+}
+
+export function formatStepItemsProgress(step: StepDetailDto): string {
+  if (step.itemsTotal <= 0) return "—";
+  return `${step.itemsDone}/${step.itemsTotal}`;
 }
 
 export function formatStepUserLabel(step: StepDetailDto): string {

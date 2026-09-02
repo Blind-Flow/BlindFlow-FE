@@ -353,7 +353,7 @@ export function KioskCuttingWorkModePanel({
                   cut={displayEntry.cut}
                   items={displayEntry.items}
                   compact
-                  display="office"
+                  display="kiosk"
                   sectionDisplayIndexByItemId={sectionDisplayIndexByItemId}
                 />
               </div>

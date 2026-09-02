@@ -2,7 +2,7 @@
 
 import { useEffect, type ReactNode } from "react";
 import { Loader2, X } from "lucide-react";
-import { CuttingMapView } from "./CuttingMapView";
+import { CuttingMapView, type CuttingMapLayout } from "./CuttingMapView";
 import type { CuttingPlanData } from "@/types/cuttingPlan";
 
 export function CuttingMapFullscreenModal({
@@ -16,6 +16,7 @@ export function CuttingMapFullscreenModal({
   summary,
   rollWidthAddon,
   sectionDisplayIndexByItemId = null,
+  layout = "office",
 }: {
   open: boolean;
   title: string;
@@ -28,6 +29,8 @@ export function CuttingMapFullscreenModal({
   /** Optional: kiosk 등에서 DESC/ASC 왼쪽에 붙일 추가 요소 */
   rollWidthAddon?: ReactNode;
   sectionDisplayIndexByItemId?: Map<number, number> | null;
+  /** Office (default) always shows waste; Kiosk hides waste ≤800mm */
+  layout?: CuttingMapLayout;
 }) {
   useEffect(() => {
     if (!open) return;
@@ -89,7 +92,7 @@ export function CuttingMapFullscreenModal({
             <CuttingMapView
               planData={planData}
               compact
-              layout="office"
+              layout={layout}
               rollWidthAddon={rollWidthAddon}
               sectionDisplayIndexByItemId={sectionDisplayIndexByItemId}
             />

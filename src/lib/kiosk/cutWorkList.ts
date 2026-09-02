@@ -13,7 +13,6 @@ import type {
   CuttingPlanItemSnapshot,
 } from "@/types/cuttingPlan";
 
-export const CUT_PROGRESS_STORAGE_KEY = "kiosk-step-cut-progress:v1";
 export const CUT_WIDTH_FILTER_STORAGE_KEY = "kiosk-cutting-width-filter:v1";
 export const CUT_SUMMARY_WIDTH_STORAGE_KEY = "kiosk-cutting-summary-width:v1";
 export const CUT_WIDTH_FILTER_ALL = "all";
@@ -56,11 +55,6 @@ export type CutWorkListEntry = {
   cut: CuttingPlanCut;
   planOrderIndex: number;
   items: CuttingPlanItemSnapshot[];
-};
-
-type CutProgressEntry = {
-  completedCutKeys: string[];
-  updatedAt: string;
 };
 
 export function buildCutWorkKey(
@@ -127,18 +121,46 @@ export function sortCutWorkEntriesByPlanOrder(
   return [...entries].sort((a, b) => a.planOrderIndex - b.planOrderIndex);
 }
 
-export function pruneCompletedCutKeys(
-  completedCutKeys: readonly string[],
-  validCutKeys: ReadonlySet<string>
-): string[] {
-  return completedCutKeys.filter((key) => validCutKeys.has(key));
-}
-
 export function countCompletedCuts(
   entries: readonly CutWorkListEntry[],
   completedCutKeys: ReadonlySet<string>
 ): number {
   return entries.filter((entry) => completedCutKeys.has(entry.cutKey)).length;
+}
+
+/** Non-waste item IDs physically cut together in this cut (across all columns/stacks). */
+export function collectCutNonWasteItemIds(cut: CuttingPlanCut): number[] {
+  const ids = new Set<number>();
+  for (const column of cut.columns ?? []) {
+    for (const stacked of column.stacked_items ?? []) {
+      if (!stacked.is_waste && stacked.item_id != null) {
+        ids.add(stacked.item_id);
+      }
+    }
+  }
+  return Array.from(ids);
+}
+
+/**
+ * A cut is "done" when every non-waste item it contains has been checked done
+ * (job_item_step_progress, mirrored client-side as `doneItemIds`). There is no
+ * server-side "cut" concept — this is purely a derived grouping over item checks.
+ */
+export function isCutEntryDone(
+  entry: CutWorkListEntry,
+  doneItemIds: ReadonlySet<number>
+): boolean {
+  const ids = collectCutNonWasteItemIds(entry.cut);
+  return ids.length > 0 && ids.every((id) => doneItemIds.has(id));
+}
+
+export function deriveCompletedCutKeys(
+  entries: readonly CutWorkListEntry[],
+  doneItemIds: ReadonlySet<number>
+): string[] {
+  return entries
+    .filter((entry) => isCutEntryDone(entry, doneItemIds))
+    .map((entry) => entry.cutKey);
 }
 
 /** First incomplete cut in filtered plan-order queue; null if all done in filter. */
@@ -148,35 +170,6 @@ export function findCurrentCutWorkEntry(
 ): CutWorkListEntry | null {
   const ordered = sortCutWorkEntriesByPlanOrder(entries);
   return ordered.find((entry) => !completedCutKeys.has(entry.cutKey)) ?? null;
-}
-
-export function readCutProgressMap(): Record<string, CutProgressEntry> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(CUT_PROGRESS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, CutProgressEntry> = {};
-    Object.entries(parsed as Record<string, unknown>).forEach(([planKey, value]) => {
-      if (!value || typeof value !== "object" || Array.isArray(value)) return;
-      const record = value as Record<string, unknown>;
-      const completedRaw = record.completedCutKeys;
-      if (!Array.isArray(completedRaw)) return;
-      const completedCutKeys = Array.from(
-        new Set(
-          completedRaw.filter((k): k is string => typeof k === "string" && k.length > 0)
-        )
-      );
-      out[planKey] = {
-        completedCutKeys,
-        updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : "",
-      };
-    });
-    return out;
-  } catch {
-    return {};
-  }
 }
 
 export function readCutWidthFilterMap(): Record<string, string> {

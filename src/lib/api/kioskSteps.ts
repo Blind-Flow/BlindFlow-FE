@@ -4,6 +4,7 @@
 
 import { kioskFetcher } from "./kioskFetcher";
 import type {
+  KioskItemProgressRequest,
   KioskStepActionResult,
   KioskStepCompleteRequest,
   KioskQueueFilteredStepsResult,
@@ -182,6 +183,33 @@ export function postKioskStepComplete(
 ): Promise<KioskStepActionResult> {
   return kioskFetcher<KioskStepActionResult>(`${BASE}/${stepId}/complete`, {
     method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+const itemProgressPath = (stepId: number, itemId: number) =>
+  `${BASE}/${stepId}/items/${itemId}/progress`;
+
+/** PUT /kiosk/steps/{stepId}/items/{itemId}/progress — mark item done. body: `{ workerUserId }` only */
+export function putKioskItemProgress(
+  stepId: number,
+  itemId: number,
+  body: KioskItemProgressRequest
+): Promise<void> {
+  return kioskFetcher<void>(itemProgressPath(stepId, itemId), {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+/** DELETE /kiosk/steps/{stepId}/items/{itemId}/progress — undo item done. body: `{ workerUserId }` only */
+export function deleteKioskItemProgress(
+  stepId: number,
+  itemId: number,
+  body: KioskItemProgressRequest
+): Promise<void> {
+  return kioskFetcher<void>(itemProgressPath(stepId, itemId), {
+    method: "DELETE",
     body: JSON.stringify(body),
   });
 }

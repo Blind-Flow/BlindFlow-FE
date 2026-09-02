@@ -123,6 +123,7 @@ export function KioskCuttingMapEntry({
         error={error}
         emptyMessage={emptyMessage}
         planData={plan?.planData ?? null}
+        layout="kiosk"
         summary={plan ? <CuttingPlanPullSummary plan={plan} /> : undefined}
         rollWidthAddon={
           <button

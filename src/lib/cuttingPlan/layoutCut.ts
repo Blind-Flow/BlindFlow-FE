@@ -68,15 +68,36 @@ export function layoutCut(
       }
 
       if (slot.is_waste) {
-        rects.push({
-          x,
-          y,
-          width: column.width_mm,
-          height: slot.height_mm,
-          itemId: null,
-          isWaste: true,
-          columnSequence: column.column_sequence,
-        });
+        /**
+         * Mirror the previous row's x-boundaries (if it was split into a
+         * narrower product + width-waste) so this waste lines up with it —
+         * the portion under the width-waste then reads as one continuous
+         * rect instead of a mismatched-width step.
+         */
+        const laneSource = lastRowRects.length > 0 ? lastRowRects : null;
+        if (laneSource) {
+          for (const lane of laneSource) {
+            rects.push({
+              x: lane.x,
+              y,
+              width: lane.width,
+              height: slot.height_mm,
+              itemId: null,
+              isWaste: true,
+              columnSequence: column.column_sequence,
+            });
+          }
+        } else {
+          rects.push({
+            x,
+            y,
+            width: column.width_mm,
+            height: slot.height_mm,
+            itemId: null,
+            isWaste: true,
+            columnSequence: column.column_sequence,
+          });
+        }
         lastRowRects = [];
         y += slot.height_mm;
         continue;

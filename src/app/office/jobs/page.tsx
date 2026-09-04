@@ -110,6 +110,7 @@ import {
 import { formatAud } from "@/lib/office/jobAmount";
 import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryModalContext";
 import { OfficeJobListProductionCell } from "@/app/office/jobs/_components/OfficeJobListProductionCell";
+import { OfficeJobListItemsBadge } from "@/app/office/jobs/_components/OfficeJobListItemsBadge";
 import {
   OfficeJobPickupScheduleStatusBadge,
   resolveOfficeJobPickupScheduleBadgeKind,
@@ -2303,6 +2304,11 @@ function OfficeJobsListPageContent() {
                   <th className="w-24 px-3 py-3 font-medium text-slate-700">
                     Progress
                   </th>
+                  {isReviewQueue ? (
+                    <th className="px-4 py-3 font-medium text-slate-700">
+                      Items
+                    </th>
+                  ) : null}
                   {isPickupQueue ? (
                     <th className="px-4 py-3 font-medium text-slate-700">
                       Pickup
@@ -2392,6 +2398,14 @@ function OfficeJobsListPageContent() {
                         percent={job.productionProgressPercent}
                       />
                     </td>
+                    {isReviewQueue ? (
+                      <td className="px-4 py-3">
+                        <OfficeJobListItemsBadge
+                          itemsPlaced={job.itemsPlaced}
+                          itemsTotal={job.itemsTotal}
+                        />
+                      </td>
+                    ) : null}
                     {isPickupQueue ? (
                       <td className="px-4 py-3">
                         <OfficeJobPickupScheduleStatusBadge

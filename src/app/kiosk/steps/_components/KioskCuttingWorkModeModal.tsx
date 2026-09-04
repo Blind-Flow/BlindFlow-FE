@@ -321,34 +321,14 @@ export function KioskCuttingWorkModePanel({
               </div>
             )}
 
-            <div className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto pl-4">
+            <div className="min-h-0 min-w-0 flex-1 space-y-6 overflow-y-auto pl-4">
               {allFilteredDone ? (
-                <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900">
+                <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-6 py-4 text-lg font-medium text-emerald-900">
                   All cuts in this width filter are completed.
                 </p>
               ) : null}
 
-              <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
-                <p className="text-sm font-semibold text-slate-900">
-                  {displayEntry.fabricLabel}
-                </p>
-                <p className="mt-1 text-sm text-slate-600">
-                  Cut #{displayEntry.cut.cut_sequence} ·{" "}
-                  {formatRollWidthFilterLabel(displayEntry.cut.roll_width_mm)} roll ·{" "}
-                  {displayEntry.cut.pull_length_mm} mm pull
-                </p>
-                <span
-                  className={`mt-2 inline-flex rounded px-2 py-0.5 text-xs font-semibold ${
-                    isDisplayDone
-                      ? "bg-emerald-100 text-emerald-800"
-                      : "bg-slate-200 text-slate-800"
-                  }`}
-                >
-                  {isDisplayDone ? "Done" : "Pending"}
-                </span>
-              </div>
-
-              <div className="aspect-[4/3] w-full max-h-[min(40dvh,22rem)] min-h-[10rem] shrink-0 overflow-visible">
+              <div className="aspect-[4/3] w-full max-h-[min(55dvh,34rem)] min-h-[16rem] shrink-0 overflow-visible">
                 <CuttingMapCutCanvas
                   cut={displayEntry.cut}
                   items={displayEntry.items}
@@ -358,14 +338,14 @@ export function KioskCuttingWorkModePanel({
                 />
               </div>
 
-              <div className="flex justify-end pb-1">
+              <div className="flex justify-center pb-1">
                 <button
                   type="button"
                   onClick={() => {
                     setShouldAutoAdvance(true);
                     onToggleCutDone(displayEntry.cutKey);
                   }}
-                  className="inline-flex min-h-12 items-center justify-center rounded-md border border-slate-300 bg-white px-6 text-base font-semibold text-slate-800 hover:bg-slate-100"
+                  className="inline-flex min-h-[7.5rem] items-center justify-center rounded-xl border-2 border-slate-300 bg-white px-14 text-3xl font-bold text-slate-800 hover:bg-slate-100"
                 >
                   {isDisplayDone ? "Mark pending" : "Mark done"}
                 </button>

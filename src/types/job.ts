@@ -190,6 +190,10 @@ export interface JobSummaryResponse {
   openIssueCount?: number;
   /** PROPOSED 픽업 일정 요청이 있을 때만 populated */
   pendingPickupRequest?: PendingPickupRequest | null;
+  /** job 전체 아이템 개수. 없으면 0으로 취급 */
+  itemsTotal?: number;
+  /** bay에 배치된 아이템 개수 합계(job_bay_assignment.ea 합). 없으면 0으로 취급 */
+  itemsPlaced?: number;
 }
 
 /** GET /office/jobs/{jobId}/steps 의 sections[].steps 한 행 */

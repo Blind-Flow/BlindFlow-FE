@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Circle } from "lucide-react";
 
 import { kioskItemTableSticky } from "@/app/kiosk/steps/_constants/kioskItemTableSticky";
+import { getKioskMe } from "@/lib/api/kioskMe";
 import {
   ITEM_WORK_LIST_GROUP_BY_NONE,
   ITEM_WORK_LIST_SORT_OPTIONS,
@@ -13,6 +14,7 @@ import {
   formatItemWorkListCellValue,
   getFieldLabelForWorkList,
   groupItemWorkListRows,
+  isBarCutWidthMatchWorkstation,
   isItemWorkListGroupByNone,
   type ItemWorkListGroup,
   type ItemWorkListRow,
@@ -135,7 +137,10 @@ function WorkListTable({
       </thead>
       <tbody>
         {rows.map((row, index) => (
-          <tr key={row.itemId}>
+          <tr
+            key={row.itemId}
+            className={row.isDone ? "bg-emerald-50" : undefined}
+          >
             <td
               className={`border border-slate-200 px-3 py-2 text-slate-700 ${kioskItemTableSticky.rowIndexCell}`}
             >
@@ -241,6 +246,22 @@ export function KioskItemWorkListPanel({
     ITEM_WORK_LIST_GROUP_BY_NONE
   );
   const [hasHydratedPrefs, setHasHydratedPrefs] = useState(false);
+  const [workstationName, setWorkstationName] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    getKioskMe()
+      .then((me) => {
+        if (!cancelled) setWorkstationName(me.workstationName?.trim() || null);
+      })
+      .catch(() => {
+        if (!cancelled) setWorkstationName(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   const schemaByKey = useMemo(
     () => buildFieldSchemaByKey(fieldsSchema),
@@ -263,9 +284,19 @@ export function KioskItemWorkListPanel({
       section,
       completedItemIds: completedSet,
       fieldKeys: allFieldKeys,
+      schemaByKey,
+      blankBarCutWhenEqualsWidth: isBarCutWidthMatchWorkstation(workstationName),
     });
     return groupItemWorkListRows(rows, groupByFieldKey, sortBy);
-  }, [allFieldKeys, completedSet, groupByFieldKey, section, sortBy]);
+  }, [
+    allFieldKeys,
+    completedSet,
+    groupByFieldKey,
+    schemaByKey,
+    section,
+    sortBy,
+    workstationName,
+  ]);
 
   useEffect(() => {
     if (!open || !Number.isFinite(stepId)) return;

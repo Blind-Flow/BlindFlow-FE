@@ -50,7 +50,43 @@ export type BuildItemWorkListRowsInput = {
   completedItemIds: ReadonlySet<number> | readonly number[];
   /** Defaults to discoverItemFieldKeys(section) */
   fieldKeys?: string[];
+  schemaByKey?: ReadonlyMap<string, KioskFieldSchemaItem>;
+  /** Blank the BAR CUT cell when it equals WIDTH (RB Fab 1 / RB Cut 1 only — see isBarCutWidthMatchWorkstation). */
+  blankBarCutWhenEqualsWidth?: boolean;
 };
+
+/** Workstations where a BAR CUT value equal to WIDTH should be hidden instead of shown as a duplicate number. */
+const BAR_CUT_WIDTH_MATCH_WORKSTATION_NAMES = new Set(["RB Fab 1", "RB Cut 1"]);
+
+export function isBarCutWidthMatchWorkstation(
+  workstationName: string | null | undefined
+): boolean {
+  if (!workstationName) return false;
+  return BAR_CUT_WIDTH_MATCH_WORKSTATION_NAMES.has(workstationName.trim());
+}
+
+function normalizeFieldLabelForMatch(label: string): string {
+  return label
+    .toLowerCase()
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Exact "BAR CUT" label family only (e.g. "Bar Cut", "BAR_CUT") — "Tube Cut" does not match. */
+function isBarCutFieldLabel(label: string): boolean {
+  return normalizeFieldLabelForMatch(label) === "bar cut";
+}
+
+function resolveBarCutKey(
+  fieldKeys: readonly string[],
+  schemaByKey: ReadonlyMap<string, KioskFieldSchemaItem>
+): string | null {
+  for (const key of fieldKeys) {
+    if (isBarCutFieldLabel(getFieldLabelForWorkList(key, schemaByKey))) return key;
+  }
+  return null;
+}
 
 export const ITEM_WORK_LIST_SORT_OPTIONS: ReadonlyArray<{
   value: ItemWorkListSortBy;
@@ -203,6 +239,10 @@ export function buildItemWorkListRows(
   const completed = toCompletedSet(input.completedItemIds);
   const fieldKeys = input.fieldKeys ?? discoverItemFieldKeys(section);
   const { widthKey, heightKey } = resolveWidthHeightKeys(fieldKeys);
+  const barCutKey =
+    input.blankBarCutWhenEqualsWidth && widthKey && input.schemaByKey
+      ? resolveBarCutKey(fieldKeys, input.schemaByKey)
+      : null;
 
   return section.items.map((item, planIndex) => {
     const groupValues: Record<string, string> = {};
@@ -212,6 +252,15 @@ export function buildItemWorkListRows(
       const raw = getItemCellValueForWorkList(item, key);
       cellValues[key] = raw;
       groupValues[key] = formatItemWorkListCellValue(raw);
+    }
+
+    if (barCutKey && widthKey) {
+      const widthValue = parseDimension(cellValues[widthKey]);
+      const barCutValue = parseDimension(cellValues[barCutKey]);
+      if (widthValue != null && barCutValue != null && widthValue === barCutValue) {
+        cellValues[barCutKey] = null;
+        groupValues[barCutKey] = formatItemWorkListCellValue(null);
+      }
     }
 
     return {

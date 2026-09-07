@@ -35,7 +35,7 @@ export function parseOfficeNotificationEvent(
 }
 
 /**
- * BE only publishes 7 categories on Office WS; unknown categories are ignored.
+ * BE only publishes 8 categories on Office WS; unknown categories are ignored.
  */
 export function handleOfficeWsMessage(
   event: OfficeNotificationEvent,

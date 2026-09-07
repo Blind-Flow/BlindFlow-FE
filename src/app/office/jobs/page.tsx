@@ -1430,8 +1430,8 @@ function OfficeJobsListPageContent() {
         tone: "success",
         message:
           sentCount === 1
-            ? `Invoice email sent for order ${invoiceMailOrderNo(sendTargetJobs[0])} to ${sendResult.recipientEmail}.`
-            : `Invoice email sent for ${sentCount} orders to ${sendResult.recipientEmail}.`,
+            ? `Invoice email queued for order ${invoiceMailOrderNo(sendTargetJobs[0])} to ${sendResult.recipientEmail}. If delivery fails, you'll see a notification.`
+            : `Invoice email queued for ${sentCount} orders to ${sendResult.recipientEmail}. If delivery fails, you'll see a notification.`,
       });
       const sentJobIds = new Set(sendTargetJobs.map((j) => j.jobId));
       closeSendModal();

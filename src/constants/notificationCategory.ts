@@ -1,5 +1,5 @@
 // =============================================================================
-// NotificationCategory — BE enum (26). REST inbox + Office WS use category.
+// NotificationCategory — BE enum (27). REST inbox + Office WS use category.
 // Kiosk screen reload uses WorkstationControlEventType, not these names.
 // =============================================================================
 
@@ -45,11 +45,15 @@ const PICKUP_CATEGORIES = [
   "PICKUP_CONFIRMED_SCHEDULE_UPDATED_BY_OFFICE",
 ] as const;
 
+/** System (no Job/Issue/Pickup dependency) */
+const SYSTEM_CATEGORIES = ["MAIL_SEND_FAILED"] as const;
+
 export const NOTIFICATION_CATEGORIES = [
   ...JOB_CATEGORIES,
   ...ISSUE_CATEGORIES,
   ...STEP_CATEGORIES,
   ...PICKUP_CATEGORIES,
+  ...SYSTEM_CATEGORIES,
 ] as const;
 
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
@@ -74,6 +78,7 @@ export const OFFICE_WS_CATEGORIES = [
   "PICKUP_REQUEST_CREATED_BY_CLIENT",
   "PICKUP_REQUEST_UPDATED_BY_CLIENT",
   "PICKUP_REQUEST_WITHDRAWN_BY_CLIENT",
+  "MAIL_SEND_FAILED",
 ] as const satisfies readonly NotificationCategory[];
 
 export type OfficeWsNotificationCategory =

@@ -1034,28 +1034,33 @@ export function KioskStepDetailPanel({
       // Optimistic: flip local state first, then sync to server (matches existing UX/design).
       setCompletedItemIds(next);
       setActionError(null);
-      maybeNudgeComplete("item", prevDone, nextDone, total, stepInProgress);
 
       const stepId = detail.stepId;
       const request = wasDone
         ? deleteKioskItemProgress(stepId, itemId, { workerUserId })
         : putKioskItemProgress(stepId, itemId, { workerUserId });
 
-      request.catch((e) => {
-        // Roll back the optimistic flip on failure.
-        setCompletedItemIds((current) =>
-          wasDone
-            ? current.includes(itemId)
-              ? current
-              : [...current, itemId]
-            : current.filter((id) => id !== itemId)
-        );
-        if (isKioskApiError(e)) {
-          setActionError(getKioskStepActionErrorMessage());
-        } else {
-          setActionError(e instanceof Error ? e.message : "Something went wrong.");
-        }
-      });
+      request
+        .then(() => {
+          // Only nudge toward auto-complete once this item's progress is actually
+          // persisted server-side — completing before that races assertAllItemsCheckedDone.
+          maybeNudgeComplete("item", prevDone, nextDone, total, stepInProgress);
+        })
+        .catch((e) => {
+          // Roll back the optimistic flip on failure.
+          setCompletedItemIds((current) =>
+            wasDone
+              ? current.includes(itemId)
+                ? current
+                : [...current, itemId]
+              : current.filter((id) => id !== itemId)
+          );
+          if (isKioskApiError(e)) {
+            setActionError(getKioskStepActionErrorMessage());
+          } else {
+            setActionError(e instanceof Error ? e.message : "Something went wrong.");
+          }
+        });
     },
     [
       completedItemIds,
@@ -1104,7 +1109,6 @@ export function KioskStepDetailPanel({
       // Optimistic: flip local state first, then sync each affected item to the server.
       setCompletedItemIds(next);
       setActionError(null);
-      maybeNudgeComplete("cut", prevDone, nextDone, total, stepInProgress);
 
       const stepId = detail.stepId;
       Promise.allSettled(
@@ -1117,7 +1121,13 @@ export function KioskStepDetailPanel({
         const failedIds = idsToSync.filter(
           (_, index) => results[index].status === "rejected"
         );
-        if (failedIds.length === 0) return;
+        if (failedIds.length === 0) {
+          // Only nudge toward auto-complete once every affected item's progress is
+          // actually persisted server-side — completing before that races
+          // assertAllItemsCheckedDone.
+          maybeNudgeComplete("cut", prevDone, nextDone, total, stepInProgress);
+          return;
+        }
         // Roll back only the items whose request actually failed.
         setCompletedItemIds((current) => {
           const failedSet = new Set(failedIds);

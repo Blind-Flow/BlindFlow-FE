@@ -151,7 +151,7 @@ type PendingInvoiceMailGroup = {
   clientId: number;
   clientName: string;
   jobs: JobSummaryResponse[];
-  expectedUpdatedAtByJobId: Record<number, string>;
+  versionByJobId: Record<number, number>;
 };
 
 function invoiceMailOrderNo(job: JobSummaryResponse): string {
@@ -160,7 +160,7 @@ function invoiceMailOrderNo(job: JobSummaryResponse): string {
 
 function buildPendingInvoiceMailGroups(
   jobs: JobSummaryResponse[],
-  expectedUpdatedAtByJobId: Record<number, string>
+  versionByJobId: Record<number, number>
 ): PendingInvoiceMailGroup[] {
   const byClientId = new Map<number, JobSummaryResponse[]>();
   for (const job of jobs) {
@@ -172,11 +172,11 @@ function buildPendingInvoiceMailGroups(
     }
   }
   return Array.from(byClientId.entries()).map(([clientId, clientJobs]) => {
-    const overrides: Record<number, string> = {};
+    const overrides: Record<number, number> = {};
     for (const job of clientJobs) {
-      const updatedAt = expectedUpdatedAtByJobId[job.jobId];
-      if (updatedAt?.trim()) {
-        overrides[job.jobId] = updatedAt.trim();
+      const version = versionByJobId[job.jobId];
+      if (Number.isFinite(version)) {
+        overrides[job.jobId] = version;
       }
     }
     const first = clientJobs[0];
@@ -184,7 +184,7 @@ function buildPendingInvoiceMailGroups(
       clientId,
       clientName: first.clientName?.trim() || `#${clientId}`,
       jobs: clientJobs,
-      expectedUpdatedAtByJobId: overrides,
+      versionByJobId: overrides,
     };
   });
 }
@@ -300,11 +300,11 @@ function OfficeJobsListPageContent() {
   const [isBatchMarkingInvoiced, setIsBatchMarkingInvoiced] = useState(false);
   const [sendTargetJobs, setSendTargetJobs] = useState<JobSummaryResponse[]>([]);
   const [sendInvoiceByJobId, setSendInvoiceByJobId] = useState<
-    Record<number, { documents: JobInvoiceDocumentItem[]; updatedAt: string }>
+    Record<number, { documents: JobInvoiceDocumentItem[]; version: number }>
   >({});
-  /** mark-batch 직후 등 send-mail의 expectedUpdatedAt을 문서 API보다 우선할 때 */
-  const [sendMailExpectedUpdatedAtOverrideByJobId, setSendMailExpectedUpdatedAtOverrideByJobId] =
-    useState<Record<number, string> | null>(null);
+  /** mark-batch 직후 등 send-mail의 version을 문서 API보다 우선할 때 */
+  const [sendMailVersionOverrideByJobId, setSendMailVersionOverrideByJobId] =
+    useState<Record<number, number> | null>(null);
   /** mark-batch 성공 후 고객사별로 메일 compose 배너를 표시 */
   const [pendingInvoiceMailGroups, setPendingInvoiceMailGroups] = useState<
     PendingInvoiceMailGroup[]
@@ -326,8 +326,8 @@ function OfficeJobsListPageContent() {
     JobInvoiceDocumentItem[]
   >([]);
   const [invoiceUploadDocsLoading, setInvoiceUploadDocsLoading] = useState(false);
-  const [invoiceUploadExpectedUpdatedAt, setInvoiceUploadExpectedUpdatedAt] = useState<
-    string | null
+  const [invoiceUploadVersion, setInvoiceUploadVersion] = useState<
+    number | null
   >(null);
   const [invoiceUploadUploading, setInvoiceUploadUploading] = useState(false);
   const [invoiceUploadDeletingId, setInvoiceUploadDeletingId] = useState<number | null>(
@@ -446,14 +446,14 @@ function OfficeJobsListPageContent() {
       .then((res) => {
         if (cancelled) return;
         setInvoiceUploadDocuments(res.documents ?? []);
-        if (res.updatedAt?.trim()) {
-          setInvoiceUploadExpectedUpdatedAt(res.updatedAt);
+        if (Number.isFinite(res.version)) {
+          setInvoiceUploadVersion(res.version);
         }
       })
       .catch(() => {
         if (cancelled) return;
         setInvoiceUploadDocuments([]);
-        setInvoiceUploadExpectedUpdatedAt(null);
+        setInvoiceUploadVersion(null);
       })
       .finally(() => {
         if (!cancelled) setInvoiceUploadDocsLoading(false);
@@ -825,11 +825,17 @@ function OfficeJobsListPageContent() {
     for (const row of jobs) {
       if (row == null || typeof row !== "object" || Array.isArray(row)) continue;
       const r = row as Record<string, unknown>;
-      if (typeof r.jobId !== "number" || typeof r.updatedAt !== "string") continue;
+      if (
+        typeof r.jobId !== "number" ||
+        typeof r.updatedAt !== "string" ||
+        typeof r.version !== "number"
+      )
+        continue;
       parsed.push({
         jobId: r.jobId,
         status: typeof r.status === "string" ? r.status : "",
         updatedAt: r.updatedAt,
+        version: r.version,
       });
     }
     return parsed;
@@ -843,28 +849,28 @@ function OfficeJobsListPageContent() {
       resultJobs.length > 0
         ? uniqueJobs.filter((j) => resultJobs.some((r) => r.jobId === j.jobId))
         : uniqueJobs;
-    const expectedUpdatedAtByJobId: Record<number, string> = {};
+    const versionByJobId: Record<number, number> = {};
     for (const r of resultJobs) {
-      if (r.updatedAt?.trim()) {
-        expectedUpdatedAtByJobId[r.jobId] = r.updatedAt.trim();
+      if (Number.isFinite(r.version)) {
+        versionByJobId[r.jobId] = r.version;
       }
     }
     if (jobsForMail.length > 0) {
       setPendingInvoiceMailGroups(
-        buildPendingInvoiceMailGroups(jobsForMail, expectedUpdatedAtByJobId)
+        buildPendingInvoiceMailGroups(jobsForMail, versionByJobId)
       );
     } else {
       setPendingInvoiceMailGroups([]);
     }
   };
 
-  const resolveExpectedUpdatedAt = async (job: JobSummaryResponse) => {
-    if (job.updatedAt && job.updatedAt.trim()) return job.updatedAt;
+  const resolveVersion = async (job: JobSummaryResponse) => {
+    if (Number.isFinite(job.version)) return job.version as number;
     const latest = await getJob(job.jobId);
-    if (!latest.updatedAt?.trim()) {
-      throw new Error("Unable to resolve expectedUpdatedAt.");
+    if (!Number.isFinite(latest.version)) {
+      throw new Error("Unable to resolve version.");
     }
-    return latest.updatedAt;
+    return latest.version;
   };
 
   const toggleSelectOne = (jobId: number) => {
@@ -892,7 +898,7 @@ function OfficeJobsListPageContent() {
       const items = await Promise.all(
         uniqueJobs.map(async (job) => ({
           jobId: job.jobId,
-          expectedUpdatedAt: await resolveExpectedUpdatedAt(job),
+          version: await resolveVersion(job),
         }))
       );
       await approveJobsReviewBatch({ items });
@@ -935,7 +941,7 @@ function OfficeJobsListPageContent() {
       const items = await Promise.all(
         uniqueJobs.map(async (job) => ({
           jobId: job.jobId,
-          expectedUpdatedAt: await resolveExpectedUpdatedAt(job),
+          version: await resolveVersion(job),
         }))
       );
       const markResponse = await markJobsInvoiceBatch({ items });
@@ -989,7 +995,7 @@ function OfficeJobsListPageContent() {
 
   const openSendModalForJobs = async (
     jobs: JobSummaryResponse[],
-    options?: { expectedUpdatedAtByJobId?: Record<number, string> }
+    options?: { versionByJobId?: Record<number, number> }
   ) => {
     const unique = Array.from(new Map(jobs.map((j) => [j.jobId, j])).values());
     if (unique.length === 0) return;
@@ -1002,7 +1008,7 @@ function OfficeJobsListPageContent() {
       return;
     }
 
-    const overrides = options?.expectedUpdatedAtByJobId;
+    const overrides = options?.versionByJobId;
     const overrideMap =
       overrides && Object.keys(overrides).length > 0 ? { ...overrides } : null;
 
@@ -1015,8 +1021,7 @@ function OfficeJobsListPageContent() {
             jobId: job.jobId,
             orderNo: invoiceMailOrderNo(job),
             documents: res.documents ?? [],
-            updatedAt:
-              overrideMap?.[job.jobId]?.trim() || res.updatedAt?.trim() || "",
+            version: overrideMap?.[job.jobId] ?? res.version,
           }))
         )
       );
@@ -1031,12 +1036,12 @@ function OfficeJobsListPageContent() {
 
       const byJob: Record<
         number,
-        { documents: JobInvoiceDocumentItem[]; updatedAt: string }
+        { documents: JobInvoiceDocumentItem[]; version: number }
       > = {};
       for (const row of rows) {
         byJob[row.jobId] = {
           documents: row.documents,
-          updatedAt: row.updatedAt,
+          version: row.version,
         };
       }
 
@@ -1046,7 +1051,7 @@ function OfficeJobsListPageContent() {
         documents: byJob[job.jobId]?.documents ?? [],
       }));
 
-      setSendMailExpectedUpdatedAtOverrideByJobId(overrideMap);
+      setSendMailVersionOverrideByJobId(overrideMap);
       setSendInvoiceByJobId(byJob);
       setSendTargetJobs(unique);
       setSendRecipientUserId("");
@@ -1075,7 +1080,7 @@ function OfficeJobsListPageContent() {
   const openPendingInvoiceMailModal = (group: PendingInvoiceMailGroup) => {
     setPendingMailComposeClientId(group.clientId);
     void openSendModalForJobs(group.jobs, {
-      expectedUpdatedAtByJobId: group.expectedUpdatedAtByJobId,
+      versionByJobId: group.versionByJobId,
     });
   };
 
@@ -1107,7 +1112,7 @@ function OfficeJobsListPageContent() {
     const composedClientId = pendingMailComposeClientId;
     setSendTargetJobs([]);
     setSendInvoiceByJobId({});
-    setSendMailExpectedUpdatedAtOverrideByJobId(null);
+    setSendMailVersionOverrideByJobId(null);
     setSendRecipientUserId("");
     setSendSubject("");
     setSendBodyHtml("");
@@ -1134,11 +1139,11 @@ function OfficeJobsListPageContent() {
     setIsRejectSubmitting(true);
     setFeedback(null);
     try {
-      const expectedUpdatedAt = await resolveExpectedUpdatedAt(target);
+      const version = await resolveVersion(target);
       await rejectJobReview(target.jobId, {
         reasonType: REVIEW_REJECT_REASON_TYPE,
         reasonDetail,
-        expectedUpdatedAt,
+        version,
       });
       setFeedback({
         tone: "success",
@@ -1178,8 +1183,8 @@ function OfficeJobsListPageContent() {
       .finally(() => setSendRecipientLoading(false));
   }, [sendTargetJobs]);
 
-  const clearSendMailExpectedOverrideForJob = (jobId: number) => {
-    setSendMailExpectedUpdatedAtOverrideByJobId((prev) => {
+  const clearSendMailVersionOverrideForJob = (jobId: number) => {
+    setSendMailVersionOverrideByJobId((prev) => {
       if (!prev || !(jobId in prev)) return prev;
       const next = { ...prev };
       delete next[jobId];
@@ -1187,19 +1192,19 @@ function OfficeJobsListPageContent() {
     });
   };
 
-  const ensureSendExpectedUpdatedAtForJob = async (jobId: number): Promise<string> => {
-    const override = sendMailExpectedUpdatedAtOverrideByJobId?.[jobId]?.trim();
-    if (override) return override;
-    const cached = sendInvoiceByJobId[jobId]?.updatedAt?.trim();
-    if (cached) return cached;
+  const ensureSendVersionForJob = async (jobId: number): Promise<number> => {
+    const override = sendMailVersionOverrideByJobId?.[jobId];
+    if (Number.isFinite(override)) return override as number;
+    const cached = sendInvoiceByJobId[jobId]?.version;
+    if (Number.isFinite(cached)) return cached as number;
     const job = sendTargetJobs.find((j) => j.jobId === jobId);
     if (!job) throw new Error("No target job selected.");
-    const resolved = await resolveExpectedUpdatedAt(job);
+    const resolved = await resolveVersion(job);
     setSendInvoiceByJobId((prev) => ({
       ...prev,
       [jobId]: {
         documents: prev[jobId]?.documents ?? [],
-        updatedAt: resolved,
+        version: resolved,
       },
     }));
     return resolved;
@@ -1208,7 +1213,7 @@ function OfficeJobsListPageContent() {
   const openInvoiceUploadModal = (job: JobSummaryResponse) => {
     setInvoiceUploadModalJob(job);
     setInvoiceUploadDocuments([]);
-    setInvoiceUploadExpectedUpdatedAt(null);
+    setInvoiceUploadVersion(null);
     setFeedback(null);
   };
 
@@ -1216,15 +1221,15 @@ function OfficeJobsListPageContent() {
     if (invoiceUploadUploading || invoiceUploadDeletingId != null) return;
     setInvoiceUploadModalJob(null);
     setInvoiceUploadDocuments([]);
-    setInvoiceUploadExpectedUpdatedAt(null);
+    setInvoiceUploadVersion(null);
     if (invoiceListUploadInputRef.current) invoiceListUploadInputRef.current.value = "";
   };
 
-  const ensureInvoiceUploadExpectedUpdatedAt = async (): Promise<string> => {
+  const ensureInvoiceUploadVersion = async (): Promise<number> => {
     if (!invoiceUploadModalJob) throw new Error("No job selected.");
-    if (invoiceUploadExpectedUpdatedAt?.trim()) return invoiceUploadExpectedUpdatedAt;
-    const resolved = await resolveExpectedUpdatedAt(invoiceUploadModalJob);
-    setInvoiceUploadExpectedUpdatedAt(resolved);
+    if (Number.isFinite(invoiceUploadVersion)) return invoiceUploadVersion as number;
+    const resolved = await resolveVersion(invoiceUploadModalJob);
+    setInvoiceUploadVersion(resolved);
     return resolved;
   };
 
@@ -1240,8 +1245,8 @@ function OfficeJobsListPageContent() {
     setInvoiceUploadUploading(true);
     setFeedback(null);
     try {
-      const expectedUpdatedAt = await ensureInvoiceUploadExpectedUpdatedAt();
-      const result = await uploadJobInvoiceDocuments(jobId, fileRows, expectedUpdatedAt);
+      const version = await ensureInvoiceUploadVersion();
+      const result = await uploadJobInvoiceDocuments(jobId, fileRows, version);
       let nextDocs = result.documents ?? [];
       if (nextDocs.length === 0) {
         try {
@@ -1252,12 +1257,12 @@ function OfficeJobsListPageContent() {
         }
       }
       setInvoiceUploadDocuments(nextDocs);
-      setInvoiceUploadExpectedUpdatedAt(result.updatedAt);
+      setInvoiceUploadVersion(result.version);
       triggerReload();
     } catch (err) {
       const synced = tryApplyInvoiceVersionConflict(err, jobId, (p) => {
         if (p.documents != null) setInvoiceUploadDocuments(p.documents);
-        setInvoiceUploadExpectedUpdatedAt(p.updatedAt);
+        setInvoiceUploadVersion(p.version);
       });
       if (synced) {
         setFeedback({
@@ -1284,9 +1289,9 @@ function OfficeJobsListPageContent() {
     setInvoiceUploadDeletingId(invoiceDocumentId);
     setFeedback(null);
     try {
-      const expectedUpdatedAt = await ensureInvoiceUploadExpectedUpdatedAt();
+      const version = await ensureInvoiceUploadVersion();
       const result = await deleteJobInvoiceDocument(jobId, invoiceDocumentId, {
-        expectedUpdatedAt,
+        version,
       });
       let nextDocs = result.documents ?? [];
       if (nextDocs.length === 0) {
@@ -1298,12 +1303,12 @@ function OfficeJobsListPageContent() {
         }
       }
       setInvoiceUploadDocuments(nextDocs);
-      setInvoiceUploadExpectedUpdatedAt(result.updatedAt);
+      setInvoiceUploadVersion(result.version);
       triggerReload();
     } catch (err) {
       const synced = tryApplyInvoiceVersionConflict(err, jobId, (p) => {
         if (p.documents != null) setInvoiceUploadDocuments(p.documents);
-        setInvoiceUploadExpectedUpdatedAt(p.updatedAt);
+        setInvoiceUploadVersion(p.version);
       });
       if (synced) {
         setFeedback({
@@ -1365,16 +1370,16 @@ function OfficeJobsListPageContent() {
       const buildSendMailItems = async (): Promise<JobInvoiceSendMailItem[]> =>
         Promise.all(
           sendTargetJobs.map(async (job) => {
-            const override =
-              sendMailExpectedUpdatedAtOverrideByJobId?.[job.jobId]?.trim();
-            let expectedUpdatedAt =
-              override || sendInvoiceByJobId[job.jobId]?.updatedAt?.trim();
-            if (!expectedUpdatedAt) {
-              expectedUpdatedAt = await ensureSendExpectedUpdatedAtForJob(job.jobId);
+            const override = sendMailVersionOverrideByJobId?.[job.jobId];
+            let version = Number.isFinite(override)
+              ? (override as number)
+              : sendInvoiceByJobId[job.jobId]?.version;
+            if (!Number.isFinite(version)) {
+              version = await ensureSendVersionForJob(job.jobId);
             }
             return {
               jobId: job.jobId,
-              expectedUpdatedAt,
+              version: version as number,
               invoiceDocumentIds: (
                 sendInvoiceByJobId[job.jobId]?.documents ?? []
               ).map((d) => d.invoiceDocumentId),
@@ -1394,29 +1399,29 @@ function OfficeJobsListPageContent() {
         sendResult = await sendJobInvoicesMail({ items, ...mailRequestBase });
       } catch (firstErr) {
         let conflictJobId: number | null = null;
-        let conflictUpdatedAt: string | null = null;
+        let conflictVersion: number | null = null;
         for (const job of sendTargetJobs) {
           if (
             tryApplyInvoiceVersionConflict(firstErr, job.jobId, (p) => {
-              clearSendMailExpectedOverrideForJob(job.jobId);
+              clearSendMailVersionOverrideForJob(job.jobId);
               setSendInvoiceByJobId((prev) => ({
                 ...prev,
                 [job.jobId]: {
                   documents: p.documents ?? prev[job.jobId]?.documents ?? [],
-                  updatedAt: p.updatedAt,
+                  version: p.version,
                 },
               }));
               conflictJobId = job.jobId;
-              conflictUpdatedAt = p.updatedAt;
+              conflictVersion = p.version;
             })
           ) {
             break;
           }
         }
-        if (conflictJobId == null || !conflictUpdatedAt) throw firstErr;
+        if (conflictJobId == null || conflictVersion == null) throw firstErr;
         const retryItems = items.map((item) =>
           item.jobId === conflictJobId
-            ? { ...item, expectedUpdatedAt: conflictUpdatedAt! }
+            ? { ...item, version: conflictVersion! }
             : item
         );
         sendResult = await sendJobInvoicesMail({
@@ -1442,12 +1447,12 @@ function OfficeJobsListPageContent() {
       for (const job of sendTargetJobs) {
         if (
           tryApplyInvoiceVersionConflict(err, job.jobId, (p) => {
-            clearSendMailExpectedOverrideForJob(job.jobId);
+            clearSendMailVersionOverrideForJob(job.jobId);
             setSendInvoiceByJobId((prev) => ({
               ...prev,
               [job.jobId]: {
                 documents: p.documents ?? prev[job.jobId]?.documents ?? [],
-                updatedAt: p.updatedAt,
+                version: p.version,
               },
             }));
           })

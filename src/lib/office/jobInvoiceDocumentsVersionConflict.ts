@@ -14,6 +14,7 @@ export const JOB409_INVOICE_DOCUMENTS_SYNC_MESSAGE =
 export type JobInvoiceVersionConflictPayload = {
   jobId: number;
   updatedAt: string;
+  version: number;
   documents: JobInvoiceDocumentItem[] | null;
 };
 
@@ -46,12 +47,17 @@ export function parseJobInvoiceVersionConflictResult(
     return null;
   }
   const o = value as Record<string, unknown>;
-  if (typeof o.jobId !== "number" || typeof o.updatedAt !== "string") {
+  if (
+    typeof o.jobId !== "number" ||
+    typeof o.updatedAt !== "string" ||
+    typeof o.version !== "number"
+  ) {
     return null;
   }
   return {
     jobId: o.jobId,
     updatedAt: o.updatedAt,
+    version: o.version,
     documents: parseInvoiceDocumentItems(o.documents),
   };
 }
@@ -64,6 +70,7 @@ export function parseJobInvoiceDocumentsMutationResult(
   return {
     jobId: payload.jobId,
     updatedAt: payload.updatedAt,
+    version: payload.version,
     documents: payload.documents,
   };
 }

@@ -186,6 +186,8 @@ export interface JobSummaryResponse {
   createdByName?: string | null;
   /** 백엔드 반영 전까지는 없을 수 있으므로 optional */
   updatedAt?: string; // ISO 8601
+  /** 낙관적 락 버전 — 목록 응답엔 아직 없을 수 있어 optional(없으면 GET /office/jobs/{jobId}로 보강) */
+  version?: number;
   /** OPEN + IN_PROGRESS 이슈 수 (soft-delete 제외). 없으면 0으로 취급 */
   openIssueCount?: number;
   /** PROPOSED 픽업 일정 요청이 있을 때만 populated */
@@ -217,6 +219,8 @@ export interface StepDetailDto {
   /** This step's own item-check progress (job_item_step_progress). Always populated on this endpoint. */
   itemsDone: number;
   itemsTotal: number;
+  /** Optimistic lock version — pass back in hold/resume/reset-start/rollback-complete requests. */
+  version: number;
 }
 
 /** 상세 응답의 Item (GET /office/jobs/{jobId} sections[].items; 스텝은 /steps에서만) */
@@ -274,6 +278,8 @@ export interface JobDetailResponse {
   referencedJobIds: number[] | null;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
+  /** Optimistic lock version — pass back in status/resume/ship-from-hold/remake/soft-delete requests. */
+  version: number;
   sections: SectionDetailDto[];
 }
 
@@ -304,26 +310,26 @@ export interface UpdateStepWorkstationRequest {
 export interface JobSectionStepOfficeHoldRequest {
   reasonDetail: string;
   reasonType?: string;
-  /** 생략·null이면 검사 안 함. non-null이면 스텝 updatedAt과 바이트 단위 일치 필요 */
-  expectedUpdatedAt?: string | null;
+  /** 스텝 낙관적 락 버전(StepDetailDto.version) — 필수, 불일치 시 409 */
+  version: number;
 }
 
 /** POST /office/steps/{stepId}/resume — reasonType 넣지 말 것(알 수 없는 필드 400). */
 export interface JobSectionStepOfficeResumeRequest {
-  expectedUpdatedAt?: string | null;
+  version: number;
 }
 
 /** POST /office/steps/{stepId}/reset-start — reasonType 없음 */
 export interface JobSectionStepOfficeResetStartRequest {
   reasonDetail?: string;
-  expectedUpdatedAt?: string | null;
+  version: number;
 }
 
 /** POST /office/steps/{stepId}/rollback-complete — reasonDetail 필수 */
 export interface JobSectionStepOfficeRollbackCompleteRequest {
   reasonDetail: string;
   reasonType?: string;
-  expectedUpdatedAt?: string | null;
+  version: number;
 }
 
 /** PATCH /office/jobs/{jobId} body */
@@ -368,7 +374,7 @@ export interface JobStatusUpdateRequest {
   status: string;
   reasonType?: string;
   reasonDetail: string;
-  expectedUpdatedAt: string;
+  version: number;
 }
 
 /** PATCH /office/jobs/{jobId}/status 응답 */
@@ -376,38 +382,40 @@ export interface JobStatusUpdateResponse {
   jobId: number;
   status: string;
   updatedAt: string;
+  version: number;
 }
 
 export interface JobResumeRequest {
-  expectedUpdatedAt: string;
+  version: number;
 }
 
 export interface JobShipFromHoldRequest {
   reasonType?: string;
   reasonDetail: string;
-  expectedUpdatedAt: string;
+  version: number;
 }
 
 /** DELETE /office/jobs/{jobId} — soft delete (목록 숨김) */
 export interface JobSoftDeleteRequest {
   reasonDetail?: string;
-  expectedUpdatedAt: string;
+  version: number;
 }
 
 export interface JobRemakeRequest {
   reasonDetail: string;
-  expectedUpdatedAt: string;
+  version: number;
 }
 
 export interface JobStatusActionResponse {
   jobId: number;
   status: string;
   updatedAt: string;
+  version: number;
 }
 
 export interface JobReviewApproveBatchItem {
   jobId: number;
-  expectedUpdatedAt: string;
+  version: number;
 }
 
 export interface JobReviewApproveBatchRequest {
@@ -419,6 +427,7 @@ export interface JobReviewApproveBatchResultJob {
   jobId: number;
   status: string;
   updatedAt: string;
+  version: number;
 }
 
 export interface JobReviewApproveBatchResponse {
@@ -429,13 +438,14 @@ export interface JobReviewApproveBatchResponse {
 export interface JobReviewRejectRequest {
   reasonType?: string;
   reasonDetail: string;
-  expectedUpdatedAt: string;
+  version: number;
 }
 
 export interface JobReviewRejectResponse {
   jobId: number;
   status: string;
   updatedAt: string;
+  version: number;
 }
 
 // =============================================================================
@@ -444,7 +454,7 @@ export interface JobReviewRejectResponse {
 
 export interface JobInvoiceMarkBatchItem {
   jobId: number;
-  expectedUpdatedAt: string;
+  version: number;
 }
 
 export interface JobInvoiceMarkBatchRequest {
@@ -456,6 +466,7 @@ export interface JobInvoiceMarkBatchResultJob {
   jobId: number;
   status: string;
   updatedAt: string;
+  version: number;
 }
 
 /** 성공(200) 또는 부분 실패(409)에서 공통으로 사용 가능하도록 optional 처리 */
@@ -467,13 +478,14 @@ export interface JobInvoiceMarkBatchResponse {
 export interface JobInvoiceSkipRequest {
   reasonType?: string;
   reasonDetail: string;
-  expectedUpdatedAt: string;
+  version: number;
 }
 
 export interface JobInvoiceStatusUpdate {
   jobId: number;
   status: string;
   updatedAt: string;
+  version: number;
 }
 
 export interface JobInvoiceDocumentItem {
@@ -487,17 +499,19 @@ export interface JobInvoiceDocumentsMutationResponse {
   jobId: number;
   updatedAt: string;
   documents: JobInvoiceDocumentItem[];
+  version: number;
 }
 
 export interface JobInvoiceDocumentsResponse {
   jobId: number;
   updatedAt: string;
   documents: JobInvoiceDocumentItem[];
+  version: number;
 }
 
 export interface JobInvoiceSendMailItem {
   jobId: number;
-  expectedUpdatedAt: string;
+  version: number;
   invoiceDocumentIds: number[];
 }
 
@@ -521,5 +535,5 @@ export interface JobInvoiceSendMailResponse {
 }
 
 export interface JobInvoiceDocumentDeleteRequest {
-  expectedUpdatedAt: string;
+  version: number;
 }

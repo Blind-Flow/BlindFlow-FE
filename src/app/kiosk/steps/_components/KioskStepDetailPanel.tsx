@@ -465,6 +465,7 @@ export function KioskStepDetailPanel({
       try {
         await postKioskStepComplete(detail.stepId, {
           workerUserId: workerForComplete,
+          version: detail.version,
         });
         clearStepWorkerUserId(detail.stepId);
         pruneKioskStepLocalStorageOnComplete({ stepId: detail.stepId });
@@ -499,6 +500,7 @@ export function KioskStepDetailPanel({
     try {
       const startResult = await postKioskStepStart(detail.stepId, {
         workerUserId: sessionWorkerUserId,
+        version: detail.version,
       });
       writeStepWorkerUserId(detail.stepId, startResult.userId);
       setActionSuccess("Step started successfully.");

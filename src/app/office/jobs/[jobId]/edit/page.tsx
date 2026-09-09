@@ -496,8 +496,8 @@ export default function JobEditPage() {
       setError(null);
       setUploadingInvoiceDocuments(true);
       try {
-        const res = await uploadJobInvoiceDocuments(jobId, rows, job.updatedAt);
-        setJob((prev) => (prev ? { ...prev, updatedAt: res.updatedAt } : prev));
+        const res = await uploadJobInvoiceDocuments(jobId, rows, job.version);
+        setJob((prev) => (prev ? { ...prev, updatedAt: res.updatedAt, version: res.version } : prev));
         const fromMutation = res.documents ?? [];
         if (fromMutation.length > 0) {
           setInvoiceDocuments(fromMutation);
@@ -511,7 +511,7 @@ export default function JobEditPage() {
       } catch (err) {
         const synced = tryApplyInvoiceVersionConflict(err, jobId, (payload) => {
           if (payload.documents != null) setInvoiceDocuments(payload.documents);
-          setJob((prev) => (prev ? { ...prev, updatedAt: payload.updatedAt } : prev));
+          setJob((prev) => (prev ? { ...prev, updatedAt: payload.updatedAt, version: payload.version } : prev));
         });
         if (synced) {
           setError(JOB409_INVOICE_DOCUMENTS_SYNC_MESSAGE);
@@ -630,9 +630,9 @@ export default function JobEditPage() {
       setDeletingInvoiceDocumentId(invoiceDocumentId);
       try {
         const res = await deleteJobInvoiceDocument(jobId, invoiceDocumentId, {
-          expectedUpdatedAt: job.updatedAt,
+          version: job.version,
         });
-        setJob((prev) => (prev ? { ...prev, updatedAt: res.updatedAt } : prev));
+        setJob((prev) => (prev ? { ...prev, updatedAt: res.updatedAt, version: res.version } : prev));
         const fromMutation = res.documents ?? [];
         if (fromMutation.length > 0) {
           setInvoiceDocuments(fromMutation);
@@ -646,7 +646,7 @@ export default function JobEditPage() {
       } catch (err) {
         const synced = tryApplyInvoiceVersionConflict(err, jobId, (payload) => {
           if (payload.documents != null) setInvoiceDocuments(payload.documents);
-          setJob((prev) => (prev ? { ...prev, updatedAt: payload.updatedAt } : prev));
+          setJob((prev) => (prev ? { ...prev, updatedAt: payload.updatedAt, version: payload.version } : prev));
         });
         if (synced) {
           setError(JOB409_INVOICE_DOCUMENTS_SYNC_MESSAGE);
@@ -1486,7 +1486,7 @@ export default function JobEditPage() {
     try {
       await softDeleteJob(jobId, {
         reasonDetail: trimmedDetail || undefined,
-        expectedUpdatedAt: job.updatedAt,
+        version: job.version,
       });
       router.push(
         appendJobDeletedListQuery(
@@ -1522,7 +1522,7 @@ export default function JobEditPage() {
     updateJobStatus(jobId, {
       status: statusValue,
       reasonDetail: trimmedReasonDetail,
-      expectedUpdatedAt: job.updatedAt,
+      version: job.version,
     })
       .then(() => {
         setStatusModalOpen(false);
@@ -1551,7 +1551,7 @@ export default function JobEditPage() {
     setSavingAction(true);
     setError(null);
     try {
-      await resumeJob(jobId, { expectedUpdatedAt: job.updatedAt });
+      await resumeJob(jobId, { version: job.version });
       setSuccessMessage("Job resumed.");
       await loadJob();
       setTimeout(() => setSuccessMessage(null), 2500);
@@ -1576,12 +1576,12 @@ export default function JobEditPage() {
       if (actionModalType === "ship-from-hold") {
         await shipFromHoldJob(jobId, {
           reasonDetail: trimmedDetail,
-          expectedUpdatedAt: job.updatedAt,
+          version: job.version,
         });
       } else {
         await remakeJob(jobId, {
           reasonDetail: trimmedDetail,
-          expectedUpdatedAt: job.updatedAt,
+          version: job.version,
         });
       }
       setActionModalType(null);
@@ -1634,7 +1634,7 @@ export default function JobEditPage() {
     if (!modal || modal.kind === "resume") return;
 
     const stepId = modal.step.stepId;
-    const expectedUpdatedAt = modal.step.updatedAt;
+    const version = modal.step.version;
 
     if (modal.kind === "hold" || modal.kind === "rollback") {
       const trimmedDetail = sectionStepOfficeReasonDetail.trim();
@@ -1667,21 +1667,21 @@ export default function JobEditPage() {
         await holdOfficeSectionStep(stepId, {
           reasonDetail: sectionStepOfficeReasonDetail.trim(),
           reasonType: sectionStepOfficeReasonType.trim() || undefined,
-          expectedUpdatedAt,
+          version,
         });
         setSuccessMessage("Step held.");
       } else if (modal.kind === "rollback") {
         await rollbackCompleteOfficeSectionStep(stepId, {
           reasonDetail: sectionStepOfficeReasonDetail.trim(),
           reasonType: sectionStepOfficeReasonType.trim() || undefined,
-          expectedUpdatedAt,
+          version,
         });
         setSuccessMessage("Step rolled back to pending.");
       } else {
         const rd = sectionStepOfficeReasonDetail.trim();
         await resetStartOfficeSectionStep(stepId, {
           ...(rd ? { reasonDetail: rd } : {}),
-          expectedUpdatedAt,
+          version,
         });
         setSuccessMessage("Step start reset.");
       }
@@ -1713,7 +1713,7 @@ export default function JobEditPage() {
     setError(null);
     try {
       await resumeOfficeSectionStep(stepId, {
-        expectedUpdatedAt: modal.step.updatedAt,
+        version: modal.step.version,
       });
       setSectionStepOfficeModal(null);
       setSuccessMessage("Step resumed.");

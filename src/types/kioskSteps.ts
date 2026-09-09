@@ -23,6 +23,8 @@ export interface KioskStepListItem {
   updatedAt: string | null;
   /** OPEN + IN_PROGRESS issues for this step + job-wide (device WS). */
   openIssueCount: number;
+  /** Optimistic lock version — pass back in start/complete requests. */
+  version: number;
 }
 
 /**
@@ -105,6 +107,8 @@ export interface KioskStepDetail {
   currentSectionVersionId: number;
   baselineSectionVersionNumber: number | null;
   currentSectionVersionNumber: number;
+  /** Optimistic lock version (JobSectionStep) — pass back in start/complete requests. */
+  version: number;
 }
 
 // =============================================================================
@@ -147,11 +151,15 @@ export interface SectionVersionDiffResponse {
 /** POST /kiosk/steps/{stepId}/start request body */
 export interface KioskStepStartRequest {
   workerUserId: number;
+  /** Optimistic lock version — from KioskStepListItem/KioskStepDetail.version. Required. */
+  version: number;
 }
 
 /** POST /kiosk/steps/{stepId}/complete request body */
 export interface KioskStepCompleteRequest {
   workerUserId: number;
+  /** Optimistic lock version — from KioskStepDetail.version. Required. */
+  version: number;
 }
 
 // =============================================================================
@@ -178,6 +186,8 @@ export interface KioskStepActionResult {
   workerCompleteSig?: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Optimistic lock version — updated snapshot after this action. */
+  version: number;
 }
 
 // =============================================================================

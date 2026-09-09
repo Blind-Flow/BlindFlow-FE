@@ -53,7 +53,7 @@ import type { PageResponse } from '@/types/api';
 const BASE = '/office/jobs';
 const OFFICE_STEPS_BASE = '/office/steps';
 
-/** optional 필드는 undefined·null 이면 JSON에서 제외 (expectedUpdatedAt 등) */
+/** optional 필드는 undefined·null 이면 JSON에서 제외 */
 function officeSectionStepJsonBody(obj: object): string {
   return JSON.stringify(
     Object.fromEntries(
@@ -312,11 +312,11 @@ export function sendJobInvoicesMail(
 export function uploadJobInvoiceDocuments(
   jobId: number,
   files: File[],
-  expectedUpdatedAt: string
+  version: number
 ): Promise<JobInvoiceDocumentsMutationResponse> {
   const formData = new FormData();
   files.forEach((file) => formData.append('files', file));
-  formData.append('expectedUpdatedAt', expectedUpdatedAt);
+  formData.append('version', String(version));
   return officeFetcher<JobInvoiceDocumentsMutationResponse>(
     `${BASE}/${jobId}/invoice/documents`,
     {
@@ -402,27 +402,27 @@ export function holdOfficeSectionStep(
   });
 }
 
-/** POST /office/steps/{stepId}/resume — 바디 전부 선택; 빈 객체도 허용 */
+/** POST /office/steps/{stepId}/resume — version 필수 */
 export function resumeOfficeSectionStep(
   stepId: number,
-  body?: JobSectionStepOfficeResumeRequest
+  body: JobSectionStepOfficeResumeRequest
 ): Promise<StepDetailDto> {
   return officeFetcher<StepDetailDto>(`${OFFICE_STEPS_BASE}/${stepId}/resume`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: officeSectionStepJsonBody(body ?? {}),
+    body: officeSectionStepJsonBody(body),
   });
 }
 
-/** POST /office/steps/{stepId}/reset-start */
+/** POST /office/steps/{stepId}/reset-start — version 필수 */
 export function resetStartOfficeSectionStep(
   stepId: number,
-  body?: JobSectionStepOfficeResetStartRequest
+  body: JobSectionStepOfficeResetStartRequest
 ): Promise<StepDetailDto> {
   return officeFetcher<StepDetailDto>(`${OFFICE_STEPS_BASE}/${stepId}/reset-start`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: officeSectionStepJsonBody(body ?? {}),
+    body: officeSectionStepJsonBody(body),
   });
 }
 

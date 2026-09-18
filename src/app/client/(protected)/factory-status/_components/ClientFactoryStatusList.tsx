@@ -1,0 +1,302 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { PackageSearch, Search } from "lucide-react";
+
+import { getMyFactoryStatus } from "@/lib/api/clientFactoryStatus";
+import { isClientPortalForbiddenError } from "@/lib/api/clientFetcher";
+import type {
+  FactoryJobStatus,
+  FactoryStatusItemResponse,
+} from "@/types/factoryStatus";
+
+const STATUS_LABEL: Record<FactoryJobStatus, string> = {
+  READY: "Ready for pickup",
+  IN_PROGRESS: "In progress",
+  HOLD_CANCELLED: "Hold / Cancelled",
+  UNKNOWN: "Checking",
+};
+
+const STATUS_BADGE_CLASS: Record<FactoryJobStatus, string> = {
+  READY: "bg-emerald-100 text-emerald-800",
+  IN_PROGRESS: "bg-slate-100 text-slate-700",
+  HOLD_CANCELLED: "bg-red-100 text-red-800",
+  UNKNOWN: "bg-amber-100 text-amber-800",
+};
+
+const STATUS_ORDER: FactoryJobStatus[] = [
+  "READY",
+  "IN_PROGRESS",
+  "HOLD_CANCELLED",
+  "UNKNOWN",
+];
+
+type StatusFilter = "ALL" | FactoryJobStatus;
+
+const PAGE_SIZE = 12;
+
+export function ClientFactoryStatusList() {
+  const [items, setItems] = useState<FactoryStatusItemResponse[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  const [page, setPage] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    setForbidden(false);
+
+    getMyFactoryStatus()
+      .then((data) => {
+        if (cancelled) return;
+        setItems(data ?? []);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (isClientPortalForbiddenError(err)) {
+          setForbidden(true);
+          return;
+        }
+        setError(
+          err instanceof Error ? err.message : "Failed to load job status.",
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<FactoryJobStatus, number> = {
+      READY: 0,
+      IN_PROGRESS: 0,
+      HOLD_CANCELLED: 0,
+      UNKNOWN: 0,
+    };
+    for (const item of items) {
+      counts[item.status] += 1;
+    }
+    return counts;
+  }, [items]);
+
+  const filteredItems = useMemo(() => {
+    const keyword = searchQuery.trim().toLowerCase();
+    return items.filter((item) => {
+      if (statusFilter !== "ALL" && item.status !== statusFilter) return false;
+      if (keyword && !item.orderNo.toLowerCase().includes(keyword)) return false;
+      return true;
+    });
+  }, [items, statusFilter, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages - 1);
+  const pageItems = filteredItems.slice(
+    currentPage * PAGE_SIZE,
+    currentPage * PAGE_SIZE + PAGE_SIZE,
+  );
+
+  function handleSearchChange(value: string) {
+    setSearchQuery(value);
+    setPage(0);
+  }
+
+  function handleStatusFilterChange(next: StatusFilter) {
+    setStatusFilter(next);
+    setPage(0);
+  }
+
+  if (loading) {
+    return (
+      <div className="flex min-h-[240px] items-center justify-center">
+        <p className="text-sm text-slate-500">Loading…</p>
+      </div>
+    );
+  }
+
+  if (forbidden) {
+    return (
+      <div className="mx-auto w-full max-w-lg flex-1 px-4 py-4">
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          You do not have permission to view this page.
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="mx-auto w-full max-w-lg flex-1 px-4 py-4">
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          {error}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-lg flex-1 px-4 py-4">
+      <div className="mb-4">
+        <h1 className="text-lg font-semibold text-slate-900">Job Status</h1>
+        <p className="mt-1 text-sm text-slate-500">
+          A temporary view of your factory work status while we finish
+          rolling out the full system.
+        </p>
+      </div>
+
+      {items.length > 0 && (
+        <>
+          <div className="relative mb-3">
+            <Search
+              className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+              aria-hidden
+            />
+            <input
+              type="search"
+              placeholder="Search by order no..."
+              value={searchQuery}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+              aria-label="Search by order no"
+            />
+          </div>
+
+          <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1">
+            <StatusFilterPill
+              active={statusFilter === "ALL"}
+              onClick={() => handleStatusFilterChange("ALL")}
+              label={`All (${items.length})`}
+            />
+            {STATUS_ORDER.map((status) => (
+              <StatusFilterPill
+                key={status}
+                active={statusFilter === status}
+                onClick={() => handleStatusFilterChange(status)}
+                label={`${STATUS_LABEL[status]} (${statusCounts[status]})`}
+              />
+            ))}
+          </div>
+        </>
+      )}
+
+      {items.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-10 text-center">
+          <PackageSearch
+            className="mx-auto h-10 w-10 text-slate-400"
+            aria-hidden
+          />
+          <p className="mt-3 font-medium text-slate-700">No jobs found</p>
+          <p className="mt-1 text-sm text-slate-500">
+            We don&apos;t see any jobs under your account yet.
+          </p>
+        </div>
+      ) : filteredItems.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-10 text-center">
+          <Search className="mx-auto h-10 w-10 text-slate-400" aria-hidden />
+          <p className="mt-3 font-medium text-slate-700">No matches</p>
+          <p className="mt-1 text-sm text-slate-500">
+            Try a different order no or filter.
+          </p>
+        </div>
+      ) : (
+        <>
+          <ul className="space-y-2">
+            {pageItems.map((item) => (
+              <li
+                key={`${item.orderNo}-${item.jobNo ?? ""}`}
+                className="rounded-xl bg-white px-3 py-2.5 shadow-sm ring-1 ring-slate-100"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="min-w-0 truncate text-sm font-semibold text-slate-900">
+                    <span>{item.orderNo}</span>
+                    {item.jobNo ? (
+                      <>
+                        <span className="font-normal text-slate-400"> · </span>
+                        <span className="font-medium text-slate-600">
+                          {item.jobNo}
+                        </span>
+                      </>
+                    ) : null}
+                  </p>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${STATUS_BADGE_CLASS[item.status]}`}
+                  >
+                    {STATUS_LABEL[item.status]}
+                  </span>
+                </div>
+                <p className="mt-1.5 truncate text-xs text-slate-500">
+                  {item.details}
+                </p>
+                {item.orderDate ? (
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Ordered {item.orderDate}
+                  </p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+
+          {totalPages > 1 ? (
+            <nav
+              className="mt-6 flex items-center justify-between gap-3 border-t border-slate-200 pt-4"
+              aria-label="Pagination"
+            >
+              <button
+                type="button"
+                disabled={currentPage === 0}
+                onClick={() => setPage(currentPage - 1)}
+                className="min-h-[48px] min-w-[48px] flex-1 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-800 disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <span className="shrink-0 text-sm text-slate-600">
+                {currentPage + 1} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={currentPage >= totalPages - 1}
+                onClick={() => setPage(currentPage + 1)}
+                className="min-h-[48px] min-w-[48px] flex-1 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-800 disabled:opacity-40"
+              >
+                Next
+              </button>
+            </nav>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function StatusFilterPill({
+  active,
+  onClick,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
+        active
+          ? "bg-[#0070ba] text-white"
+          : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
+      }`}
+    >
+      {label}
+    </button>
+  );
+}

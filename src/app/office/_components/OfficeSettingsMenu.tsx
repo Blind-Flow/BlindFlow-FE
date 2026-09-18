@@ -61,6 +61,14 @@ export function OfficeSettingsMenu({ active }: { active?: boolean }) {
           >
             Equipment
           </Link>
+          <Link
+            href="/office/factory-status"
+            role="menuitem"
+            className={officeNavMenuLinkClass}
+            onClick={close}
+          >
+            Factory Status
+          </Link>
           <div className="my-1 border-t border-slate-100" role="separator" />
           <button
             type="button"

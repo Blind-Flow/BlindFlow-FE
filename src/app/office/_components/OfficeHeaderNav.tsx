@@ -21,7 +21,8 @@ function isSettingsNavActive(pathname: string) {
     pathname.startsWith("/office/clients") ||
     pathname.startsWith("/office/equipment") ||
     pathname.startsWith("/office/workstations") ||
-    pathname.startsWith("/office/kiosks")
+    pathname.startsWith("/office/kiosks") ||
+    pathname.startsWith("/office/factory-status")
   );
 }
 

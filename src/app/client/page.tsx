@@ -4,13 +4,17 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { getClientAccessToken } from "@/lib/auth/clientTokens";
 
-/** `/client` — redirect to jobs or login based on client token */
+/**
+ * `/client` — redirect to factory-status or login based on client token.
+ * TEMPORARY: lands on factory-status (not jobs) while the excel-based bridge
+ * is the primary source of truth during E2E rollout.
+ */
 export default function ClientIndexPage() {
   const router = useRouter();
 
   useEffect(() => {
     if (getClientAccessToken()) {
-      router.replace("/client/jobs");
+      router.replace("/client/factory-status");
     } else {
       router.replace("/client/login");
     }

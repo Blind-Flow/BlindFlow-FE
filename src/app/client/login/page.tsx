@@ -38,7 +38,7 @@ function ClientLoginPageContent() {
 
   useEffect(() => {
     if (getClientAccessToken()) {
-      router.replace(returnUrl ?? "/client/jobs");
+      router.replace(returnUrl ?? "/client/factory-status");
       return;
     }
     if (deactivatedRedirect || sessionStorage.getItem(CLIENT_SPLASH_KEY)) {
@@ -65,7 +65,7 @@ function ClientLoginPageContent() {
       persistClientAuthTokens(result);
       setPhase("exiting");
       window.setTimeout(() => {
-        router.replace(returnUrl ?? "/client/jobs");
+        router.replace(returnUrl ?? "/client/factory-status");
       }, EXIT_TRANSITION_MS);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sign-in failed.");

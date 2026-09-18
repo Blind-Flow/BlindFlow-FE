@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 export function ClientPortalBrand({
-  homeHref = "/client/jobs",
+  homeHref = "/client/factory-status",
 }: {
   homeHref?: string;
 }) {

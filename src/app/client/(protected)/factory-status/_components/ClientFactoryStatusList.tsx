@@ -31,6 +31,14 @@ const STATUS_ORDER: FactoryJobStatus[] = [
   "UNKNOWN",
 ];
 
+/**
+ * HOLD_CANCELLED는 지금 단계에서는 client에게 노출하지 않기로 결정 — 목록/필터/카운트 전부에서 제외.
+ * BE는 그대로 정확한 데이터를 내려주고, 숨기는 건 순수 표시 문제라 FE에서만 필터링한다.
+ */
+const VISIBLE_STATUS_ORDER = STATUS_ORDER.filter(
+  (status) => status !== "HOLD_CANCELLED",
+);
+
 type StatusFilter = "ALL" | FactoryJobStatus;
 
 const PAGE_SIZE = 12;
@@ -75,6 +83,11 @@ export function ClientFactoryStatusList() {
     };
   }, []);
 
+  const visibleItems = useMemo(
+    () => items.filter((item) => item.status !== "HOLD_CANCELLED"),
+    [items],
+  );
+
   const statusCounts = useMemo(() => {
     const counts: Record<FactoryJobStatus, number> = {
       READY: 0,
@@ -82,20 +95,20 @@ export function ClientFactoryStatusList() {
       HOLD_CANCELLED: 0,
       UNKNOWN: 0,
     };
-    for (const item of items) {
+    for (const item of visibleItems) {
       counts[item.status] += 1;
     }
     return counts;
-  }, [items]);
+  }, [visibleItems]);
 
   const filteredItems = useMemo(() => {
     const keyword = searchQuery.trim().toLowerCase();
-    return items.filter((item) => {
+    return visibleItems.filter((item) => {
       if (statusFilter !== "ALL" && item.status !== statusFilter) return false;
       if (keyword && !item.orderNo.toLowerCase().includes(keyword)) return false;
       return true;
     });
-  }, [items, statusFilter, searchQuery]);
+  }, [visibleItems, statusFilter, searchQuery]);
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages - 1);
@@ -152,7 +165,7 @@ export function ClientFactoryStatusList() {
         </p>
       </div>
 
-      {items.length > 0 && (
+      {visibleItems.length > 0 && (
         <>
           <div className="relative mb-3">
             <Search
@@ -173,9 +186,9 @@ export function ClientFactoryStatusList() {
             <StatusFilterPill
               active={statusFilter === "ALL"}
               onClick={() => handleStatusFilterChange("ALL")}
-              label={`All (${items.length})`}
+              label={`All (${visibleItems.length})`}
             />
-            {STATUS_ORDER.map((status) => (
+            {VISIBLE_STATUS_ORDER.map((status) => (
               <StatusFilterPill
                 key={status}
                 active={statusFilter === status}
@@ -187,15 +200,15 @@ export function ClientFactoryStatusList() {
         </>
       )}
 
-      {items.length === 0 ? (
+      {visibleItems.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-10 text-center">
           <PackageSearch
             className="mx-auto h-10 w-10 text-slate-400"
             aria-hidden
           />
-          <p className="mt-3 font-medium text-slate-700">No jobs found</p>
+          <p className="mt-3 font-medium text-slate-700">No jobs to show</p>
           <p className="mt-1 text-sm text-slate-500">
-            We don&apos;t see any jobs under your account yet.
+            There&apos;s nothing to display under your account right now.
           </p>
         </div>
       ) : filteredItems.length === 0 ? (

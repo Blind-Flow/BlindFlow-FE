@@ -18,6 +18,7 @@ import {
 import { getClients, deleteClient, activateClient } from "@/lib/api/clients";
 import { CLIENTS_PAGE_SIZE } from "@/lib/clients/listQuery";
 import { activateClientErrorMessage } from "@/lib/users/userAccountErrors";
+import { useOfficeNavDropdown } from "@/app/office/_components/useOfficeNavDropdown";
 import type { ClientResponse } from "@/types/client";
 
 type SortDir = "asc" | "desc";
@@ -54,6 +55,8 @@ export default function ClientsListPage() {
   const [activatingId, setActivatingId] = useState<number | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [showInactive, setShowInactive] = useState(false);
+  const { open: filtersOpen, rootRef: filtersRef, toggle: toggleFilters } = useOfficeNavDropdown();
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -75,6 +78,7 @@ export default function ClientsListPage() {
       size: CLIENTS_PAGE_SIZE,
       sort: sortParam,
       ...(debouncedSearch !== "" ? { keyword: debouncedSearch } : {}),
+      isActive: showInactive ? undefined : true,
     })
       .then((res) => {
         setData({
@@ -95,7 +99,7 @@ export default function ClientsListPage() {
 
   useEffect(() => {
     fetchList();
-  }, [page, sortParam, debouncedSearch]);
+  }, [page, sortParam, debouncedSearch, showInactive]);
 
   const handleDelete = (client: ClientResponse) => {
     if (!confirm(`Deactivate client "${client.name}"?`)) return;
@@ -208,6 +212,33 @@ export default function ClientsListPage() {
               className="w-full min-w-[200px] rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba] sm:w-56"
               aria-label="Search clients by code or name"
             />
+          </div>
+          <div className="relative" ref={filtersRef}>
+            <button
+              type="button"
+              onClick={toggleFilters}
+              className="rounded-lg px-2 py-2 text-sm text-slate-400 hover:text-slate-600"
+              aria-label="More filters"
+              aria-expanded={filtersOpen}
+            >
+              ···
+            </button>
+            {filtersOpen ? (
+              <div className="absolute right-0 z-10 mt-1 w-44 rounded-lg border border-slate-200 bg-white p-3 shadow-lg">
+                <label className="flex items-center gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={showInactive}
+                    onChange={(e) => {
+                      setShowInactive(e.target.checked);
+                      setPage(0);
+                    }}
+                    className="h-4 w-4 rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba]"
+                  />
+                  Show inactive
+                </label>
+              </div>
+            ) : null}
           </div>
           <Link
             href="/office/clients/new"

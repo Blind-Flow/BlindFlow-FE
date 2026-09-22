@@ -51,6 +51,7 @@ export interface NormalizedGetUsersParams {
   role?: "OFFICE" | "WORKER" | "CLIENT";
   fullName?: string;
   clientName?: string;
+  isActive?: boolean;
 }
 
 /** FE validation before GET /office/users (avoids COMMON402 for size/sort). */
@@ -62,6 +63,7 @@ export function normalizeGetUsersParams(
     role?: "OFFICE" | "WORKER" | "CLIENT";
     fullName?: string;
     clientName?: string;
+    isActive?: boolean;
   }
 ): NormalizedGetUsersParams {
   const { field, dir } = parseUsersSortParam(params?.sort);
@@ -75,5 +77,6 @@ export function normalizeGetUsersParams(
     ...(params?.role != null ? { role: params.role } : {}),
     ...(fullNameTrim !== "" ? { fullName: fullNameTrim } : {}),
     ...(clientNameTrim !== "" ? { clientName: clientNameTrim } : {}),
+    ...(params?.isActive != null ? { isActive: params.isActive } : {}),
   };
 }

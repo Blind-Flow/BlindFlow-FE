@@ -52,6 +52,10 @@ export interface GetUsersParams {
 
   clientName?: string;
 
+  /** Filter by active state (undefined = no filter) */
+
+  isActive?: boolean;
+
 }
 
 
@@ -77,6 +81,8 @@ export function getUsers(
   if (normalized.fullName != null) searchParams.set('fullName', normalized.fullName);
 
   if (normalized.clientName != null) searchParams.set('clientName', normalized.clientName);
+
+  if (normalized.isActive != null) searchParams.set('isActive', String(normalized.isActive));
 
   const url = `${BASE}?${searchParams.toString()}`;
 

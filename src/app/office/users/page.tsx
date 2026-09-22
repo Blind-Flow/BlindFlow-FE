@@ -18,6 +18,7 @@ import {
 import { getUsers, deleteUser, resetPassword, activateUser } from "@/lib/api/users";
 import { WORLD_BLINDS_CLIENT_NAME } from "@/constants/worldBlindsClient";
 import { getOfficeUserIdFromToken } from "@/lib/auth/jwtPayload";
+import { useOfficeNavDropdown } from "@/app/office/_components/useOfficeNavDropdown";
 import {
   USERS_PAGE_SIZE,
   buildUsersSortParam,
@@ -50,6 +51,8 @@ export default function UsersListPage() {
   const [roleFilter, setRoleFilter] = useState<StaffRole | "">("");
   const [fullNameQuery, setFullNameQuery] = useState("");
   const [debouncedFullName, setDebouncedFullName] = useState("");
+  const [showInactive, setShowInactive] = useState(false);
+  const { open: filtersOpen, rootRef: filtersRef, toggle: toggleFilters } = useOfficeNavDropdown();
   const [data, setData] = useState<{
     content: UserListResponse[];
     totalPages: number;
@@ -90,6 +93,7 @@ export default function UsersListPage() {
       clientName: WORLD_BLINDS_CLIENT_NAME,
       role: roleFilter || undefined,
       fullName: debouncedFullName || undefined,
+      isActive: showInactive ? undefined : true,
     })
       .then((usersRes) => {
         setData({
@@ -106,7 +110,7 @@ export default function UsersListPage() {
         setError(usersListErrorMessage(err));
       })
       .finally(() => setLoading(false));
-  }, [page, sortParam, roleFilter, debouncedFullName]);
+  }, [page, sortParam, roleFilter, debouncedFullName, showInactive]);
 
   useEffect(() => {
     fetchList();
@@ -268,6 +272,33 @@ export default function UsersListPage() {
               </option>
             ))}
           </select>
+          <div className="relative" ref={filtersRef}>
+            <button
+              type="button"
+              onClick={toggleFilters}
+              className="rounded-lg px-2 py-2 text-sm text-slate-400 hover:text-slate-600"
+              aria-label="More filters"
+              aria-expanded={filtersOpen}
+            >
+              ···
+            </button>
+            {filtersOpen ? (
+              <div className="absolute right-0 z-10 mt-1 w-44 rounded-lg border border-slate-200 bg-white p-3 shadow-lg">
+                <label className="flex items-center gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={showInactive}
+                    onChange={(e) => {
+                      setShowInactive(e.target.checked);
+                      setPage(0);
+                    }}
+                    className="h-4 w-4 rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba]"
+                  />
+                  Show inactive
+                </label>
+              </div>
+            ) : null}
+          </div>
           <Link
             href="/office/users/new"
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#0070ba] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#005ea6] focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"

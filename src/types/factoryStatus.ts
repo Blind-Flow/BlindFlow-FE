@@ -24,3 +24,9 @@ export interface FactoryStatusItemResponse {
   status: FactoryJobStatus;
   orderDate: string | null; // ISO date (yyyy-MM-dd)
 }
+
+// GET /client/factory-status
+export interface ClientFactoryStatusResponse {
+  syncedAt: string | null; // ISO datetime, null이면 업로드 이력 없음
+  items: FactoryStatusItemResponse[];
+}

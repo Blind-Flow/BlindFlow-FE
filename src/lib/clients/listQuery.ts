@@ -51,6 +51,7 @@ export interface NormalizedGetClientsParams {
   keyword?: string;
   code?: string;
   name?: string;
+  isActive?: boolean;
 }
 
 /** FE validation before GET /office/clients list calls. */
@@ -62,10 +63,12 @@ export function normalizeGetClientsParams(
     keyword?: string;
     code?: string;
     name?: string;
+    isActive?: boolean;
   }
 ): NormalizedGetClientsParams {
   const { field, dir } = parseClientsSortParam(params?.sort);
   const keywordTrim = params?.keyword?.trim() ?? "";
+  const isActivePart = params?.isActive != null ? { isActive: params.isActive } : {};
 
   if (keywordTrim !== "") {
     return {
@@ -73,6 +76,7 @@ export function normalizeGetClientsParams(
       size: clampClientsPageSize(params?.size ?? CLIENTS_PAGE_SIZE),
       sort: buildClientsSortParam(field, dir),
       keyword: keywordTrim,
+      ...isActivePart,
     };
   }
 
@@ -85,5 +89,6 @@ export function normalizeGetClientsParams(
     sort: buildClientsSortParam(field, dir),
     ...(codeTrim !== "" ? { code: codeTrim } : {}),
     ...(nameTrim !== "" ? { name: nameTrim } : {}),
+    ...isActivePart,
   };
 }

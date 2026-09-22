@@ -28,6 +28,8 @@ export interface GetClientsParams {
   code?: string;
   /** keyword가 없을 때: client name 필터 */
   name?: string;
+  /** Filter by active state (undefined = no filter) */
+  isActive?: boolean;
 }
 
 export interface GetClientUsersParams {
@@ -51,6 +53,7 @@ export function getClients(
     if (normalized.code != null) searchParams.set('code', normalized.code);
     if (normalized.name != null) searchParams.set('name', normalized.name);
   }
+  if (normalized.isActive != null) searchParams.set('isActive', String(normalized.isActive));
   const url = `${BASE}?${searchParams.toString()}`;
   return officeFetcher<PageResponse<ClientResponse>>(url);
 }

@@ -3,8 +3,8 @@
 // =============================================================================
 
 import { clientFetcher } from "@/lib/api/clientFetcher";
-import type { FactoryStatusItemResponse } from "@/types/factoryStatus";
+import type { ClientFactoryStatusResponse } from "@/types/factoryStatus";
 
-export function getMyFactoryStatus(): Promise<FactoryStatusItemResponse[]> {
-  return clientFetcher<FactoryStatusItemResponse[]>("/client/factory-status");
+export function getMyFactoryStatus(): Promise<ClientFactoryStatusResponse> {
+  return clientFetcher<ClientFactoryStatusResponse>("/client/factory-status");
 }

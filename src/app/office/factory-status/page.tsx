@@ -166,7 +166,12 @@ export default function FactoryStatusPage() {
                 reflected
               </p>
               <p className="mt-1 text-xs text-emerald-700">
-                Last synced at {new Date(result.uploadedAt).toLocaleString()}
+                Last synced at{" "}
+                {new Date(result.uploadedAt).toLocaleString("en-AU", {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                  hour12: false,
+                })}
               </p>
             </div>
           </div>

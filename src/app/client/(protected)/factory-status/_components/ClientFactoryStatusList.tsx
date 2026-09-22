@@ -45,6 +45,7 @@ const PAGE_SIZE = 12;
 
 export function ClientFactoryStatusList() {
   const [items, setItems] = useState<FactoryStatusItemResponse[]>([]);
+  const [syncedAt, setSyncedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
@@ -62,7 +63,8 @@ export function ClientFactoryStatusList() {
     getMyFactoryStatus()
       .then((data) => {
         if (cancelled) return;
-        setItems(data ?? []);
+        setItems(data?.items ?? []);
+        setSyncedAt(data?.syncedAt ?? null);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -163,6 +165,11 @@ export function ClientFactoryStatusList() {
           A temporary view of your factory work status while we finish
           rolling out the full system.
         </p>
+        <p className="mt-1 text-xs text-slate-400">
+          {syncedAt
+            ? `Last synced at ${new Date(syncedAt).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short", hour12: false })}`
+            : "Not synced yet"}
+        </p>
       </div>
 
       {visibleItems.length > 0 && (
@@ -245,7 +252,7 @@ export function ClientFactoryStatusList() {
                     {STATUS_LABEL[item.status]}
                   </span>
                 </div>
-                <p className="mt-1.5 truncate text-xs text-slate-500">
+                <p className="mt-1.5 line-clamp-2 text-xs text-slate-500">
                   {item.details}
                 </p>
                 {item.orderDate ? (

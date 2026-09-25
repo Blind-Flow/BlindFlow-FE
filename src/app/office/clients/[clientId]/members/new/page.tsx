@@ -66,7 +66,7 @@ export default function NewClientMemberPage() {
       }
       setSubmitting(true);
       registerUser(body)
-        .then(() => router.push(`/office/clients/${clientId}#members`))
+        .then(() => router.push(`/office/clients/${clientId}?memberCreated=1#members`))
         .catch((err) => {
           setError(registerUserErrorMessage(err));
         })

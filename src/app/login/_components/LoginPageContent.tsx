@@ -20,13 +20,16 @@ import {
 const EXIT_TRANSITION_MS = 650;
 const DEACTIVATED_BANNER =
   "Your account has been deactivated. Contact an administrator to reactivate it.";
+const RESET_BANNER = "Your password has been reset. Sign in with your new password.";
 
 export function LoginPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const deactivatedNotice =
     searchParams.get("reason") === LOGIN_DEACTIVATED_QUERY ? DEACTIVATED_BANNER : null;
-  const [email, setEmail] = useState("");
+  // Set by ForgotPasswordFlow after a password reset — show a banner and prefill the email.
+  const resetNotice = searchParams.get("reset") === "1" ? RESET_BANNER : null;
+  const [email, setEmail] = useState(() => searchParams.get("email") ?? "");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,6 +76,15 @@ export function LoginPageContent() {
               role="status"
             >
               {deactivatedNotice}
+            </div>
+          ) : null}
+
+          {resetNotice ? (
+            <div
+              className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 md:text-base"
+              role="status"
+            >
+              {resetNotice}
             </div>
           ) : null}
 

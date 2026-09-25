@@ -6,20 +6,57 @@ import { useRouter } from "next/navigation";
 import { forgotPassword, resetPassword } from "@/lib/api/publicAuth";
 import {
   formatPasswordResetError,
+  isOtpAttemptsExceeded,
   passwordResetCodeFieldError,
   passwordResetFieldErrors,
 } from "@/lib/auth/passwordResetErrors";
+import { PASSWORD_RULE_HINT, validateNewPassword } from "@/lib/auth/passwordRules";
 
 const OTP_VALID_SECONDS = 10 * 60;
+/** Must match the BE request cooldown (PasswordResetService.REQUEST_COOLDOWN). Requests inside it are silently ignored. */
+const RESEND_COOLDOWN_SECONDS = 2 * 60;
 const FORGOT_SUCCESS_MSG =
   "If an account exists, a verification code was sent to your email.";
 const RESEND_COOLDOWN_NOTE =
-  "You can request a new code once per hour. If you do not receive an email, wait before trying again.";
+  "You can request a new code every 2 minutes. If you do not receive an email, check your spam folder.";
+
+type Mode = "reset" | "activate";
+
+const COPY: Record<
+  Mode,
+  {
+    requestTitle: string;
+    requestDescription: string;
+    submitLabel: string;
+    submittingLabel: string;
+    submitFallbackError: string;
+    /** Query flag added to loginHref on success so the login page can show a banner. */
+    successQuery: string;
+  }
+> = {
+  reset: {
+    requestTitle: "Reset your password",
+    requestDescription: "Enter your email and we will send you a verification code.",
+    submitLabel: "Reset password",
+    submittingLabel: "Updating…",
+    submitFallbackError: "Could not reset password.",
+    successQuery: "reset",
+  },
+  activate: {
+    requestTitle: "Activate your account",
+    requestDescription:
+      "Enter the email registered by World Blinds and we will send you a verification code.",
+    submitLabel: "Set password & activate",
+    submittingLabel: "Activating…",
+    submitFallbackError: "Could not activate your account.",
+    successQuery: "activated",
+  },
+};
 
 type Props = {
-  variant: "office" | "client";
   loginHref: string;
   initialEmail?: string;
+  mode?: Mode;
 };
 
 function formatTimer(seconds: number): string {
@@ -35,10 +72,11 @@ const buttonClass =
   "w-full rounded-full bg-[#0070ba] py-3 text-base font-medium text-white transition-colors hover:bg-[#005ea6] focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:pointer-events-none disabled:opacity-60";
 
 export function ForgotPasswordFlow({
-  variant,
   loginHref,
   initialEmail = "",
+  mode = "reset",
 }: Props) {
+  const copy = COPY[mode];
   const router = useRouter();
   const [step, setStep] = useState<1 | 2>(1);
   const [email, setEmail] = useState(initialEmail);
@@ -53,10 +91,20 @@ export function ForgotPasswordFlow({
   );
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(OTP_VALID_SECONDS);
+  const [cooldownLeft, setCooldownLeft] = useState(0);
 
   const startTimer = useCallback(() => {
     setSecondsLeft(OTP_VALID_SECONDS);
+    setCooldownLeft(RESEND_COOLDOWN_SECONDS);
   }, []);
+
+  useEffect(() => {
+    if (cooldownLeft <= 0) return;
+    const id = window.setInterval(() => {
+      setCooldownLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [cooldownLeft]);
 
   useEffect(() => {
     if (step !== 2 || secondsLeft <= 0) return;
@@ -120,8 +168,9 @@ export function ForgotPasswordFlow({
     if (!/^\d{6}$/.test(code)) {
       localErrors.code = "Enter the 6-digit code from your email.";
     }
-    if (!trimmedNew) {
-      localErrors.newPassword = "New password is required.";
+    const newPasswordError = validateNewPassword(trimmedNew);
+    if (newPasswordError) {
+      localErrors.newPassword = newPasswordError;
     }
     if (!trimmedConfirm) {
       localErrors.confirmPassword = "Please confirm your new password.";
@@ -141,23 +190,34 @@ export function ForgotPasswordFlow({
         code,
         newPassword: trimmedNew,
       });
-      router.replace(loginHref);
+      const params = new URLSearchParams({ [copy.successQuery]: "1", email: trimmedEmail });
+      router.replace(`${loginHref}?${params.toString()}`);
     } catch (err) {
+      // AUTH426: the code was invalidated — go back to the email step so the user requests a new one.
+      if (isOtpAttemptsExceeded(err)) {
+        setStep(1);
+        setCode("");
+        setNewPassword("");
+        setConfirmPassword("");
+        setFieldErrors(null);
+        setError(formatPasswordResetError(err, copy.submitFallbackError));
+        return;
+      }
       const codeError = passwordResetCodeFieldError(err);
       if (codeError) {
         setFieldErrors({ code: codeError });
         setError(null);
       } else {
         setFieldErrors(passwordResetFieldErrors(err));
-        setError(formatPasswordResetError(err, "Could not reset password."));
+        setError(formatPasswordResetError(err, copy.submitFallbackError));
       }
     } finally {
       setLoading(false);
     }
   }
 
-  const title =
-    step === 1 ? "Reset your password" : "Enter verification code";
+  const title = step === 1 ? copy.requestTitle : "Enter verification code";
+  const cooldownActive = cooldownLeft > 0;
 
   return (
     <div className="animate-fade-in flex w-full max-w-[min(100%,24rem)] flex-col">
@@ -166,12 +226,7 @@ export function ForgotPasswordFlow({
           {title}
         </h1>
         {step === 1 ? (
-          <p className="mt-1 text-sm text-slate-600">
-            Enter your email and we will send you a verification code.
-          </p>
-        ) : null}
-        {variant === "client" ? (
-          <p className="mt-0.5 text-xs text-slate-500">Client portal</p>
+          <p className="mt-1 text-sm text-slate-600">{copy.requestDescription}</p>
         ) : null}
       </div>
 
@@ -206,8 +261,13 @@ export function ForgotPasswordFlow({
             </p>
           ) : null}
 
-          <button type="submit" disabled={loading} className={buttonClass}>
-            {loading ? "Sending…" : "Send verification code"}
+          {/* BE ignores requests inside the cooldown, so block sending until it ends (e.g. after AUTH426). */}
+          <button type="submit" disabled={loading || cooldownActive} className={buttonClass}>
+            {loading
+              ? "Sending…"
+              : cooldownActive
+                ? `Send verification code (${formatTimer(cooldownLeft)})`
+                : "Send verification code"}
           </button>
         </form>
       ) : (
@@ -298,7 +358,9 @@ export function ForgotPasswordFlow({
             />
             {fieldErrors?.newPassword ? (
               <p className="mt-1 text-sm text-red-600">{fieldErrors.newPassword}</p>
-            ) : null}
+            ) : (
+              <p className="mt-1 text-xs text-slate-500">{PASSWORD_RULE_HINT}</p>
+            )}
           </div>
 
           <div>
@@ -332,17 +394,21 @@ export function ForgotPasswordFlow({
           ) : null}
 
           <button type="submit" disabled={loading} className={buttonClass}>
-            {loading ? "Updating…" : "Reset password"}
+            {loading ? copy.submittingLabel : copy.submitLabel}
           </button>
 
           <div className="space-y-2 text-center text-sm">
             <button
               type="button"
               onClick={() => void handleResend()}
-              disabled={loading || resendLoading}
-              className="text-[#0070ba] hover:underline disabled:opacity-60"
+              disabled={loading || resendLoading || cooldownActive}
+              className="text-[#0070ba] hover:underline disabled:opacity-60 disabled:no-underline"
             >
-              {resendLoading ? "Resending…" : "Resend code"}
+              {resendLoading
+                ? "Resending…"
+                : cooldownActive
+                  ? `Resend code (${formatTimer(cooldownLeft)})`
+                  : "Resend code"}
             </button>
             <p className="text-xs text-slate-500">{RESEND_COOLDOWN_NOTE}</p>
           </div>

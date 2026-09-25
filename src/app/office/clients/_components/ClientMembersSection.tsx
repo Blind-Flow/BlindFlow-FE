@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Plus,
   Pencil,
@@ -11,6 +12,7 @@ import {
   KeyRound,
   Search,
   Users,
+  X,
 } from "lucide-react";
 import {
   activateUser,
@@ -25,6 +27,11 @@ import {
 } from "@/lib/users/userAccountErrors";
 import { USERS_PAGE_SIZE } from "@/lib/users/listQuery";
 import type { UserListResponse } from "@/types/user";
+
+/** Set by the add-member page after a CLIENT member is created (no email is sent since #325). */
+const MEMBER_CREATED_QUERY = "memberCreated";
+const MEMBER_CREATED_NOTICE =
+  "Member created. Send them the Client portal link so they can activate their account.";
 
 interface ClientMembersSectionProps {
   clientId: number;
@@ -53,6 +60,17 @@ export function ClientMembersSection({
   const [activatingId, setActivatingId] = useState<number | null>(null);
   const [resettingId, setResettingId] = useState<number | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const [memberCreatedNotice, setMemberCreatedNotice] = useState(
+    () => searchParams.get(MEMBER_CREATED_QUERY) === "1"
+  );
+
+  // Drop the one-shot query so a refresh does not show the notice again.
+  useEffect(() => {
+    if (searchParams.get(MEMBER_CREATED_QUERY) !== "1") return;
+    router.replace(`/office/clients/${clientId}#members`, { scroll: false });
+  }, [searchParams, router, clientId]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -142,17 +160,24 @@ export function ClientMembersSection({
       .finally(() => setActivatingId(null));
   };
 
-  const handleResetPassword = (user: UserListResponse) => {
-    if (!confirm(`Reset PW for "${user.fullName}"?`)) return;
+  // CLIENT reset returns the member to pending activation and signs them out (no email, #325).
+  const handleResetActivation = (user: UserListResponse) => {
+    if (
+      !confirm(
+        `Reset activation for "${user.fullName}"? They will be signed out and must activate their account again.`
+      )
+    )
+      return;
     setResettingId(user.userId);
     setSuccessMessage(null);
     resetPassword(user.userId)
       .then(() => {
-        setSuccessMessage("Password has been reset.");
+        setSuccessMessage("Activation reset. The member must activate their account again.");
         setTimeout(() => setSuccessMessage(null), 3000);
+        fetchList();
       })
       .catch((err) => {
-        alert(err instanceof Error ? err.message : "Password reset failed.");
+        alert(err instanceof Error ? err.message : "Activation reset failed.");
       })
       .finally(() => setResettingId(null));
   };
@@ -197,6 +222,23 @@ export function ClientMembersSection({
           </Link>
         </div>
       </div>
+
+      {memberCreatedNotice && (
+        <div
+          className="mb-4 flex items-start justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+          role="status"
+        >
+          <span>{MEMBER_CREATED_NOTICE}</span>
+          <button
+            type="button"
+            onClick={() => setMemberCreatedNotice(false)}
+            className="shrink-0 rounded p-0.5 text-emerald-700 hover:bg-emerald-100"
+            aria-label="Dismiss"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {successMessage && (
         <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
@@ -268,14 +310,17 @@ export function ClientMembersSection({
                     <td className="px-4 py-3 text-slate-900">{u.fullName}</td>
                     <td className="px-4 py-3 text-slate-600">{u.phone ?? "—"}</td>
                     <td className="px-4 py-3">
+                      {/* Inactive (deactivated) wins over Pending activation. */}
                       <span
                         className={
-                          u.isActive
-                            ? "inline-flex rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800"
-                            : "inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600"
+                          !u.isActive
+                            ? "inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600"
+                            : u.activationPending
+                              ? "inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800"
+                              : "inline-flex rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800"
                         }
                       >
-                        {u.isActive ? "Active" : "Inactive"}
+                        {!u.isActive ? "Inactive" : u.activationPending ? "Pending activation" : "Active"}
                       </span>
                     </td>
                     <td className="px-4 py-3">
@@ -290,16 +335,19 @@ export function ClientMembersSection({
                               <Pencil className="h-4 w-4" />
                               <span className="sr-only sm:not-sr-only">Edit</span>
                             </Link>
-                            <button
-                              type="button"
-                              onClick={() => handleResetPassword(u)}
-                              disabled={resettingId === u.userId}
-                              className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0070ba] disabled:opacity-50"
-                              title="Reset PW"
-                            >
-                              <KeyRound className="h-4 w-4" />
-                              <span className="sr-only sm:not-sr-only">Reset PW</span>
-                            </button>
+                            {/* Already pending activation — resetting again changes nothing. */}
+                            {!u.activationPending && (
+                              <button
+                                type="button"
+                                onClick={() => handleResetActivation(u)}
+                                disabled={resettingId === u.userId}
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-[#0070ba] disabled:opacity-50"
+                                title="Reset activation"
+                              >
+                                <KeyRound className="h-4 w-4" />
+                                <span className="sr-only sm:not-sr-only">Reset activation</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleDelete(u)}

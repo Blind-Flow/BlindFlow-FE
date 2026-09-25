@@ -31,7 +31,6 @@ export function ForgotPasswordPageContent() {
         </div>
 
         <ForgotPasswordFlow
-          variant="office"
           loginHref="/login"
           initialEmail={initialEmail}
         />

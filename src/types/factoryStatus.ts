@@ -23,6 +23,7 @@ export interface FactoryStatusItemResponse {
   details: string;
   status: FactoryJobStatus;
   orderDate: string | null; // ISO date (yyyy-MM-dd)
+  excelRowNumber: number; // 스냅샷 내 유일한 행 식별자 (Order No + Job# 중복 행이 실제로 존재)
 }
 
 // GET /client/factory-status

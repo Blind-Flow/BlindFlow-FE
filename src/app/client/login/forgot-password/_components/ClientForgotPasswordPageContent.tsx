@@ -4,7 +4,12 @@ import { useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ForgotPasswordFlow } from "@/components/auth/ForgotPasswordFlow";
 
-export function ClientForgotPasswordPageContent() {
+type Props = {
+  /** "activate" is used by /client/activate (first-time password setup, #325). */
+  mode?: "reset" | "activate";
+};
+
+export function ClientForgotPasswordPageContent({ mode = "reset" }: Props) {
   const searchParams = useSearchParams();
   const initialEmail = searchParams.get("email") ?? "";
   const [logoError, setLogoError] = useState(false);
@@ -36,9 +41,9 @@ export function ClientForgotPasswordPageContent() {
         </div>
 
         <ForgotPasswordFlow
-          variant="client"
           loginHref="/client/login"
           initialEmail={initialEmail}
+          mode={mode}
         />
       </div>
     </main>

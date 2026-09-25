@@ -231,7 +231,7 @@ export function ClientFactoryStatusList() {
           <ul className="space-y-2">
             {pageItems.map((item) => (
               <li
-                key={`${item.orderNo}-${item.jobNo ?? ""}`}
+                key={item.excelRowNumber}
                 className="rounded-xl bg-white px-3 py-2.5 shadow-sm ring-1 ring-slate-100"
               >
                 <div className="flex items-center justify-between gap-2">

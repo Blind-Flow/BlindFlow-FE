@@ -16,6 +16,8 @@ export interface UserListResponse {
   isMaster: boolean;
   isActive: boolean;
   address?: string;
+  /** CLIENT that has not set a password via OTP yet (pending activation). Always false for OFFICE/WORKER. */
+  activationPending: boolean;
 }
 
 export interface RegisterUserRequest {

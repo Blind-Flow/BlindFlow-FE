@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Loader2, X } from "lucide-react";
 import type { ChangePasswordRequest } from "@/lib/api/auth";
 import { formatMeError, meFieldErrors } from "@/lib/me/meErrors";
+import { PASSWORD_RULE_HINT, validateNewPassword } from "@/lib/auth/passwordRules";
 
 type Props = {
   open: boolean;
@@ -69,8 +70,9 @@ export function MeChangePasswordModal({
     if (!trimmedCurrent) {
       localErrors.currentPassword = "Current password is required.";
     }
-    if (!trimmedNew) {
-      localErrors.newPassword = "New password is required.";
+    const newPasswordError = validateNewPassword(trimmedNew);
+    if (newPasswordError) {
+      localErrors.newPassword = newPasswordError;
     }
     if (!trimmedConfirm) {
       localErrors.confirmPassword = "Please confirm your new password.";
@@ -191,7 +193,9 @@ export function MeChangePasswordModal({
             />
             {fieldErrors?.newPassword ? (
               <p className="mt-1 text-xs text-red-600">{fieldErrors.newPassword}</p>
-            ) : null}
+            ) : (
+              <p className="mt-1 text-xs text-slate-500">{PASSWORD_RULE_HINT}</p>
+            )}
           </div>
 
           <div>

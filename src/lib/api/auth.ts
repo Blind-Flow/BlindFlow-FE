@@ -12,6 +12,7 @@ import { clearClientAuthTokens } from "@/lib/auth/clientTokens";
 import type { BaseResponse } from "@/types/api";
 import { clientFetcher } from "./clientFetcher";
 import { officeFetcher } from "./office";
+import { PublicAuthApiError } from "./publicAuth";
 
 export interface ChangePasswordRequest {
   currentPassword: string;
@@ -58,13 +59,15 @@ export async function postAuthLogin(body: LoginRequest): Promise<LoginResult> {
     throw new Error("Could not read login response.");
   }
 
+  // 호출부가 BE 에러 코드(예: AUTH424 미활성, AUTH425 Client 비활성)로 분기할 수 있도록 code를 보존한다.
+  if (data.code !== "COMMON200") {
+    throw new PublicAuthApiError(data.code, data.message ?? "Sign-in failed.", {
+      httpStatus: res.status,
+    });
+  }
   const result = data.result;
-  if (
-    data.code !== "COMMON200" ||
-    !result?.accessToken ||
-    !result?.refreshToken
-  ) {
-    throw new Error(data.message ?? "Sign-in failed.");
+  if (!result?.accessToken || !result?.refreshToken) {
+    throw new Error("Sign-in failed.");
   }
   return result;
 }

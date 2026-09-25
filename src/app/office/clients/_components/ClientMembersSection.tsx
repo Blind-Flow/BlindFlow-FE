@@ -35,13 +35,9 @@ const MEMBER_CREATED_NOTICE =
 
 interface ClientMembersSectionProps {
   clientId: number;
-  clientName: string;
 }
 
-export function ClientMembersSection({
-  clientId,
-  clientName,
-}: ClientMembersSectionProps) {
+export function ClientMembersSection({ clientId }: ClientMembersSectionProps) {
   const [page, setPage] = useState(0);
   const [fullNameQuery, setFullNameQuery] = useState("");
   const [debouncedFullName, setDebouncedFullName] = useState("");
@@ -92,14 +88,9 @@ export function ClientMembersSection({
           size: USERS_PAGE_SIZE,
           sort: "fullName,asc",
           role: "CLIENT",
-          clientName,
+          clientId,
           fullName: debouncedFullName,
-        }).then((usersRes) => ({
-          ...usersRes,
-          content: usersRes.content.filter(
-            (u) => u.clientId == null || u.clientId === clientId
-          ),
-        }))
+        })
       : getClientUsers(clientId, {
           page,
           size: USERS_PAGE_SIZE,
@@ -122,7 +113,7 @@ export function ClientMembersSection({
         setError(err instanceof Error ? err.message : "Failed to load members.");
       })
       .finally(() => setLoading(false));
-  }, [page, debouncedFullName, clientName, clientId]);
+  }, [page, debouncedFullName, clientId]);
 
   useEffect(() => {
     fetchList();

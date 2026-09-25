@@ -16,7 +16,7 @@ import {
   ChevronsUpDown,
 } from "lucide-react";
 import { getUsers, deleteUser, resetPassword, activateUser } from "@/lib/api/users";
-import { WORLD_BLINDS_CLIENT_NAME } from "@/constants/worldBlindsClient";
+import { WORLD_BLINDS_CLIENT_ID } from "@/constants/worldBlindsClient";
 import { getOfficeUserIdFromToken } from "@/lib/auth/jwtPayload";
 import { useOfficeNavDropdown } from "@/app/office/_components/useOfficeNavDropdown";
 import {
@@ -90,7 +90,7 @@ export default function UsersListPage() {
       page,
       size: USERS_PAGE_SIZE,
       sort: sortParam,
-      clientName: WORLD_BLINDS_CLIENT_NAME,
+      clientId: WORLD_BLINDS_CLIENT_ID,
       role: roleFilter || undefined,
       fullName: debouncedFullName || undefined,
       isActive: showInactive ? undefined : true,

@@ -220,10 +220,7 @@ export default function ClientDetailPage() {
       </section>
 
       {detail.clientId !== WORLD_BLINDS_CLIENT_ID && (
-        <ClientMembersSection
-          clientId={detail.clientId}
-          clientName={detail.name}
-        />
+        <ClientMembersSection clientId={detail.clientId} />
       )}
     </div>
   );

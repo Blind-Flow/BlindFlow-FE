@@ -51,6 +51,7 @@ export interface NormalizedGetUsersParams {
   role?: "OFFICE" | "WORKER" | "CLIENT";
   fullName?: string;
   clientName?: string;
+  clientId?: number;
   isActive?: boolean;
 }
 
@@ -63,6 +64,7 @@ export function normalizeGetUsersParams(
     role?: "OFFICE" | "WORKER" | "CLIENT";
     fullName?: string;
     clientName?: string;
+    clientId?: number;
     isActive?: boolean;
   }
 ): NormalizedGetUsersParams {
@@ -77,6 +79,7 @@ export function normalizeGetUsersParams(
     ...(params?.role != null ? { role: params.role } : {}),
     ...(fullNameTrim !== "" ? { fullName: fullNameTrim } : {}),
     ...(clientNameTrim !== "" ? { clientName: clientNameTrim } : {}),
+    ...(params?.clientId != null ? { clientId: params.clientId } : {}),
     ...(params?.isActive != null ? { isActive: params.isActive } : {}),
   };
 }

@@ -52,6 +52,10 @@ export interface GetUsersParams {
 
   clientName?: string;
 
+  /** exact match (e.g. World Blinds internal client for Staff) */
+
+  clientId?: number;
+
   /** Filter by active state (undefined = no filter) */
 
   isActive?: boolean;
@@ -81,6 +85,8 @@ export function getUsers(
   if (normalized.fullName != null) searchParams.set('fullName', normalized.fullName);
 
   if (normalized.clientName != null) searchParams.set('clientName', normalized.clientName);
+
+  if (normalized.clientId != null) searchParams.set('clientId', String(normalized.clientId));
 
   if (normalized.isActive != null) searchParams.set('isActive', String(normalized.isActive));
 

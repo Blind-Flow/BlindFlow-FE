@@ -227,7 +227,7 @@ function EditClientPageContent() {
 
       {loadedClientId != null && clientId !== WORLD_BLINDS_CLIENT_ID && (
         <div className="mt-8">
-          <ClientMembersSection clientId={clientId} clientName={name} />
+          <ClientMembersSection clientId={clientId} />
         </div>
       )}
     </div>

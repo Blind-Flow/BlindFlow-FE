@@ -12,22 +12,23 @@ import { getClientAccessToken, persistClientAuthTokens } from "@/lib/auth/client
 import { LoginExitOverlay } from "@/components/auth/LoginExitOverlay";
 import { LoginSplash } from "@/components/auth/LoginSplash";
 import { BlindFlowBrand } from "@/components/brand/BlindFlowBrand";
+import { ClientSupportEmailLink } from "../_components/ClientSupportContact";
 import {
   blindflowInputClassName,
   blindflowPageShellClassName,
   blindflowPrimaryButtonClassName,
 } from "@/lib/theme/blindflowTheme";
 
+/** localStorage: the splash is shown once per device, not once per browser session. */
 const CLIENT_SPLASH_KEY = "blindflow-client-login-intro-dismissed";
 const EXIT_TRANSITION_MS = 650;
-const DEACTIVATED_BANNER =
-  "Your account has been deactivated. Contact an administrator to reactivate it.";
+/** Deactivated / client-disabled copy is followed by the support email link. */
+const DEACTIVATED_BANNER = "Your account has been deactivated. To reactivate it, contact";
 const ACTIVATED_BANNER = "Your account has been activated. Sign in with your new password.";
 const RESET_BANNER = "Your password has been reset. Sign in with your new password.";
 const NOT_ACTIVATED_NOTICE =
   "This account has not been activated yet. Set your password to activate it.";
-const CLIENT_DISABLED_NOTICE =
-  "Your company's account is disabled. Please contact World Blinds.";
+const CLIENT_DISABLED_NOTICE = "Your company's account is disabled. Please contact";
 
 /** BE login error codes that get a guidance box instead of the red error (#325). */
 const ACCOUNT_NOT_ACTIVATED_CODE = "AUTH424";
@@ -67,7 +68,7 @@ function ClientLoginPageContent() {
       router.replace(returnUrl ?? "/client/factory-status");
       return;
     }
-    if (deactivatedRedirect || successBanner || sessionStorage.getItem(CLIENT_SPLASH_KEY)) {
+    if (deactivatedRedirect || successBanner || localStorage.getItem(CLIENT_SPLASH_KEY)) {
       setPhase("login");
     } else {
       setPhase("splash");
@@ -75,7 +76,7 @@ function ClientLoginPageContent() {
   }, [router, deactivatedRedirect, successBanner, returnUrl]);
 
   const handleSplashContinue = () => {
-    sessionStorage.setItem(CLIENT_SPLASH_KEY, "1");
+    localStorage.setItem(CLIENT_SPLASH_KEY, "1");
     setPhase("login");
   };
 
@@ -132,7 +133,7 @@ function ClientLoginPageContent() {
               className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
               role="status"
             >
-              {DEACTIVATED_BANNER}
+              {DEACTIVATED_BANNER} <ClientSupportEmailLink />.
             </div>
           ) : null}
 
@@ -230,7 +231,7 @@ function ClientLoginPageContent() {
                 className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
                 role="alert"
               >
-                {CLIENT_DISABLED_NOTICE}
+                {CLIENT_DISABLED_NOTICE} <ClientSupportEmailLink />.
               </p>
             ) : null}
 
@@ -260,6 +261,7 @@ function ClientLoginPageContent() {
               </Link>
             </p>
           </form>
+
         </div>
       </div>
     </main>

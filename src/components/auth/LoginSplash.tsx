@@ -12,10 +12,16 @@ type LoginSplashProps = {
 };
 
 const SPLASH_COPY = {
+  // TEMPORARY: matches the status-only client portal (factory-status). Previous copy:
+  // "Track your orders from registration to pickup." / View your jobs, Follow progress, Manage pickups.
   client: {
     portalLabel: "Client portal",
-    pitch: "Track your orders from registration to pickup.",
-    points: ["View your jobs", "Follow progress", "Manage pickups"] as const,
+    pitch: "Check the status of your orders.",
+    points: [
+      "Search by order number",
+      "See what's in progress",
+      "Know when it's ready for pickup",
+    ] as const,
     cta: "Get started",
   },
   office: {

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ForgotPasswordFlow } from "@/components/auth/ForgotPasswordFlow";
+import { ClientSupportContact } from "../../../_components/ClientSupportContact";
 
 type Props = {
   /** "activate" is used by /client/activate (first-time password setup, #325). */
@@ -45,6 +46,8 @@ export function ClientForgotPasswordPageContent({ mode = "reset" }: Props) {
           initialEmail={initialEmail}
           mode={mode}
         />
+
+        <ClientSupportContact className="mt-8" />
       </div>
     </main>
   );

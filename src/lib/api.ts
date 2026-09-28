@@ -1,6 +1,6 @@
 import { handleOfficeDeactivatedSession } from '@/lib/auth/deactivatedAccount';
 import { getAccessToken, getRefreshToken } from '@/lib/auth/tokens';
-import { tryRefreshSession } from '@/lib/auth/refreshSession';
+import { refreshSessionSingleFlight } from '@/lib/auth/refreshSession';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -26,19 +26,6 @@ function isAuthReissueResponseBody(body: unknown): boolean {
 function endpointPath(endpoint: string): string {
   const q = endpoint.indexOf('?');
   return q === -1 ? endpoint : endpoint.slice(0, q);
-}
-
-let refreshInFlight: Promise<void> | null = null;
-
-function runSingleFlightRefresh(): Promise<void> {
-  if (!refreshInFlight) {
-    refreshInFlight = tryRefreshSession()
-      .then(() => undefined)
-      .finally(() => {
-        refreshInFlight = null;
-      });
-  }
-  return refreshInFlight;
 }
 
 function shouldAttemptRefresh(
@@ -97,14 +84,14 @@ async function fetcherInternal(
     body = await response.json();
   } catch {
     if (shouldAttemptRefresh(endpoint, response, isAfterRefresh)) {
-      await runSingleFlightRefresh();
+      await refreshSessionSingleFlight();
       return fetcherInternal(endpoint, options, true);
     }
     throw new Error(`Request failed (HTTP ${response.status})`);
   }
 
   if (shouldAttemptRefresh(endpoint, response, isAfterRefresh, body)) {
-    await runSingleFlightRefresh();
+    await refreshSessionSingleFlight();
     return fetcherInternal(endpoint, options, true);
   }
 

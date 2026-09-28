@@ -69,3 +69,20 @@ export async function tryRefreshSession(): Promise<RefreshedTokens> {
   }
   return refreshWithRefreshToken(refresh);
 }
+
+let refreshInFlight: Promise<void> | null = null;
+
+/**
+ * 동시에 여러 곳(HTTP 401 재시도, Office STOMP 재연결)에서 갱신이 필요해도
+ * `/auth/reissue`는 한 번만 호출되도록 in-flight Promise를 공유.
+ */
+export function refreshSessionSingleFlight(): Promise<void> {
+  if (!refreshInFlight) {
+    refreshInFlight = tryRefreshSession()
+      .then(() => undefined)
+      .finally(() => {
+        refreshInFlight = null;
+      });
+  }
+  return refreshInFlight;
+}

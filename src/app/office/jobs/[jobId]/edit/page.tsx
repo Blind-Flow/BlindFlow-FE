@@ -8,6 +8,7 @@ import {
   useRef,
   useMemo,
   type ClipboardEvent,
+  type KeyboardEvent,
 } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -129,6 +130,7 @@ import {
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 import { useFabricCuttingSections } from "@/hooks/useFabricCuttingSections";
 import { prepareSectionItemsForSubmit } from "@/lib/cuttingPlan/normalizeItemDataForCutting";
+import { useGridRangeSelection } from "@/hooks/useGridRangeSelection";
 import { getOfficeCuttingPlan } from "@/lib/api/cuttingPlan";
 import { CuttingPlanTabPanel } from "../_components/CuttingPlanTabPanel";
 import { OfficeJobSectionItemsTable } from "../_components/OfficeJobSectionItemsTable";
@@ -308,6 +310,32 @@ export default function JobEditPage() {
     currentIndex: number;
     dragging: boolean;
   } | null>(null);
+  /** 직전 범위 지우기 1회 되돌리기용 스냅샷 (다른 편집이 일어나면 폐기) */
+  const rangeClearUndoRef = useRef<{
+    sectionId: number;
+    prevJson: Record<number, string | undefined>;
+  } | null>(null);
+  const clearRowSelectionOnRangeStart = useCallback((sectionId: number) => {
+    setSectionRowSelections((prev) => {
+      if (!(sectionId in prev)) return prev;
+      const next = { ...prev };
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+      delete next[sectionId];
+      return next;
+    });
+  }, []);
+  const {
+    getCellHandlers,
+    getRangeRect,
+    isCellInRange,
+    isRangeDragging,
+    clearRange: clearGridRange,
+    containerProps: gridContainerProps,
+    handleGridKeyDown,
+    focusContainerOf,
+  } = useGridRangeSelection<number>({
+    onRangeStart: clearRowSelectionOnRangeStart,
+  });
   const [itemsJsonError, setItemsJsonError] = useState<string | null>(null);
   const [savingContent, setSavingContent] = useState(false);
 
@@ -721,6 +749,7 @@ export default function JobEditPage() {
     key: string,
     nextValue: string
   ) => {
+    rangeClearUndoRef.current = null;
     let base: Record<string, unknown>;
     const currentJson = itemsJson[item.itemId];
     if (currentJson) {
@@ -782,6 +811,11 @@ export default function JobEditPage() {
         const fieldKeysCount = fieldKeys.length;
         const sectionAllItems = buildSectionAllItems(section);
 
+        // 셀 범위가 잡혀 있으면 범위의 왼쪽 위 칸이 기준점
+        const rangeRect = getRangeRect(section.sectionId);
+        rangeClearUndoRef.current = null;
+        clearGridRange();
+
         const start =
           activeCell && activeCell.sectionId === section.sectionId
             ? activeCell
@@ -794,7 +828,12 @@ export default function JobEditPage() {
         const startIndex = sectionAllItems.findIndex(
           (it) => it.itemId === start.itemId
         );
-        const safeStartIndex = startIndex >= 0 ? startIndex : 0;
+        const safeStartIndex = rangeRect
+          ? rangeRect.top
+          : startIndex >= 0
+            ? startIndex
+            : 0;
+        const startColIndex = rangeRect ? rangeRect.left : start.colIndex;
         const requiredRows = safeStartIndex + pastedRows.length;
         const toAdd = Math.max(0, requiredRows - sectionAllItems.length);
 
@@ -844,7 +883,7 @@ export default function JobEditPage() {
             }
 
             cols.forEach((value, c) => {
-              const colIndex = start.colIndex + c;
+              const colIndex = startColIndex + c;
               if (colIndex < 0 || colIndex >= fieldKeysCount) return;
               const key = fieldKeys[colIndex];
               const nextValue = value.toString().trim();
@@ -857,7 +896,7 @@ export default function JobEditPage() {
           return next;
         });
       },
-    [activeCell, buildSectionAllItems, nextTempId]
+    [activeCell, buildSectionAllItems, nextTempId, getRangeRect, clearGridRange]
   );
 
   const clearSectionSelection = useCallback((sectionId: number) => {
@@ -949,6 +988,8 @@ export default function JobEditPage() {
         getSectionSelectedRowItemIds(sectionId, allItems)
       );
       if (selectedIds.size === 0) return;
+      rangeClearUndoRef.current = null;
+      clearGridRange();
 
       setRemovedItemIds((prev) => {
         const next = [...prev];
@@ -981,7 +1022,112 @@ export default function JobEditPage() {
 
       clearSectionSelection(sectionId);
     },
-    [getSectionSelectedRowItemIds, clearSectionSelection]
+    [getSectionSelectedRowItemIds, clearSectionSelection, clearGridRange]
+  );
+
+  /** 지정한 행들의 [left..right] 칸 값을 비움 (행은 유지). 되돌리기 스냅샷 저장 */
+  const clearSectionItemCells = useCallback(
+    (
+      sectionId: number,
+      items: ItemDetailDto[],
+      fieldKeys: string[],
+      rows: number[],
+      left: number,
+      right: number
+    ) => {
+      const prevJson: Record<number, string | undefined> = {};
+      const nextJson: Record<number, string> = {};
+      rows.forEach((rowIndex) => {
+        const item = items[rowIndex];
+        if (!item) return;
+        const currentJson = itemsJson[item.itemId];
+        let base: Record<string, unknown>;
+        if (currentJson) {
+          try {
+            base = JSON.parse(currentJson) as Record<string, unknown>;
+          } catch {
+            base = { ...(item.itemData ?? {}) };
+          }
+        } else {
+          base = { ...(item.itemData ?? {}) };
+        }
+        for (let c = left; c <= right; c++) {
+          const key = fieldKeys[c];
+          if (key) base = applyItemDataFieldKeyUpdate(base, key, "");
+        }
+        prevJson[item.itemId] = currentJson;
+        nextJson[item.itemId] = JSON.stringify(base, null, 2);
+      });
+      if (Object.keys(nextJson).length === 0) return;
+      rangeClearUndoRef.current = { sectionId, prevJson };
+      setItemsJson((prev) => ({ ...prev, ...nextJson }));
+    },
+    [itemsJson]
+  );
+
+  const undoSectionItemCellsClear = useCallback((sectionId: number): boolean => {
+    const snapshot = rangeClearUndoRef.current;
+    if (!snapshot || snapshot.sectionId !== sectionId) return false;
+    rangeClearUndoRef.current = null;
+    setItemsJson((prev) => {
+      const next = { ...prev };
+      Object.entries(snapshot.prevJson).forEach(([id, json]) => {
+        const itemId = Number(id);
+        if (json === undefined) {
+          // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+          delete next[itemId];
+        } else {
+          next[itemId] = json;
+        }
+      });
+      return next;
+    });
+    return true;
+  }, []);
+
+  /** 그리드 키 처리: Delete/Backspace = 범위(또는 선택 행) 값 지우기, Ctrl+Z = 직전 지우기 되돌리기 */
+  const handleSectionGridKeyDown = useCallback(
+    (
+      sectionId: number,
+      items: ItemDetailDto[],
+      fieldKeys: string[],
+      e: KeyboardEvent<HTMLElement>
+    ) => {
+      handleGridKeyDown(sectionId, e, {
+        onClearRange: (rect) => {
+          const rows: number[] = [];
+          for (let r = rect.top; r <= rect.bottom; r++) rows.push(r);
+          clearSectionItemCells(
+            sectionId,
+            items,
+            fieldKeys,
+            rows,
+            rect.left,
+            rect.right
+          );
+        },
+        onClearSelectedRows: () => {
+          const rows = sectionRowSelections[sectionId] ?? [];
+          if (rows.length === 0 || fieldKeys.length === 0) return false;
+          clearSectionItemCells(
+            sectionId,
+            items,
+            fieldKeys,
+            rows,
+            0,
+            fieldKeys.length - 1
+          );
+          return true;
+        },
+        onUndo: () => undoSectionItemCellsClear(sectionId),
+      });
+    },
+    [
+      handleGridKeyDown,
+      clearSectionItemCells,
+      undoSectionItemCellsClear,
+      sectionRowSelections,
+    ]
   );
 
   const loadJob = useCallback(() => {
@@ -1044,6 +1190,8 @@ export default function JobEditPage() {
           });
         });
         setItemsJson(initial);
+        rangeClearUndoRef.current = null;
+        clearGridRange();
         setNewItems([]);
         setNextTempId(-1);
         setRemovedItemIds([]);
@@ -1056,7 +1204,7 @@ export default function JobEditPage() {
         );
       })
       .finally(() => setLoading(false));
-  }, [jobId]);
+  }, [jobId, clearGridRange]);
 
   useEffect(() => {
     loadJob();
@@ -2501,11 +2649,27 @@ export default function JobEditPage() {
                       </p>
 
                       {/* 섹션 단위 아이템 테이블 (엑셀 형태) */}
+                      <p className="mb-1 text-[11px] text-slate-500">
+                        Drag across cells to select · Delete to clear · Ctrl+Z to undo.
+                      </p>
                       <div
-                        className="overflow-x-auto"
+                        className="overflow-x-auto focus:outline-none"
                         onPaste={handleSectionGridPaste(section, fieldKeys)}
+                        onKeyDown={(e) =>
+                          handleSectionGridKeyDown(
+                            section.sectionId,
+                            sectionAllItems,
+                            fieldKeys,
+                            e
+                          )
+                        }
+                        {...gridContainerProps}
                       >
-                        <table className="w-full min-w-[480px] border-2 border-slate-300 text-left text-xs border-collapse">
+                        <table
+                          className={`w-full min-w-[480px] border-2 border-slate-300 text-left text-xs border-collapse ${
+                            isRangeDragging(section.sectionId) ? "select-none" : ""
+                          }`}
+                        >
                           <thead className="bg-slate-200">
                             <tr>
                               <th className="border-b-2 border-r-2 border-slate-300 px-2 py-1.5 font-medium text-slate-700">
@@ -2527,6 +2691,8 @@ export default function JobEditPage() {
                           <tbody>
                             {(() => {
                               const handleRemoveItem = (item: ItemDetailDto) => {
+                                rangeClearUndoRef.current = null;
+                                clearGridRange();
                                 if (item.itemId > 0) {
                                   setRemovedItemIds((prev) =>
                                     prev.includes(item.itemId)
@@ -2571,9 +2737,11 @@ export default function JobEditPage() {
                                 >
                                   <td
                                     className="border-b border-r-2 border-slate-300 px-2 py-1 text-[11px] text-slate-700 cursor-default select-none"
-                                    onMouseDown={() =>
-                                      handleRowHeaderMouseDown(section.sectionId, index)
-                                    }
+                                    onMouseDown={(e) => {
+                                      clearGridRange();
+                                      focusContainerOf(e.currentTarget);
+                                      handleRowHeaderMouseDown(section.sectionId, index);
+                                    }}
                                     onMouseEnter={() =>
                                       handleRowHeaderMouseEnter(section.sectionId, index)
                                     }
@@ -2582,7 +2750,12 @@ export default function JobEditPage() {
                                   >
                                     {index + 1}
                                   </td>
-                                  {fieldKeys.map((key) => {
+                                  {fieldKeys.map((key, colIndex) => {
+                                    const inRange = isCellInRange(
+                                      section.sectionId,
+                                      index,
+                                      colIndex
+                                    );
                                     const highlightField =
                                       highlightRow &&
                                       itemDataKeyMatchesJobFabricField(
@@ -2593,12 +2766,15 @@ export default function JobEditPage() {
                                     <td
                                       key={key}
                                       className="border-b border-r-2 border-slate-300 px-2 py-1 text-[11px] text-slate-900"
+                                      {...getCellHandlers(section.sectionId, index, colIndex)}
                                     >
                                       <input
                                         className={`w-full rounded border px-1 py-0.5 text-[11px] text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba] ${
                                           highlightField
                                             ? "border-red-500 ring-2 ring-red-400 bg-white"
-                                            : isSelected
+                                            : inRange
+                                              ? "border-[#0070ba]/50 bg-[#0070ba]/15"
+                                              : isSelected
                                               ? "border-slate-300 bg-slate-200"
                                               : "border-slate-300 bg-white"
                                         }`}
@@ -2617,7 +2793,7 @@ export default function JobEditPage() {
                                           setActiveCell({
                                             sectionId: section.sectionId,
                                             itemId: item.itemId,
-                                            colIndex: fieldKeys.indexOf(key),
+                                            colIndex,
                                           })
                                         }
                                       />
@@ -2656,6 +2832,7 @@ export default function JobEditPage() {
                           type="button"
                           className="rounded border-2 border-slate-400 border-dashed px-3 py-1 text-[11px] text-slate-700 hover:bg-slate-100"
                           onClick={() => {
+                            rangeClearUndoRef.current = null;
                             setNewItems((prev) => [
                               ...prev,
                               { tempId: nextTempId, sectionId: section.sectionId },

@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Megaphone, PackageCheck } from "lucide-react";
-import { ClientNotificationBell } from "@/app/client/_components/ClientNotificationBell";
 import { ClientPortalBrand } from "@/app/client/_components/ClientPortalBrand";
 
 export function ClientPortalHeader() {
@@ -42,7 +41,6 @@ export function ClientPortalHeader() {
           >
             <Megaphone className="h-5 w-5" aria-hidden />
           </Link>
-          {onFactoryStatus || onNotices ? null : <ClientNotificationBell />}
         </div>
       </div>
     </header>

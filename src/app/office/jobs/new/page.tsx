@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useMemo } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Plus, Trash2, X } from "lucide-react";
@@ -26,6 +26,7 @@ import {
 } from "@/lib/api/jobs";
 import { OfficeApiError } from "@/lib/api/office";
 import { prepareSectionItemsForSubmit } from "@/lib/cuttingPlan/normalizeItemDataForCutting";
+import { useGridRangeSelection } from "@/hooks/useGridRangeSelection";
 import {
   autoCalculateCuttingPlansAfterJobSave,
   formatAutoCalculateCuttingPlanSummary,
@@ -155,6 +156,32 @@ export default function JobNewPage() {
     currentRow: number;
     dragging: boolean;
   } | null>(null);
+  /** 직전 범위 지우기 1회 되돌리기용 스냅샷 (다른 편집이 일어나면 폐기) */
+  const rangeClearUndoRef = useRef<{
+    sectionIndex: number;
+    prevItems: Record<string, unknown>[];
+  } | null>(null);
+  const clearRowSelectionOnRangeStart = useCallback((sectionIndex: number) => {
+    setSectionRowSelections((prev) => {
+      if (!(sectionIndex in prev)) return prev;
+      const next = { ...prev };
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+      delete next[sectionIndex];
+      return next;
+    });
+  }, []);
+  const {
+    getCellHandlers,
+    getRangeRect,
+    isCellInRange,
+    isRangeDragging,
+    clearRange: clearGridRange,
+    containerProps: gridContainerProps,
+    handleGridKeyDown,
+    focusContainerOf,
+  } = useGridRangeSelection<number>({
+    onRangeStart: clearRowSelectionOnRangeStart,
+  });
   const [sectionTemplateId, setSectionTemplateId] = useState<string>("");
   const [templateList, setTemplateList] = useState<TemplateSummaryDto[]>([]);
   const [addingSection, setAddingSection] = useState(false);
@@ -424,6 +451,7 @@ export default function JobNewPage() {
       fieldId: string,
       value: unknown
     ) => {
+      rangeClearUndoRef.current = null;
       setSections((prev) =>
         prev.map((s, i) => {
           if (i !== sectionIndex) return s;
@@ -441,6 +469,7 @@ export default function JobNewPage() {
 
   const addSectionRow = useCallback(
     (sectionIndex: number) => {
+      rangeClearUndoRef.current = null;
       setSections((prev) =>
         prev.map((s, i) =>
           i === sectionIndex
@@ -457,6 +486,8 @@ export default function JobNewPage() {
 
   const removeSectionRow = useCallback(
     (sectionIndex: number, rowIndex: number) => {
+      rangeClearUndoRef.current = null;
+      clearGridRange();
       setSections((prev) =>
         prev.map((s, i) => {
           if (i !== sectionIndex) return s;
@@ -468,12 +499,14 @@ export default function JobNewPage() {
         })
       );
     },
-    []
+    [clearGridRange]
   );
 
   const removeSection = useCallback((sectionIndex: number) => {
+    rangeClearUndoRef.current = null;
+    clearGridRange();
     setSections((prev) => prev.filter((_, i) => i !== sectionIndex));
-  }, []);
+  }, [clearGridRange]);
 
   const clearSectionSelection = useCallback((sectionIndex: number) => {
     setSectionRowSelections((prev) => {
@@ -550,6 +583,8 @@ export default function JobNewPage() {
 
   const handleDeleteSelectedRows = useCallback(
     (sectionIndex: number) => {
+      rangeClearUndoRef.current = null;
+      clearGridRange();
       setSections((prev) =>
         prev.map((s, i) => {
           if (i !== sectionIndex) return s;
@@ -571,7 +606,77 @@ export default function JobNewPage() {
       );
       clearSectionSelection(sectionIndex);
     },
-    [sectionRowSelections, clearSectionSelection, createEmptyRow]
+    [sectionRowSelections, clearSectionSelection, createEmptyRow, clearGridRange]
+  );
+
+  /** 지정한 행들의 [left..right] 칸 값을 비움 (행은 유지). 되돌리기 스냅샷 저장 */
+  const clearSectionCells = useCallback(
+    (sectionIndex: number, rows: number[], left: number, right: number) => {
+      const sec = sections[sectionIndex];
+      if (!sec) return;
+      const fieldIds = sec.template.fieldsSchema.map((f) => f.field_id);
+      const rowSet = new Set(rows);
+      rangeClearUndoRef.current = { sectionIndex, prevItems: sec.items };
+      setSections((prev) =>
+        prev.map((s, i) => {
+          if (i !== sectionIndex) return s;
+          return {
+            ...s,
+            items: s.items.map((row, ri) => {
+              if (!rowSet.has(ri)) return row;
+              const next = { ...row };
+              for (let c = left; c <= right; c++) {
+                const fieldId = fieldIds[c];
+                if (fieldId) next[fieldId] = "";
+              }
+              return next;
+            }),
+          };
+        })
+      );
+    },
+    [sections]
+  );
+
+  const undoSectionCellsClear = useCallback((sectionIndex: number): boolean => {
+    const snapshot = rangeClearUndoRef.current;
+    if (!snapshot || snapshot.sectionIndex !== sectionIndex) return false;
+    rangeClearUndoRef.current = null;
+    setSections((prev) =>
+      prev.map((s, i) =>
+        i === sectionIndex ? { ...s, items: snapshot.prevItems } : s
+      )
+    );
+    return true;
+  }, []);
+
+  /** 그리드 키 처리: Delete/Backspace = 범위(또는 선택 행) 값 지우기, Ctrl+Z = 직전 지우기 되돌리기 */
+  const handleSectionGridKeyDown = useCallback(
+    (sectionIndex: number, e: React.KeyboardEvent<HTMLElement>) => {
+      handleGridKeyDown(sectionIndex, e, {
+        onClearRange: (rect) => {
+          const rows: number[] = [];
+          for (let r = rect.top; r <= rect.bottom; r++) rows.push(r);
+          clearSectionCells(sectionIndex, rows, rect.left, rect.right);
+        },
+        onClearSelectedRows: () => {
+          const rows = sectionRowSelections[sectionIndex] ?? [];
+          const colCount =
+            sections[sectionIndex]?.template.fieldsSchema.length ?? 0;
+          if (rows.length === 0 || colCount === 0) return false;
+          clearSectionCells(sectionIndex, rows, 0, colCount - 1);
+          return true;
+        },
+        onUndo: () => undoSectionCellsClear(sectionIndex),
+      });
+    },
+    [
+      handleGridKeyDown,
+      clearSectionCells,
+      undoSectionCellsClear,
+      sectionRowSelections,
+      sections,
+    ]
   );
 
   /** 엑셀/텍스트 붙여넣기: 포커스 셀(row,col) 기준 2D 앵커 붙여넣기 (타입 검증 없음) */
@@ -586,13 +691,19 @@ export default function JobNewPage() {
         .map((line) => line.split("\t"));
       if (pastedRows.length === 0) return;
 
+      // 셀 범위가 잡혀 있으면 범위의 왼쪽 위 칸이 기준점
+      const rangeRect = getRangeRect(sectionIndex);
+      rangeClearUndoRef.current = null;
+      clearGridRange();
+
       setSections((prev) => {
         const sec = prev[sectionIndex];
         if (!sec) return prev;
         const fieldIds = sec.template.fieldsSchema.map((f) => f.field_id);
         const colCount = fieldIds.length;
-        const start =
-          activeCell && activeCell.sectionIndex === sectionIndex
+        const start = rangeRect
+          ? { sectionIndex, rowIndex: rangeRect.top, colIndex: rangeRect.left }
+          : activeCell && activeCell.sectionIndex === sectionIndex
             ? activeCell
             : { sectionIndex, rowIndex: 0, colIndex: 0 };
 
@@ -624,7 +735,7 @@ export default function JobNewPage() {
         return nextSections;
       });
     },
-    [activeCell, createEmptyRow]
+    [activeCell, createEmptyRow, getRangeRect, clearGridRange]
   );
 
   /** 제출 시 JobCreateRequest 조립 — 섹션 steps + itemData */
@@ -1363,14 +1474,20 @@ export default function JobNewPage() {
                     <div
                       className="overflow-x-auto"
                       onPaste={(e) => handleGridPaste(sectionIndex, e)}
-                      tabIndex={0}
+                      onKeyDown={(e) => handleSectionGridKeyDown(sectionIndex, e)}
+                      {...gridContainerProps}
                       role="application"
                       aria-label="Grid (paste from Excel supported)"
                     >
                       <p className="mb-1 text-xs text-slate-500">
                         Paste (Ctrl+V) from Excel. Data will fill from the focused cell by row/column, and extra rows will be added automatically.
+                        {" "}Drag across cells to select · Delete to clear · Ctrl+Z to undo.
                       </p>
-                      <table className="w-full min-w-[400px] border-collapse text-left text-sm">
+                      <table
+                        className={`w-full min-w-[400px] border-collapse text-left text-sm ${
+                          isRangeDragging(sectionIndex) ? "select-none" : ""
+                        }`}
+                      >
                         <thead>
                           <tr className="border-b border-slate-200 bg-white">
                             <th className="w-8 py-1.5 pr-2 text-slate-500">
@@ -1416,9 +1533,11 @@ export default function JobNewPage() {
                               >
                                 <td
                                   className="cursor-default py-1 pr-2 text-slate-400 select-none"
-                                  onMouseDown={() =>
-                                    handleRowHeaderMouseDown(sectionIndex, rowIndex)
-                                  }
+                                  onMouseDown={(e) => {
+                                    clearGridRange();
+                                    focusContainerOf(e.currentTarget);
+                                    handleRowHeaderMouseDown(sectionIndex, rowIndex);
+                                  }}
                                   onMouseEnter={() =>
                                     handleRowHeaderMouseEnter(sectionIndex, rowIndex)
                                   }
@@ -1427,8 +1546,18 @@ export default function JobNewPage() {
                                 >
                                   {rowIndex + 1}
                                 </td>
-                                {sec.template.fieldsSchema.map((f, colIndex) => (
-                                  <td key={f.field_id} className="py-1 pr-2">
+                                {sec.template.fieldsSchema.map((f, colIndex) => {
+                                  const inRange = isCellInRange(
+                                    sectionIndex,
+                                    rowIndex,
+                                    colIndex
+                                  );
+                                  return (
+                                  <td
+                                    key={f.field_id}
+                                    className="py-1 pr-2"
+                                    {...getCellHandlers(sectionIndex, rowIndex, colIndex)}
+                                  >
                                     <input
                                       type="text"
                                       value={String(row[f.field_id] ?? "")}
@@ -1448,11 +1577,16 @@ export default function JobNewPage() {
                                         })
                                       }
                                       className={`w-full min-w-[80px] py-1 ${ORDER_FIELD_CLASS} ${
-                                        isSelected ? "bg-slate-200" : ""
+                                        inRange
+                                          ? "border-[#0070ba]/50! bg-[#0070ba]/15!"
+                                          : isSelected
+                                            ? "bg-slate-200"
+                                            : ""
                                       }`}
                                     />
                                   </td>
-                                ))}
+                                  );
+                                })}
                                 <td className="py-1 text-right">
                                   <button
                                     type="button"

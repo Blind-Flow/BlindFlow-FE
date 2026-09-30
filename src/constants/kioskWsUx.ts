@@ -17,6 +17,12 @@ export const KIOSK_WS_STEP_BLOCKING_TO_STATUS = new Set<string>([
   "hold",
 ]);
 
+/**
+ * STEP_PROGRESS_CHANGED START / COMPLETE from other kiosks (#337):
+ * coalesce bursts into one silent reload (step detail + home list).
+ */
+export const KIOSK_STEP_PROGRESS_RELOAD_DEBOUNCE_MS = 1000;
+
 /** Job `toStatus` slugs — full-screen block (Level C) when actively working */
 export const KIOSK_WS_JOB_BLOCKING_TO_STATUS = new Set<string>([
   KIOSK_WS_JOB_STATUS_SLUG.HOLD,

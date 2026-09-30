@@ -10,7 +10,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { KioskPageHeader } from "@/app/kiosk/_components/KioskPageHeader";
 import { KioskPinnedNoticesBanner } from "@/app/kiosk/_components/KioskPinnedNoticesBanner";
@@ -39,6 +39,8 @@ import {
 import { useKioskQueue } from "@/lib/kiosk/KioskQueueContext";
 import { useHasKioskCredentials } from "@/lib/kiosk/useHasKioskCredentials";
 import { useKioskResumeRefetch } from "@/lib/kiosk/useKioskResumeRefetch";
+import { KIOSK_STEP_PROGRESS_RELOAD_DEBOUNCE_MS } from "@/constants/kioskWsUx";
+import type { KioskWsReloadEventDetail } from "@/lib/notifications/kioskWsReloadMatch";
 import { useKioskWsReload } from "@/lib/notifications/useKioskWsReload";
 import type {
   KioskQueueSearchMatch,
@@ -55,7 +57,7 @@ const KIOSK_TASK_LIST_OUTER = "flex min-w-0 w-full items-center gap-x-3";
 
 /** Priority ↔ Status ↔ Job no. ↔ Step */
 const KIOSK_TASK_LIST_MAIN_FIVE =
-  "grid min-w-0 flex-1 grid-cols-[5.75rem_7.5rem_9rem_6.5rem_minmax(0,1fr)] gap-x-6 items-center";
+  "grid min-w-0 flex-1 grid-cols-[5.75rem_7.5rem_9rem_9.5rem_minmax(0,1fr)] gap-x-6 items-center";
 
 function isKioskApiError(e: unknown): e is KioskApiError {
   return e instanceof KioskApiError;
@@ -94,6 +96,11 @@ export function KioskStepsHomePanel() {
   const [filterError, setFilterError] = useState<string | null>(null);
   const [searchDetailsOpen, setSearchDetailsOpen] = useState(false);
   const workstationId = getKioskWorkstationId();
+  /** Next load keeps the list mounted (no Loading… swap) — other-kiosk progress refresh. */
+  const silentNextLoadRef = useRef(false);
+  const stepProgressReloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
 
   const clearSearchAndFilterState = useCallback(() => {
     clearQueue();
@@ -112,7 +119,11 @@ export function KioskStepsHomePanel() {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    const silent = silentNextLoadRef.current;
+    silentNextLoadRef.current = false;
+    if (!silent) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const res = await getKioskSteps({ page, size: PAGE_SIZE });
@@ -144,10 +155,49 @@ export function KioskStepsHomePanel() {
 
   useKioskResumeRefetch(onListResume, true);
 
+  /**
+   * START / COMPLETE on another kiosk: refetch the current page (and the filtered
+   * list, which also keys on resumeTick) without jumping back to page 1.
+   */
+  const scheduleStepProgressRefresh = useCallback(() => {
+    if (stepProgressReloadTimerRef.current != null) {
+      clearTimeout(stepProgressReloadTimerRef.current);
+    }
+    stepProgressReloadTimerRef.current = setTimeout(() => {
+      stepProgressReloadTimerRef.current = null;
+      if (!hasKioskCredentials()) return;
+      silentNextLoadRef.current = true;
+      setResumeTick((t) => t + 1);
+    }, KIOSK_STEP_PROGRESS_RELOAD_DEBOUNCE_MS);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (stepProgressReloadTimerRef.current != null) {
+        clearTimeout(stepProgressReloadTimerRef.current);
+      }
+    },
+    []
+  );
+
+  /** Completed steps leave the list — if the kept page no longer exists, step back to the last one. */
+  useEffect(() => {
+    if (!data || loading) return;
+    const last = lastPageIndex(data.totalElements, data.size ?? PAGE_SIZE);
+    if (page > last) setPage(last);
+  }, [data, loading, page]);
+
   useKioskWsReload(
-    useCallback(() => {
-      onListResume();
-    }, [onListResume]),
+    useCallback(
+      ({ event }: KioskWsReloadEventDetail) => {
+        if (event.eventType === "STEP_PROGRESS_CHANGED") {
+          scheduleStepProgressRefresh();
+          return;
+        }
+        onListResume();
+      },
+      [onListResume, scheduleStepProgressRefresh]
+    ),
     hasKioskCreds
   );
 
@@ -423,7 +473,7 @@ export function KioskStepsHomePanel() {
                             className="mt-1 size-4 rounded border-slate-300"
                           />
                           <span className="min-w-0">
-                            <span className="block truncate text-sm font-semibold text-slate-900 md:text-base">
+                            <span className="block break-words text-sm font-semibold text-slate-900 md:text-base">
                               {match.jobNo}
                             </span>
                             <span className="block text-xs text-slate-600 md:text-sm">
@@ -640,7 +690,10 @@ function KioskStepRow({
           <span className="min-w-0 shrink-0">
             <KioskJobStatusBadge status={row.jobStatus} />
           </span>
-          <span className="min-w-0 truncate font-semibold text-slate-900">
+          <span
+            className="min-w-0 break-words font-semibold leading-tight text-slate-900"
+            title={row.jobNo}
+          >
             {row.jobNo}
           </span>
           <span

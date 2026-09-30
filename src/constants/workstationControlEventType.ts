@@ -1,5 +1,5 @@
 // =============================================================================
-// WorkstationControlEventType — Kiosk WS only (8 published + 1 dead)
+// WorkstationControlEventType — Kiosk WS only (10 published + 1 dead)
 // =============================================================================
 
 export const WORKSTATION_CONTROL_EVENT_TYPES_PUBLISHED = [
@@ -11,7 +11,33 @@ export const WORKSTATION_CONTROL_EVENT_TYPES_PUBLISHED = [
   "STEP_STATUS_CHANGED",
   "ISSUE_CREATED",
   "ISSUE_UPDATED",
+  "STEP_PROGRESS_CHANGED",
+  "CUTTING_PLAN_UPDATED",
 ] as const;
+
+/**
+ * Same-workstation sync signals (#337). No inbox row → no toast, no badge refetch.
+ * Screens react via reload / local apply only.
+ */
+export const KIOSK_WS_SILENT_EVENT_TYPES = new Set<string>([
+  "STEP_PROGRESS_CHANGED",
+  "CUTTING_PLAN_UPDATED",
+]);
+
+export const STEP_PROGRESS_ACTIONS = [
+  "START",
+  "COMPLETE",
+  "ITEM_DONE",
+  "ITEM_UNDONE",
+] as const;
+
+export type StepProgressAction = (typeof STEP_PROGRESS_ACTIONS)[number];
+
+const STEP_PROGRESS_ACTION_SET = new Set<string>(STEP_PROGRESS_ACTIONS);
+
+export function isStepProgressAction(value: unknown): value is StepProgressAction {
+  return typeof value === "string" && STEP_PROGRESS_ACTION_SET.has(value);
+}
 
 /** Enum exists; BE does not dispatch — FE ignores */
 export const WORKSTATION_CONTROL_EVENT_TYPE_DEAD = [

@@ -23,12 +23,16 @@ export function WorkstationFormModal({
 }) {
   const [code, setCode] = useState(workstation?.code ?? "");
   const [name, setName] = useState(workstation?.name ?? "");
+  const [usesCuttingPlan, setUsesCuttingPlan] = useState(
+    workstation?.usesCuttingPlan === true,
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setCode(workstation?.code ?? "");
     setName(workstation?.name ?? "");
+    setUsesCuttingPlan(workstation?.usesCuttingPlan === true);
     setError(null);
   }, [workstation, mode]);
 
@@ -46,9 +50,13 @@ export function WorkstationFormModal({
       setSubmitting(true);
       try {
         if (mode === "create") {
-          await createWorkstation({ code: c, name: n });
+          await createWorkstation({ code: c, name: n, usesCuttingPlan });
         } else if (workstation) {
-          await updateWorkstation(workstation.workstationId, { code: c, name: n });
+          await updateWorkstation(workstation.workstationId, {
+            code: c,
+            name: n,
+            usesCuttingPlan,
+          });
         }
         await onSaved();
         onClose();
@@ -63,7 +71,7 @@ export function WorkstationFormModal({
         setSubmitting(false);
       }
     },
-    [code, name, mode, workstation, onClose, onSaved, onForbidden],
+    [code, name, usesCuttingPlan, mode, workstation, onClose, onSaved, onForbidden],
   );
 
   useEffect(() => {
@@ -88,7 +96,7 @@ export function WorkstationFormModal({
         <p className="mt-1 text-sm text-slate-500">
           {mode === "create"
             ? "Register a code and display name for the shop floor."
-            : "Update workstation code or name."}
+            : "Update workstation code, name, or cutting plan usage."}
         </p>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
@@ -128,6 +136,22 @@ export function WorkstationFormModal({
               placeholder="e.g. RB Fab 1"
             />
           </div>
+          <label className="flex cursor-pointer items-start gap-2 text-sm text-slate-700">
+            <input
+              id="ws-form-uses-cutting-plan"
+              type="checkbox"
+              checked={usesCuttingPlan}
+              onChange={(e) => setUsesCuttingPlan(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300"
+            />
+            <span>
+              <span className="font-medium">Uses cutting plan</span>
+              <span className="mt-0.5 block text-xs text-slate-500">
+                Kiosks on this workstation show the cutting map and Cutting tab
+                for fabric cutting target jobs.
+              </span>
+            </span>
+          </label>
           <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
             <button
               type="button"

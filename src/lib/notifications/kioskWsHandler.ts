@@ -2,7 +2,11 @@
 // Kiosk WS — WorkstationControlEvent → badge + reload signal
 // =============================================================================
 
-import { isWorkstationControlEventTypePublished } from "@/constants/workstationControlEventType";
+import {
+  isStepProgressAction,
+  isWorkstationControlEventTypePublished,
+} from "@/constants/workstationControlEventType";
+import { getKioskDeviceCode } from "@/lib/kiosk/kioskCredentials";
 import { shouldSkipKioskBadgeRefetch } from "@/lib/notifications/kioskBadgeSkip";
 import type { WorkstationControlEvent } from "@/types/notification";
 
@@ -62,7 +66,26 @@ export function parseWorkstationControlEvent(
     previousWorkstationId: num("previousWorkstationId"),
     issueId: num("issueId"),
     itemId: o.itemId === null ? null : num("itemId"),
+    action: isStepProgressAction(o.action) ? o.action : undefined,
+    sectionId: num("sectionId"),
+    stepStatus: str("stepStatus"),
+    version: num("version"),
+    originDeviceCode: str("originDeviceCode"),
+    planStatus: str("planStatus"),
+    planUpdatedAt: str("planUpdatedAt"),
   };
+}
+
+/** This kiosk already applied the change from its own HTTP response. */
+export function isOwnKioskEvent(
+  event: Pick<WorkstationControlEvent, "originDeviceCode">,
+  ownDeviceCode: string | null
+): boolean {
+  return (
+    event.originDeviceCode != null &&
+    ownDeviceCode != null &&
+    event.originDeviceCode === ownDeviceCode
+  );
 }
 
 export function handleKioskWsMessage(
@@ -73,6 +96,10 @@ export function handleKioskWsMessage(
     onUx?: (event: WorkstationControlEvent) => void;
   }
 ): void {
+  if (isOwnKioskEvent(event, getKioskDeviceCode())) {
+    return;
+  }
+
   const run = () => {
     handlers.onUx?.(event);
     handlers.onReload(event);

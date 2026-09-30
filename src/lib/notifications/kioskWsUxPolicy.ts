@@ -16,7 +16,8 @@ import {
 } from "@/lib/notifications/kioskStepWorkContext";
 import type { WorkstationControlEvent } from "@/types/notification";
 
-export type KioskWsUxLevel = "A" | "B" | "C";
+/** "none" = no toast / banner (same-workstation sync signals, #337). */
+export type KioskWsUxLevel = "none" | "A" | "B" | "C";
 
 export type KioskWsUxResult = {
   level: KioskWsUxLevel;
@@ -107,6 +108,21 @@ export function resolveKioskWsUx(
       ) {
         level = "B";
       }
+      break;
+
+    case "STEP_PROGRESS_CHANGED":
+      // Only COMPLETE on the step being viewed interrupts the worker (Level B).
+      // START / ITEM_* are applied silently by the step screen.
+      level =
+        event.action === "COMPLETE" &&
+        activelyWorking &&
+        matchesStepId(event, stepIdFromKioskPathname(ctx.pathname))
+          ? "B"
+          : "none";
+      break;
+
+    case "CUTTING_PLAN_UPDATED":
+      level = "none";
       break;
 
     default:

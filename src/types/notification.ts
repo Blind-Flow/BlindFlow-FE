@@ -4,7 +4,10 @@
 
 import type { OffsetPageResponse } from "@/types/api";
 import type { NotificationCategory } from "@/constants/notificationCategory";
-import type { WorkstationControlEventType } from "@/constants/workstationControlEventType";
+import type {
+  StepProgressAction,
+  WorkstationControlEventType,
+} from "@/constants/workstationControlEventType";
 
 /** BE NotificationPayload — null fields omitted in JSON */
 export interface NotificationPayload {
@@ -66,6 +69,20 @@ export interface WorkstationControlEvent {
   workstationId?: number;
   previousWorkstationId?: number;
   issueId?: number;
-  /** BE always null today — ignore */
+  /** STEP_PROGRESS_CHANGED ITEM_DONE / ITEM_UNDONE only */
   itemId?: number | null;
+  /** STEP_PROGRESS_CHANGED only */
+  action?: StepProgressAction;
+  /** STEP_PROGRESS_CHANGED / CUTTING_PLAN_UPDATED */
+  sectionId?: number;
+  /** STEP_PROGRESS_CHANGED — step status after the action (raw BE value, e.g. IN_PROGRESS) */
+  stepStatus?: string;
+  /** STEP_PROGRESS_CHANGED — step @Version after the action */
+  version?: number;
+  /** STEP_PROGRESS_CHANGED — sender kiosk (X-Kiosk-Device-Code); own events are ignored */
+  originDeviceCode?: string;
+  /** CUTTING_PLAN_UPDATED — COMPLETED | FAILED */
+  planStatus?: string;
+  /** CUTTING_PLAN_UPDATED */
+  planUpdatedAt?: string;
 }

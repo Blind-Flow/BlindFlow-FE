@@ -50,6 +50,7 @@ export function KioskWorkListModal({
   itemProgressDoneCount,
   itemProgressTotalCount,
   onToggleItemDone,
+  actionError = null,
 }: {
   open: boolean;
   onClose: () => void;
@@ -69,6 +70,8 @@ export function KioskWorkListModal({
   itemProgressDoneCount: number;
   itemProgressTotalCount: number;
   onToggleItemDone: (itemId: number) => void;
+  /** Inline error from item/cut toggles — the page-level message is hidden behind this full-screen modal. */
+  actionError?: string | null;
 }) {
   const [activeTab, setActiveTab] = useState<KioskWorkListTab>("cutting");
   const [hasHydratedTab, setHasHydratedTab] = useState(false);
@@ -213,6 +216,15 @@ export function KioskWorkListModal({
           </button>
         </div>
       </header>
+
+      {actionError ? (
+        <div
+          role="alert"
+          className="shrink-0 border-b border-red-200 bg-red-50 px-4 py-3 text-base font-medium text-red-800 md:px-6"
+        >
+          {actionError}
+        </div>
+      ) : null}
 
       {showCuttingTab ? (
         <div

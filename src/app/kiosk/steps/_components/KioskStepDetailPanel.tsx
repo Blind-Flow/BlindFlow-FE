@@ -32,7 +32,10 @@ import { KioskCuttingMapEntry } from "./KioskCuttingMapEntry";
 import { KioskWorkListModal } from "./KioskWorkListModal";
 import { KioskItemSpecWithVersions } from "./KioskItemSpecWithVersions";
 import { JOB_SECTION_STEP_STATUS } from "@/constants/jobSectionStepOffice";
-import { isKioskJobStatusWorkBlocking } from "@/constants/kioskWsUx";
+import {
+  isKioskJobStatusWorkBlocking,
+  KIOSK_STEP_PROGRESS_RELOAD_DEBOUNCE_MS,
+} from "@/constants/kioskWsUx";
 import { getKioskCuttingPlan } from "@/lib/api/cuttingPlan";
 import {
   deleteKioskItemProgress,
@@ -96,6 +99,7 @@ import type {
 } from "@/types/kioskSteps";
 import { KioskSpecDiffBanner } from "./KioskSpecDiffBanner";
 import { KioskCuttingPlanStaleBanner } from "./KioskCuttingPlanStaleBanner";
+import { KioskStepConflictNotice } from "./KioskStepConflictNotice";
 
 function isKioskApiError(e: unknown): e is KioskApiError {
   return e instanceof KioskApiError;
@@ -173,6 +177,61 @@ function kioskJobStatusBlockState(
 
 function getKioskStepActionErrorMessage(): string {
   return "Something went wrong while processing this step. Please try again.";
+}
+
+type KioskStepConflict = { title: string; body: string };
+
+const STEP_CHANGED_ELSEWHERE: KioskStepConflict = {
+  title: "This task was updated elsewhere",
+  body: "It was changed on another kiosk or by the office. The screen has been refreshed — check the current status before continuing.",
+};
+
+/**
+ * Safety net (#337): step action rejections that mean "the task changed elsewhere"
+ * (missed WS / simultaneous tap). Returns null for ordinary errors.
+ * `JOB400` is only JOB_ITEM_NOT_FOUND on the item progress endpoints.
+ */
+function resolveKioskStepConflict(
+  e: unknown,
+  source: "step" | "item"
+): KioskStepConflict | null {
+  if (!isKioskApiError(e)) return null;
+  switch (e.code) {
+    case "JOBSTEP4091":
+      return {
+        title: "This task was already started",
+        body: "It was started on another kiosk. The screen has been refreshed — tap Continue work to keep going.",
+      };
+    case "JOBSTEP4092":
+    case "JOBSTEP4094":
+    case "JOBSTEP4096":
+      return {
+        title: "This task is no longer in progress",
+        body: "It was completed or changed on another kiosk or by the office. The screen has been refreshed.",
+      };
+    case "JOBSTEP4093":
+    case "JOBSTEP409_VERSION":
+      return STEP_CHANGED_ELSEWHERE;
+    case "JOB409_ON_HOLD":
+      return {
+        title: "This job is on hold",
+        body: "The office put this job on hold. The screen has been refreshed.",
+      };
+    case "JOBSTEP404":
+      return {
+        title: "This task was removed",
+        body: "It is no longer assigned here. Go back to the task list.",
+      };
+    case "JOB400":
+      return source === "item"
+        ? {
+            title: "This item was removed",
+            body: "The office changed this job's items. The screen has been refreshed.",
+          }
+        : null;
+    default:
+      return null;
+  }
 }
 
 function getAllWorkDoneCompleteNudgeMessage(mode: "item" | "cut"): string {
@@ -264,6 +323,7 @@ export function KioskStepDetailPanel({
   const [isSubmittingAction, setIsSubmittingAction] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [stepConflict, setStepConflict] = useState<KioskStepConflict | null>(null);
   const [itemSectionTabId, setItemSectionTabId] = useState<number | null>(null);
   /** templateId -> field keys excluded from work list (missing/empty = all selected). */
   const [excludedWorkListColumnsByTemplate, setExcludedWorkListColumnsByTemplate] =
@@ -278,6 +338,12 @@ export function KioskStepDetailPanel({
   const workListOpenSectionVersionRef = useRef<number | null>(null);
   const [cuttingPlan, setCuttingPlan] = useState<CuttingPlanResponse | null>(null);
   const [cuttingPlanFetchSettled, setCuttingPlanFetchSettled] = useState(false);
+  /** Bump to refetch the plan for the same section (keeps the current plan on screen meanwhile). */
+  const [cuttingPlanReloadToken, setCuttingPlanReloadToken] = useState(0);
+  /** Section whose plan is currently on screen — distinguishes a refresh from a first load. */
+  const cuttingPlanLoadedSectionRef = useRef<number | null>(null);
+  /** Set by CUTTING_PLAN_UPDATED: the next successful refetch is a fresh plan → drop the stale banner. */
+  const clearStaleOnPlanRefetchRef = useRef(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [itemSpecificationsOpen, setItemSpecificationsOpen] = useState(false);
   const [specDiff, setSpecDiff] = useState<SectionVersionDiffResponse | null>(
@@ -306,7 +372,11 @@ export function KioskStepDetailPanel({
     ) => Promise<void>
   >(async () => {});
 
-  const load = useCallback(async () => {
+  /**
+   * `silent`: keep the current screen mounted (no Loading… swap) so an open work list
+   * and scroll position survive — used for WS-driven refreshes from other kiosks.
+   */
+  const load = useCallback(async (options?: { silent?: boolean }) => {
     if (!Number.isFinite(stepId) || stepId <= 0) {
       setDetail(null);
       setLoading(false);
@@ -323,13 +393,20 @@ export function KioskStepDetailPanel({
       setAuthSetup(true);
       return;
     }
-    setLoading(true);
+    if (!options?.silent) {
+      setLoading(true);
+    }
     setNotFound(false);
     setAuthSetup(false);
     setError(null);
     try {
       const res = await getKioskStepDetail(stepId);
+      const isSameSectionReload =
+        !options?.silent && detailRef.current?.sectionId === res.sectionId;
       setDetail(res);
+      if (isSameSectionReload) {
+        setCuttingPlanReloadToken((t) => t + 1);
+      }
 
       const ackVersionId = readSpecDiffAcknowledgedVersionId(stepId);
       setSpecDiffAckVersionId(ackVersionId);
@@ -387,18 +464,73 @@ export function KioskStepDetailPanel({
 
   useKioskResumeRefetch(onDetailResume, true);
 
+  const stepProgressReloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+
+  /** Coalesce START / COMPLETE bursts from other kiosks into one silent reload. */
+  const scheduleStepProgressReload = useCallback(() => {
+    if (stepProgressReloadTimerRef.current != null) {
+      clearTimeout(stepProgressReloadTimerRef.current);
+    }
+    stepProgressReloadTimerRef.current = setTimeout(() => {
+      stepProgressReloadTimerRef.current = null;
+      void loadRef.current({ silent: true });
+    }, KIOSK_STEP_PROGRESS_RELOAD_DEBOUNCE_MS);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (stepProgressReloadTimerRef.current != null) {
+        clearTimeout(stepProgressReloadTimerRef.current);
+      }
+    },
+    []
+  );
+
   useKioskWsReload(
     useCallback(({ event }: KioskWsReloadEventDetail) => {
+      if (event.eventType === "CUTTING_PLAN_UPDATED") {
+        const current = detailRef.current;
+        if (
+          current?.cuttingPlanEnabled === true &&
+          event.sectionId != null &&
+          event.sectionId === current.sectionId
+        ) {
+          clearStaleOnPlanRefetchRef.current = true;
+          setCuttingPlanReloadToken((t) => t + 1);
+        }
+        return;
+      }
+      if (event.eventType === "STEP_PROGRESS_CHANGED") {
+        const itemId = event.itemId;
+        if (
+          (event.action === "ITEM_DONE" || event.action === "ITEM_UNDONE") &&
+          itemId != null
+        ) {
+          // Apply in place — no GET, work list stays open, scroll kept.
+          const markDone = event.action === "ITEM_DONE";
+          setCompletedItemIds((current) => {
+            const has = current.includes(itemId);
+            if (markDone) return has ? current : [...current, itemId];
+            return has ? current.filter((id) => id !== itemId) : current;
+          });
+          return;
+        }
+        // START → button flips to Continue; COMPLETE → Level B banner already shown.
+        scheduleStepProgressReload();
+        return;
+      }
       if (event.eventType === "JOB_CONTENT_CHANGED") {
         if (workListOpenRef.current) {
           dismissWorkListForSpecChangeRef.current();
         }
-        if (detailRef.current?.isFabricCuttingTarget) {
+        if (detailRef.current?.cuttingPlanEnabled === true) {
           setCuttingPlanMaybeStale(true);
         }
       }
       void loadRef.current();
-    }, []),
+    }, [scheduleStepProgressReload]),
     hasKioskCredentials()
   );
 
@@ -423,6 +555,8 @@ export function KioskStepDetailPanel({
     pendingAutoOpenWorkListRef.current = false;
     hasAutoOpenedWorkListOnEntryRef.current = false;
     setCuttingPlanMaybeStale(false);
+    setStepConflict(null);
+    clearStaleOnPlanRefetchRef.current = false;
   }, [stepId]);
 
   const activeWorkerDisplayName = useMemo(() => {
@@ -431,6 +565,24 @@ export function KioskStepDetailPanel({
   }, [sessionWorkerName, sessionWorkerUserId]);
 
   const workerUserIdForComplete = sessionWorkerUserId;
+
+  /**
+   * Returns true when the error was a "changed elsewhere" conflict: close the work
+   * list, reload, and show the big notice instead of the small inline error.
+   */
+  const handleStepConflict = useCallback(
+    (e: unknown, source: "step" | "item"): boolean => {
+      const conflict = resolveKioskStepConflict(e, source);
+      if (!conflict) return false;
+      setWorkListOpen(false);
+      setActionError(null);
+      setActionSuccess(null);
+      setStepConflict(conflict);
+      void loadRef.current();
+      return true;
+    },
+    []
+  );
 
   const runStepAction = useCallback(async (
     phase: "start" | "complete",
@@ -462,6 +614,7 @@ export function KioskStepDetailPanel({
       setIsSubmittingAction(true);
       setActionError(null);
       setActionSuccess(null);
+      setStepConflict(null);
       try {
         await postKioskStepComplete(detail.stepId, {
           workerUserId: workerForComplete,
@@ -474,6 +627,7 @@ export function KioskStepDetailPanel({
         router.push("/kiosk");
         return;
       } catch (e) {
+        if (handleStepConflict(e, "step")) return;
         if (isKioskApiError(e)) {
           setActionError(getKioskStepActionErrorMessage());
         } else {
@@ -497,6 +651,7 @@ export function KioskStepDetailPanel({
     setIsSubmittingAction(true);
     setActionError(null);
     setActionSuccess(null);
+    setStepConflict(null);
     try {
       const startResult = await postKioskStepStart(detail.stepId, {
         workerUserId: sessionWorkerUserId,
@@ -507,6 +662,7 @@ export function KioskStepDetailPanel({
       await loadRef.current();
       pendingAutoOpenWorkListRef.current = true;
     } catch (e) {
+      if (handleStepConflict(e, "step")) return;
       if (isKioskApiError(e)) {
         setActionError(getKioskStepActionErrorMessage());
       } else {
@@ -515,7 +671,7 @@ export function KioskStepDetailPanel({
     } finally {
       setIsSubmittingAction(false);
     }
-  }, [detail, router, sessionWorkerUserId]);
+  }, [detail, handleStepConflict, router, sessionWorkerUserId]);
 
   runStepActionRef.current = runStepAction;
 
@@ -707,7 +863,7 @@ export function KioskStepDetailPanel({
   );
 
   const hasCuttingPlan =
-    detail?.isFabricCuttingTarget === true && isCuttingPlanWorkable(cuttingPlan);
+    detail?.cuttingPlanEnabled === true && isCuttingPlanWorkable(cuttingPlan);
 
   const allCutEntries = useMemo(() => {
     if (!cuttingPlan?.planData) return [];
@@ -885,27 +1041,43 @@ export function KioskStepDetailPanel({
     setCompletedItemIds(doneIds);
   }, [detail]);
 
+  /**
+   * Fetches on section change, and again on `cuttingPlanReloadToken`
+   * (CUTTING_PLAN_UPDATED or a full reload). A refresh keeps the current plan
+   * visible until the new one arrives, and keeps it if the refetch fails.
+   */
   useEffect(() => {
     if (!detail?.sectionId) {
+      cuttingPlanLoadedSectionRef.current = null;
       setCuttingPlan(null);
       setCuttingPlanFetchSettled(false);
       return;
     }
-    if (!detail.isFabricCuttingTarget) {
+    if (detail.cuttingPlanEnabled !== true) {
+      cuttingPlanLoadedSectionRef.current = null;
       setCuttingPlan(null);
       setCuttingPlanFetchSettled(true);
       return;
     }
-    setCuttingPlanFetchSettled(false);
-    setCuttingPlan(null);
+    const sectionId = detail.sectionId;
+    const isRefresh = cuttingPlanLoadedSectionRef.current === sectionId;
+    if (!isRefresh) {
+      setCuttingPlanFetchSettled(false);
+      setCuttingPlan(null);
+    }
     let cancelled = false;
     void (async () => {
       try {
-        const res = await getKioskCuttingPlan(detail.sectionId);
+        const res = await getKioskCuttingPlan(sectionId);
         if (cancelled) return;
         setCuttingPlan(isCuttingPlanWorkable(res) ? res : null);
+        cuttingPlanLoadedSectionRef.current = sectionId;
+        if (clearStaleOnPlanRefetchRef.current) {
+          clearStaleOnPlanRefetchRef.current = false;
+          setCuttingPlanMaybeStale(false);
+        }
       } catch {
-        if (!cancelled) setCuttingPlan(null);
+        if (!cancelled && !isRefresh) setCuttingPlan(null);
       } finally {
         if (!cancelled) setCuttingPlanFetchSettled(true);
       }
@@ -913,7 +1085,7 @@ export function KioskStepDetailPanel({
     return () => {
       cancelled = true;
     };
-  }, [detail?.sectionId, detail?.isFabricCuttingTarget]);
+  }, [detail?.sectionId, detail?.cuttingPlanEnabled, cuttingPlanReloadToken]);
 
   useEffect(() => {
     if (!pendingAutoOpenWorkListRef.current) return;
@@ -1057,6 +1229,7 @@ export function KioskStepDetailPanel({
                 : [...current, itemId]
               : current.filter((id) => id !== itemId)
           );
+          if (handleStepConflict(e, "item")) return;
           if (isKioskApiError(e)) {
             setActionError(getKioskStepActionErrorMessage());
           } else {
@@ -1068,6 +1241,7 @@ export function KioskStepDetailPanel({
       completedItemIds,
       currentItemIds,
       detail,
+      handleStepConflict,
       maybeNudgeComplete,
       sessionWorkerUserId,
     ]
@@ -1140,6 +1314,14 @@ export function KioskStepDetailPanel({
           }
           return current.filter((id) => !failedSet.has(id));
         });
+        const conflictReason = results.find(
+          (res): res is PromiseRejectedResult =>
+            res.status === "rejected" &&
+            resolveKioskStepConflict(res.reason, "item") != null
+        );
+        if (conflictReason && handleStepConflict(conflictReason.reason, "item")) {
+          return;
+        }
         setActionError(getKioskStepActionErrorMessage());
       });
     },
@@ -1149,6 +1331,7 @@ export function KioskStepDetailPanel({
       completedItemIdSet,
       completedItemIds,
       detail,
+      handleStepConflict,
       maybeNudgeComplete,
       sessionWorkerUserId,
     ]
@@ -1324,6 +1507,13 @@ export function KioskStepDetailPanel({
 
       {detail && !loading && !invalidId && !authSetup && !notFound ? (
         <div className="flex flex-col gap-6">
+          {stepConflict ? (
+            <KioskStepConflictNotice
+              title={stepConflict.title}
+              body={stepConflict.body}
+              onDismiss={() => setStepConflict(null)}
+            />
+          ) : null}
           {showWsBlockingBanner ? (
             <KioskStepBlockingBanner
               title={blocking.title}
@@ -1741,6 +1931,7 @@ export function KioskStepDetailPanel({
             itemProgressDoneCount={progressDoneCount}
             itemProgressTotalCount={progressTotalCount}
             onToggleItemDone={toggleItemDone}
+            actionError={actionError}
           />
 
           <div className="flex flex-col gap-3">

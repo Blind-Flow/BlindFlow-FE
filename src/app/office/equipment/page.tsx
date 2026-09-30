@@ -509,6 +509,11 @@ export default function EquipmentPage() {
                       <span className="shrink-0 text-xs text-slate-500">
                         {kioskLabel}
                       </span>
+                      {ws.usesCuttingPlan && (
+                        <span className="inline-flex shrink-0 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800">
+                          Cutting plan
+                        </span>
+                      )}
                     </button>
 
                     {!isUnassigned && (

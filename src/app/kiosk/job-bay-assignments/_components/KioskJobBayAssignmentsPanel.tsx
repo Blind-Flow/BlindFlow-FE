@@ -389,7 +389,7 @@ function JobBayAssignmentsTable({
                     >
                       <td className="px-3 py-2 align-top font-medium">
                         <span
-                          className="block truncate whitespace-nowrap"
+                          className="block break-words"
                           title={group.bundle.jobNo}
                         >
                           {group.bundle.jobNo}
@@ -430,7 +430,7 @@ function JobBayAssignmentsTable({
                             className="border-r border-slate-100 px-3 py-2 align-top font-medium"
                           >
                             <span
-                              className="block truncate whitespace-nowrap"
+                              className="block break-words"
                               title={group.bundle.jobNo}
                             >
                               {group.bundle.jobNo}
@@ -498,6 +498,11 @@ export function KioskJobBayAssignmentsPanel() {
   const [gridError, setGridError] = useState<string | null>(null);
   const [bundles, setBundles] = useState<BayAssignmentJobBundle[]>([]);
   const [totalElements, setTotalElements] = useState(0);
+  /**
+   * Next load keeps the table mounted (no Loading… swap) and keeps other rows' edits —
+   * after save/delete and WS refresh. Unmounting the table resets scroll to the top.
+   */
+  const silentNextLoadRef = useRef(false);
 
   const [rowDrafts, setRowDrafts] = useState<
     Record<AssignmentRowKey, RowDraftState>
@@ -524,15 +529,20 @@ export function KioskJobBayAssignmentsPanel() {
     []
   );
 
-  const loadGrid = useCallback(async () => {
+  /** Returns true when the grid was refreshed from the server. */
+  const loadGrid = useCallback(async (): Promise<boolean> => {
     if (!hasKioskCredentials()) {
       setBundles([]);
       setTotalElements(0);
       setGridLoading(false);
       setGridError(null);
-      return;
+      return false;
     }
-    setGridLoading(true);
+    const silent = silentNextLoadRef.current;
+    silentNextLoadRef.current = false;
+    if (!silent) {
+      setGridLoading(true);
+    }
     setGridError(null);
     try {
       const res = await getKioskJobBayAssignmentJobs({
@@ -542,32 +552,30 @@ export function KioskJobBayAssignmentsPanel() {
       });
       setBundles(res.content ?? []);
       setTotalElements(res.totalElements ?? 0);
-      setExtraNewLocalIds({});
-      setEditingRowKeys(new Set());
+      if (!silent) {
+        setExtraNewLocalIds({});
+        setEditingRowKeys(new Set());
+      }
+      return true;
     } catch (e) {
-      setBundles([]);
-      setTotalElements(0);
-      if (isKioskApiError(e)) {
-        if (
-          e.code === KIOSK_CLIENT_CODE_NO_CREDENTIALS ||
-          e.httpStatus === 401
-        ) {
-          setGridError(
-            "Authentication failed. Re-enter device credentials in Setup."
-          );
-          return;
-        }
+      // Silent refresh failure keeps the current table (and any edits) on screen.
+      if (!silent) {
+        setBundles([]);
+        setTotalElements(0);
+      }
+      if (
+        isKioskApiError(e) &&
+        (e.code === KIOSK_CLIENT_CODE_NO_CREDENTIALS || e.httpStatus === 401)
+      ) {
         setGridError(
-          formatKioskBayAssignmentApiError(
-            e,
-            "Failed to load bay assignments."
-          )
+          "Authentication failed. Re-enter device credentials in Setup."
         );
-        return;
+        return false;
       }
       setGridError(
         formatKioskBayAssignmentApiError(e, "Failed to load bay assignments.")
       );
+      return false;
     } finally {
       setGridLoading(false);
     }
@@ -585,12 +593,22 @@ export function KioskJobBayAssignmentsPanel() {
 
   useKioskResumeRefetch(onResume, true);
 
+  /** Office job edits (WS): refresh the current page in place — no jump to page 1, edits kept. */
   useKioskWsReload(
     useCallback(() => {
-      onResume();
-    }, [onResume]),
+      if (!hasKioskCredentials()) return;
+      silentNextLoadRef.current = true;
+      setResumeTick((t) => t + 1);
+    }, []),
     hasKioskCreds
   );
+
+  /** If the kept page no longer exists after a refresh, step back to the last one. */
+  useEffect(() => {
+    if (gridLoading || page === 0) return;
+    const lastPage = Math.max(0, Math.ceil(totalElements / pageSize) - 1);
+    if (page > lastPage) setPage(lastPage);
+  }, [gridLoading, page, pageSize, totalElements]);
 
   const jobGroups = useMemo(
     () => buildJobGroups(bundles, extraNewLocalIds),
@@ -621,7 +639,8 @@ export function KioskJobBayAssignmentsPanel() {
               : (assignment?.note ?? ""),
             dirty: existing?.dirty ?? false,
             error: existing?.error ?? null,
-            saved: false,
+            // Keep the "saved" highlight across the post-save refresh.
+            saved: existing?.dirty ? false : (existing?.saved ?? false),
           };
         }
       }
@@ -760,7 +779,13 @@ export function KioskJobBayAssignmentsPanel() {
           next.delete(row.key);
           return next;
         });
-        void loadGrid();
+        silentNextLoadRef.current = true;
+        const refreshed = await loadGrid();
+        // The saved new row now comes back from the server — drop its local placeholder
+        // only after the refresh so the table height doesn't dip in between.
+        if (refreshed && row.isNew) {
+          handleCancelNewRow(row);
+        }
       } catch (e) {
         handleRowFieldChange(row.key, {
           error: formatKioskBayAssignmentApiError(e, "Could not save this row."),
@@ -769,7 +794,13 @@ export function KioskJobBayAssignmentsPanel() {
         setSavingRowKey(null);
       }
     },
-    [handleRowFieldChange, loadGrid, rowDrafts, sessionWorkerUserId]
+    [
+      handleCancelNewRow,
+      handleRowFieldChange,
+      loadGrid,
+      rowDrafts,
+      sessionWorkerUserId,
+    ]
   );
 
   const handleDeleteRow = useCallback(
@@ -785,7 +816,8 @@ export function KioskJobBayAssignmentsPanel() {
         await deleteKioskJobBayAssignment(row.assignment.assignmentId, {
           workerUserId: sessionWorkerUserId,
         });
-        void loadGrid();
+        silentNextLoadRef.current = true;
+        await loadGrid();
       } catch (e) {
         handleRowFieldChange(row.key, {
           error: formatKioskBayAssignmentApiError(

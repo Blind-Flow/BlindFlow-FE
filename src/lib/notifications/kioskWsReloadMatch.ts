@@ -85,6 +85,12 @@ function reloadHome(ctx: KioskReloadContext, event: WorkstationControlEvent): bo
     case "STEP_REMOVED":
     case "STEP_STATUS_CHANGED":
       return matchesWorkstation(event.workstationId, ctx.workstationId);
+    case "STEP_PROGRESS_CHANGED":
+      // Home shows only the step status badge — item checks don't change it.
+      if (event.action === "ITEM_DONE" || event.action === "ITEM_UNDONE") {
+        return false;
+      }
+      return matchesWorkstation(event.workstationId, ctx.workstationId);
     case "STEP_WORKSTATION_CHANGED":
       return (
         matchesWorkstation(event.workstationId, ctx.workstationId) ||
@@ -109,7 +115,11 @@ function reloadStepDetail(
       if (event.stepId == null && event.jobId != null) return true;
       return false;
     case "JOB_CONTENT_CHANGED":
+    case "STEP_PROGRESS_CHANGED":
       return event.stepId != null && event.stepId === ctx.stepIdFromRoute;
+    case "CUTTING_PLAN_UPDATED":
+      // Section-scoped (no stepId) — the step screen matches its own sectionId.
+      return event.sectionId != null;
     case "STEP_ASSIGNED":
     case "STEP_REMOVED":
     case "STEP_STATUS_CHANGED":

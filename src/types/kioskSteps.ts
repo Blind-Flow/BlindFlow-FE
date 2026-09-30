@@ -82,8 +82,13 @@ export interface KioskStepDetail {
   sectionId: number;
   /** JobSection.templateId — same template shares work-list column prefs on device */
   templateId: number;
-  /** Template.isFabricCuttingTarget — true means show the Cut work mode instead of a plain item checklist. */
+  /** Template.isFabricCuttingTarget — raw template flag. Do not use for Kiosk cutting plan UI; use `cuttingPlanEnabled`. */
   isFabricCuttingTarget: boolean;
+  /**
+   * Server-decided: workstation.usesCuttingPlan && template.isFabricCuttingTarget.
+   * true means fetch the cutting plan and show the Cut work mode instead of a plain item checklist.
+   */
+  cuttingPlanEnabled: boolean;
   /** Section display name when provided by kiosk step detail API */
   sectionName?: string | null;
   jobId: number;

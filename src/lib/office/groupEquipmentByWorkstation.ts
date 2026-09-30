@@ -58,6 +58,7 @@ export function groupEquipmentByWorkstation(
         code: "UNASSIGNED",
         name: "Unassigned kiosks",
         isActive: false,
+        usesCuttingPlan: false,
         createdAt: "",
       },
       key: UNASSIGNED_GROUP_KEY,

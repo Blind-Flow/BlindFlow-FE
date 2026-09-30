@@ -77,6 +77,11 @@ export function formatKioskWsNotificationCopy(
         title: "Step updated from office",
         body: `${stepRef(event)} — ${statusPhrase(event.fromStatus)} → ${statusPhrase(event.toStatus)}`,
       };
+    case "STEP_PROGRESS_CHANGED":
+      return {
+        title: "Completed on another kiosk",
+        body: "This task was completed on another kiosk at this workstation. No further work is needed here.",
+      };
     case "ISSUE_CREATED":
       return {
         title: "Issue reported",

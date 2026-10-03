@@ -57,6 +57,7 @@ import { ORDER_INFO_READONLY_BOX_CLASS } from "@/app/office/_components/orderInf
 import { formatAud } from "@/lib/office/jobAmount";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 import { useFabricCuttingSections } from "@/hooks/useFabricCuttingSections";
+import { useOfficeJobsListHref } from "@/hooks/useOfficeJobsListHref";
 import { consumeJobCuttingPlanFlashMessage } from "@/lib/cuttingPlan/autoCalculateCuttingPlansAfterSave";
 import { CuttingPlanTabPanel } from "./_components/CuttingPlanTabPanel";
 import { CuttingPlanSectionSummaryModal } from "@/components/cutting-plan/CuttingPlanSectionSummaryModal";
@@ -99,6 +100,7 @@ export default function JobDetailPage() {
   const params = useParams();
   const searchParams = useSearchParams();
   const navContext = parseOfficeJobNavContext(searchParams);
+  const jobsListHref = useOfficeJobsListHref();
   const jobId =
     typeof params.jobId === "string" ? parseInt(params.jobId, 10) : NaN;
 
@@ -404,11 +406,13 @@ export default function JobDetailPage() {
     from: navContext.from,
     tab: navContext.tab,
     jobStatus: job?.status,
+    listHref: jobsListHref,
   });
   const backLabel = resolveOfficeJobBackLabel({
     from: navContext.from,
     tab: navContext.tab,
     jobStatus: job?.status,
+    listHref: jobsListHref,
   });
 
   if (error && !job) {

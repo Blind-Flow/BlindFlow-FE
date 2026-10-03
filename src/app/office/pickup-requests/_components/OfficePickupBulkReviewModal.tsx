@@ -17,6 +17,7 @@ import {
   parseOfficePickupBatchReviewFailures,
 } from "@/lib/pickup/pickupBatchError";
 import {
+  todayPickupScheduleDateInput,
   validatePickupScheduleFields,
 } from "@/lib/pickup/pickupScheduleConstraints";
 import type { OfficePickupBatchReviewFailureItem } from "@/types/officePickupRequest";
@@ -106,7 +107,7 @@ export function OfficePickupBulkReviewModal({
   useEffect(() => {
     if (!open) return;
     setBatchAction("AS_PROPOSED");
-    setConfirmedDate("");
+    setConfirmedDate(todayPickupScheduleDateInput());
     setTimeStart("");
     setTimeEnd("");
     setOfficeComment("");
@@ -152,7 +153,7 @@ export function OfficePickupBulkReviewModal({
 
   function handleActionChange(next: OfficePickupBulkReviewAction) {
     setBatchAction(next);
-    setConfirmedDate("");
+    setConfirmedDate(todayPickupScheduleDateInput());
     setTimeStart("");
     setTimeEnd("");
     setOfficeComment("");

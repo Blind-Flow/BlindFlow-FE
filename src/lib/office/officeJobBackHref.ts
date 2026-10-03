@@ -18,7 +18,48 @@ type OfficeJobBackInput = {
   from?: string | null;
   tab?: string | null;
   jobStatus?: string | null;
+  /** 마지막으로 본 active 목록 URL (queue·page·필터 포함). 없으면 `/office/jobs`. */
+  listHref?: string | null;
 };
+
+const OFFICE_JOBS_LIST_PATH = "/office/jobs";
+const OFFICE_JOBS_LIST_HREF_STORAGE_KEY = "blindflow.office.jobsListHref";
+/** 목록 복원 시 다시 열리면 안 되는 1회성/패널 파라미터 */
+const OFFICE_JOBS_LIST_TRANSIENT_PARAMS = [
+  "jobDeleted",
+  "pickupJobId",
+  "pickupRequestId",
+];
+
+/** Active 목록 URL을 기억 — 상세/편집의 Back to list가 같은 queue·목차로 돌아가도록. */
+export function rememberOfficeJobsListHref(search: string): void {
+  const params = new URLSearchParams(search);
+  for (const key of OFFICE_JOBS_LIST_TRANSIENT_PARAMS) params.delete(key);
+  const qs = params.toString();
+  try {
+    window.sessionStorage.setItem(
+      OFFICE_JOBS_LIST_HREF_STORAGE_KEY,
+      qs ? `${OFFICE_JOBS_LIST_PATH}?${qs}` : OFFICE_JOBS_LIST_PATH
+    );
+  } catch {
+    /* storage unavailable — fall back to plain list */
+  }
+}
+
+export function readOfficeJobsListHref(): string | null {
+  try {
+    const href = window.sessionStorage.getItem(OFFICE_JOBS_LIST_HREF_STORAGE_KEY);
+    if (
+      href === OFFICE_JOBS_LIST_PATH ||
+      href?.startsWith(`${OFFICE_JOBS_LIST_PATH}?`)
+    ) {
+      return href;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
 
 function parseOfficeJobNavFrom(
   value: string | null | undefined
@@ -61,12 +102,12 @@ export function resolveOfficeJobBackHref(input: OfficeJobBackInput): string {
   if (isOfficeTerminalJobStatus(input.jobStatus)) {
     return archiveHref(archiveTabFromJobStatus(input.jobStatus));
   }
-  return "/office/jobs";
+  return input.listHref || OFFICE_JOBS_LIST_PATH;
 }
 
 export function resolveOfficeJobBackLabel(input: OfficeJobBackInput): string {
   const href = resolveOfficeJobBackHref(input);
-  if (href.startsWith("/office/jobs/archive")) {
+  if (href.startsWith(`${OFFICE_JOBS_LIST_PATH}/archive`)) {
     return "Back to archive";
   }
   return "Back to list";

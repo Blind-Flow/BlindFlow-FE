@@ -124,6 +124,12 @@ import { findOfficePickupRequestById } from "@/lib/api/findOfficePickupRequest";
 import {
   parseOfficePickupQueuePanelParams,
 } from "@/lib/office/officePickupQueueHref";
+import { rememberOfficeJobsListHref } from "@/lib/office/officeJobBackHref";
+import {
+  applyOfficeJobsListQueryPatch,
+  parseOfficeJobsListQuery,
+  type OfficeJobsListQuery,
+} from "@/lib/office/officeJobsListQuery";
 import { OpenIssueBadge } from "@/components/issues/OpenIssueBadge";
 import { OfficePickupBulkReviewModal } from "@/app/office/pickup-requests/_components/OfficePickupBulkReviewModal";
 import { useOfficeMe } from "@/lib/me/useOfficeMe";
@@ -253,19 +259,20 @@ function OfficeJobsListPageContent() {
   const searchParams = useSearchParams();
   const { openManageCategories } = useOfficeCategoryModal();
   const { canMutatePickupSchedule } = useOfficeMe();
-  const [page, setPage] = useState(0);
-  const [manualSort, setManualSort] = useState<{
-    sortBy: OfficeJobListSortBy;
-    sortDir: SortDir;
-  } | null>(null);
-  const [statusFilter, setStatusFilter] = useState<string>("");
-  const [priorityFilter, setPriorityFilter] = useState<string>("");
-  const [categoryFilter, setCategoryFilter] = useState<string>("");
-  const [listClientFilter, setListClientFilter] = useState<{
-    clientId: number;
-    code: string;
-    name: string;
-  } | null>(null);
+  // page·정렬·필터·검색어는 URL이 source of truth (Back to list 시 복원)
+  const listQuery = useMemo(
+    () => parseOfficeJobsListQuery(searchParams),
+    [searchParams]
+  );
+  const {
+    page,
+    manualSort,
+    statusFilter,
+    priorityFilter,
+    categoryFilter,
+    clientFilter: listClientFilter,
+    keyword: appliedKeyword,
+  } = listQuery;
   const [clientSearchOpen, setClientSearchOpen] = useState(false);
   const [clientSearchQuery, setClientSearchQuery] = useState("");
   const [clientSearchResults, setClientSearchResults] = useState<ClientResponse[]>(
@@ -276,8 +283,10 @@ function OfficeJobsListPageContent() {
   const clientSearchInputRef = useRef<HTMLInputElement>(null);
   const filtersPanelRef = useRef<HTMLDivElement>(null);
   const [filtersPanelOpen, setFiltersPanelOpen] = useState(false);
-  const [keyword, setKeyword] = useState("");
-  const [appliedKeyword, setAppliedKeyword] = useState("");
+  /** 검색 input 초안 — debounce 후 URL `q`로 반영 */
+  const [keyword, setKeyword] = useState(appliedKeyword);
+  /** 마지막으로 이 화면이 URL에 쓴 keyword (자기 반영 vs 외부 URL 변경 구분) */
+  const lastWrittenKeywordRef = useRef(appliedKeyword);
   const [data, setData] = useState<{
     content: JobSummaryResponse[];
     totalPages: number;
@@ -299,6 +308,11 @@ function OfficeJobsListPageContent() {
   const [isBatchApproving, setIsBatchApproving] = useState(false);
   const [isBatchMarkingInvoiced, setIsBatchMarkingInvoiced] = useState(false);
   const [sendTargetJobs, setSendTargetJobs] = useState<JobSummaryResponse[]>([]);
+  const [sendModalError, setSendModalError] = useState<string | null>(null);
+  const [rejectModalError, setRejectModalError] = useState<string | null>(null);
+  const [invoiceUploadModalError, setInvoiceUploadModalError] = useState<
+    string | null
+  >(null);
   const [sendInvoiceByJobId, setSendInvoiceByJobId] = useState<
     Record<number, { documents: JobInvoiceDocumentItem[]; version: number }>
   >({});
@@ -371,6 +385,24 @@ function OfficeJobsListPageContent() {
     router.replace(qs ? `${pathname}?${qs}` : pathname);
   }, [pathname, router, searchParams]);
 
+  const updateListQuery = useCallback(
+    (patch: Partial<OfficeJobsListQuery>) => {
+      // 비동기 콜백에서도 최신 URL 기준으로 병합
+      const next = new URLSearchParams(window.location.search);
+      applyOfficeJobsListQueryPatch(next, patch);
+      if (patch.keyword !== undefined) {
+        lastWrittenKeywordRef.current = patch.keyword;
+      }
+      const qs = next.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [pathname, router]
+  );
+
+  useEffect(() => {
+    rememberOfficeJobsListHref(searchParams.toString());
+  }, [searchParams]);
+
   const queueParam = searchParams.get("queue");
   const activeQueue = parseOfficeJobsQueueKey(queueParam);
   const isPickupQueue = activeQueue === "pickup";
@@ -391,18 +423,18 @@ function OfficeJobsListPageContent() {
     [activeQueue, activeStatusFilter]
   );
 
+  const activeSortField = manualSort?.sortBy ?? null;
+  const activeSortDir = manualSort?.sortDir ?? null;
+
   const listSortParams = useMemo(() => {
-    if (manualSort) {
+    if (activeSortField && activeSortDir) {
       return {
-        sortBy: manualSort.sortBy,
-        sortDir: manualSort.sortDir === "asc" ? "ASC" : "DESC",
+        sortBy: activeSortField,
+        sortDir: activeSortDir === "asc" ? "ASC" : "DESC",
       };
     }
     return { ...OFFICE_JOB_LIST_ACTIVE_DEFAULT_SORT };
-  }, [manualSort]);
-
-  const activeSortField = manualSort?.sortBy ?? null;
-  const activeSortDir = manualSort?.sortDir ?? null;
+  }, [activeSortField, activeSortDir]);
 
   const handoffQueueFilters = useMemo(
     () => ({
@@ -425,13 +457,6 @@ function OfficeJobsListPageContent() {
     next.set("queue", activeQueue);
     router.replace(`${pathname}?${next.toString()}`);
   }, [activeQueue, pathname, queueParam, router, searchParams]);
-
-  useEffect(() => {
-    if (!isAllActiveQueue && statusFilter) {
-      setStatusFilter("");
-      setPage(0);
-    }
-  }, [isAllActiveQueue, statusFilter]);
 
   useEffect(() => {
     setPendingInvoiceMailGroups([]);
@@ -524,19 +549,20 @@ function OfficeJobsListPageContent() {
     }
   }, [filtersPanelOpen]);
 
+  // 브라우저 뒤로가기 등 외부 URL 변경 시 input 초안 동기화
   useEffect(() => {
+    if (appliedKeyword === lastWrittenKeywordRef.current) return;
+    lastWrittenKeywordRef.current = appliedKeyword;
+    setKeyword(appliedKeyword);
+  }, [appliedKeyword]);
+
+  useEffect(() => {
+    if (keyword === appliedKeyword) return;
     const t = window.setTimeout(() => {
-      setAppliedKeyword(keyword);
+      updateListQuery({ keyword, page: 0 });
     }, 320);
     return () => window.clearTimeout(t);
-  }, [keyword]);
-
-  const prevAppliedKeywordRef = useRef(appliedKeyword);
-  useEffect(() => {
-    if (prevAppliedKeywordRef.current === appliedKeyword) return;
-    prevAppliedKeywordRef.current = appliedKeyword;
-    setPage(0);
-  }, [appliedKeyword]);
+  }, [keyword, appliedKeyword, updateListQuery]);
 
   useEffect(() => {
     if (!clientSearchOpen) return;
@@ -565,6 +591,10 @@ function OfficeJobsListPageContent() {
       clientId: listClientFilter?.clientId,
     })
       .then((res) => {
+        // 돌아왔을 때 Job이 queue를 빠져나가 페이지 수가 줄었으면 마지막 페이지로
+        if (page > 0 && page >= res.totalPages) {
+          updateListQuery({ page: Math.max(0, res.totalPages - 1) });
+        }
         setData({
           content: res.content,
           totalPages: res.totalPages,
@@ -589,6 +619,7 @@ function OfficeJobsListPageContent() {
     listClientFilter?.clientId,
     reloadNonce,
     isHandoffQueue,
+    updateListQuery,
   ]);
 
   useEffect(() => {
@@ -990,6 +1021,7 @@ function OfficeJobsListPageContent() {
   const openRejectModal = (job: JobSummaryResponse) => {
     setRejectTargetJob(job);
     setRejectReasonDetail("");
+    setRejectModalError(null);
     setFeedback(null);
   };
 
@@ -1054,6 +1086,7 @@ function OfficeJobsListPageContent() {
       setSendMailVersionOverrideByJobId(overrideMap);
       setSendInvoiceByJobId(byJob);
       setSendTargetJobs(unique);
+      setSendModalError(null);
       setSendRecipientUserId("");
       setSendRecipientOptions([]);
       setSendSubject(buildInvoiceMailSubject(unique.map((j) => invoiceMailOrderNo(j))));
@@ -1111,6 +1144,7 @@ function OfficeJobsListPageContent() {
     if (isSendSubmitting) return;
     const composedClientId = pendingMailComposeClientId;
     setSendTargetJobs([]);
+    setSendModalError(null);
     setSendInvoiceByJobId({});
     setSendMailVersionOverrideByJobId(null);
     setSendRecipientUserId("");
@@ -1137,7 +1171,7 @@ function OfficeJobsListPageContent() {
     const reasonDetail = rejectReasonDetail.trim();
     if (!target || !reasonDetail || isRejectSubmitting) return;
     setIsRejectSubmitting(true);
-    setFeedback(null);
+    setRejectModalError(null);
     try {
       const version = await resolveVersion(target);
       await rejectJobReview(target.jobId, {
@@ -1154,10 +1188,9 @@ function OfficeJobsListPageContent() {
       setSelectedJobIds((prev) => prev.filter((id) => id !== target.jobId));
       triggerReload();
     } catch (err) {
-      setFeedback({
-        tone: "error",
-        message: err instanceof Error ? err.message : "Failed to reject review.",
-      });
+      setRejectModalError(
+        err instanceof Error ? err.message : "Failed to reject review."
+      );
       triggerReload();
     } finally {
       setIsRejectSubmitting(false);
@@ -1214,6 +1247,7 @@ function OfficeJobsListPageContent() {
     setInvoiceUploadModalJob(job);
     setInvoiceUploadDocuments([]);
     setInvoiceUploadVersion(null);
+    setInvoiceUploadModalError(null);
     setFeedback(null);
   };
 
@@ -1238,12 +1272,12 @@ function OfficeJobsListPageContent() {
     const fileRows = Array.from(files);
     const validationError = validateInvoiceUploadFiles(fileRows);
     if (validationError) {
-      setFeedback({ tone: "error", message: validationError });
+      setInvoiceUploadModalError(validationError);
       return;
     }
     const jobId = invoiceUploadModalJob.jobId;
     setInvoiceUploadUploading(true);
-    setFeedback(null);
+    setInvoiceUploadModalError(null);
     try {
       const version = await ensureInvoiceUploadVersion();
       const result = await uploadJobInvoiceDocuments(jobId, fileRows, version);
@@ -1265,16 +1299,13 @@ function OfficeJobsListPageContent() {
         setInvoiceUploadVersion(p.version);
       });
       if (synced) {
-        setFeedback({
-          tone: "error",
-          message: JOB409_INVOICE_DOCUMENTS_SYNC_MESSAGE,
-        });
+        setInvoiceUploadModalError(JOB409_INVOICE_DOCUMENTS_SYNC_MESSAGE);
       } else {
-        setFeedback({
-          tone: "error",
-          message:
-            err instanceof Error ? err.message : "Failed to upload invoice documents.",
-        });
+        setInvoiceUploadModalError(
+          err instanceof Error
+            ? err.message
+            : "Failed to upload invoice documents."
+        );
       }
       triggerReload();
     } finally {
@@ -1287,7 +1318,7 @@ function OfficeJobsListPageContent() {
     if (!invoiceUploadModalJob || invoiceUploadDeletingId != null) return;
     const jobId = invoiceUploadModalJob.jobId;
     setInvoiceUploadDeletingId(invoiceDocumentId);
-    setFeedback(null);
+    setInvoiceUploadModalError(null);
     try {
       const version = await ensureInvoiceUploadVersion();
       const result = await deleteJobInvoiceDocument(jobId, invoiceDocumentId, {
@@ -1311,16 +1342,13 @@ function OfficeJobsListPageContent() {
         setInvoiceUploadVersion(p.version);
       });
       if (synced) {
-        setFeedback({
-          tone: "error",
-          message: JOB409_INVOICE_DOCUMENTS_SYNC_MESSAGE,
-        });
+        setInvoiceUploadModalError(JOB409_INVOICE_DOCUMENTS_SYNC_MESSAGE);
       } else {
-        setFeedback({
-          tone: "error",
-          message:
-            err instanceof Error ? err.message : "Failed to delete invoice document.",
-        });
+        setInvoiceUploadModalError(
+          err instanceof Error
+            ? err.message
+            : "Failed to delete invoice document."
+        );
       }
       triggerReload();
     } finally {
@@ -1339,16 +1367,15 @@ function OfficeJobsListPageContent() {
         (d) => d.invoiceDocumentId
       );
       if (ids.length === 0) {
-        setFeedback({
-          tone: "error",
-          message: `${INVOICE_MAIL_NO_DOCUMENTS_MESSAGE} (${invoiceMailOrderNo(job)})`,
-        });
+        setSendModalError(
+          `${INVOICE_MAIL_NO_DOCUMENTS_MESSAGE} (${invoiceMailOrderNo(job)})`
+        );
         return;
       }
     }
     const subjectErr = validateInvoiceMailSubject(sendSubject);
     if (subjectErr) {
-      setFeedback({ tone: "error", message: subjectErr });
+      setSendModalError(subjectErr);
       return;
     }
     const bodyErr = validateInvoiceMailBodyHtml(
@@ -1356,16 +1383,16 @@ function OfficeJobsListPageContent() {
       sendTargetJobs.map((j) => invoiceMailOrderNo(j))
     );
     if (bodyErr) {
-      setFeedback({ tone: "error", message: bodyErr });
+      setSendModalError(bodyErr);
       return;
     }
     if (!Number.isInteger(recipientUserId) || recipientUserId <= 0) {
-      setFeedback({ tone: "error", message: "Select one recipient user." });
+      setSendModalError("Select one recipient user.");
       return;
     }
 
     setIsSendSubmitting(true);
-    setFeedback(null);
+    setSendModalError(null);
     try {
       const buildSendMailItems = async (): Promise<JobInvoiceSendMailItem[]> =>
         Promise.all(
@@ -1462,10 +1489,7 @@ function OfficeJobsListPageContent() {
         }
       }
       if (synced) {
-        setFeedback({
-          tone: "error",
-          message: JOB409_INVOICE_DOCUMENTS_SYNC_MESSAGE,
-        });
+        setSendModalError(JOB409_INVOICE_DOCUMENTS_SYNC_MESSAGE);
       } else {
         const message =
           err instanceof OfficeApiError
@@ -1473,7 +1497,7 @@ function OfficeJobsListPageContent() {
             : err instanceof Error
               ? err.message
               : "Failed to send invoice email.";
-        setFeedback({ tone: "error", message });
+        setSendModalError(message);
         triggerReload();
       }
     } finally {
@@ -1503,26 +1527,25 @@ function OfficeJobsListPageContent() {
       next.delete("pickupJobId");
       next.delete("pickupRequestId");
     }
+    // Status 필터는 All 탭 전용 — 탭 전환 시 해제, 페이지는 처음으로
+    applyOfficeJobsListQueryPatch(next, { page: 0, statusFilter: "" });
     setPickupPanelJob(null);
     setPickupPanelInitialRequestId(null);
     router.push(`${pathname}?${next.toString()}`);
-    setPage(0);
   };
 
   const handleSort = (field: OfficeJobListSortBy) => {
-    setManualSort((prev) => {
-      if (prev?.sortBy === field) {
-        return {
-          sortBy: field,
-          sortDir: prev.sortDir === "asc" ? "desc" : "asc",
-        };
-      }
-      return {
-        sortBy: field,
-        sortDir: field === "priority" ? "asc" : "desc",
-      };
-    });
-    setPage(0);
+    const nextSort: { sortBy: OfficeJobListSortBy; sortDir: SortDir } =
+      manualSort?.sortBy === field
+        ? {
+            sortBy: field,
+            sortDir: manualSort.sortDir === "asc" ? "desc" : "asc",
+          }
+        : {
+            sortBy: field,
+            sortDir: field === "priority" ? "asc" : "desc",
+          };
+    updateListQuery({ manualSort: nextSort, page: 0 });
   };
 
   const activePanelFilterCount = useMemo(() => {
@@ -1550,8 +1573,7 @@ function OfficeJobsListPageContent() {
         key: "priority",
         label: `Priority: ${label}`,
         onRemove: () => {
-          setPriorityFilter("");
-          setPage(0);
+          updateListQuery({ priorityFilter: "", page: 0 });
         },
       });
     }
@@ -1563,8 +1585,7 @@ function OfficeJobsListPageContent() {
           statusKey ? OFFICE_JOB_STATUS_LABEL[statusKey] : statusFilter
         }`,
         onRemove: () => {
-          setStatusFilter("");
-          setPage(0);
+          updateListQuery({ statusFilter: "", page: 0 });
         },
       });
     }
@@ -1573,10 +1594,9 @@ function OfficeJobsListPageContent() {
         key: "client",
         label: `Client: ${listClientFilter.code} — ${listClientFilter.name}`,
         onRemove: () => {
-          setListClientFilter(null);
+          updateListQuery({ clientFilter: null, page: 0 });
           setClientSearchQuery("");
           setClientSearchOpen(false);
-          setPage(0);
         },
       });
     }
@@ -1588,8 +1608,7 @@ function OfficeJobsListPageContent() {
         key: "category",
         label: `Category: ${categoryName}`,
         onRemove: () => {
-          setCategoryFilter("");
-          setPage(0);
+          updateListQuery({ categoryFilter: "", page: 0 });
         },
       });
     }
@@ -1600,8 +1619,7 @@ function OfficeJobsListPageContent() {
         label: `Keyword: "${trimmedKeyword}"`,
         onRemove: () => {
           setKeyword("");
-          setAppliedKeyword("");
-          setPage(0);
+          updateListQuery({ keyword: "", page: 0 });
         },
       });
     }
@@ -1614,23 +1632,25 @@ function OfficeJobsListPageContent() {
     categoryFilter,
     categoryOptions,
     appliedKeyword,
+    updateListQuery,
   ]);
 
   const clearAllListFilters = () => {
-    setPriorityFilter("");
-    setStatusFilter("");
-    setListClientFilter(null);
-    setCategoryFilter("");
     setKeyword("");
-    setAppliedKeyword("");
+    updateListQuery({
+      priorityFilter: "",
+      statusFilter: "",
+      clientFilter: null,
+      categoryFilter: "",
+      keyword: "",
+      page: 0,
+    });
     setClientSearchQuery("");
     setClientSearchOpen(false);
-    setPage(0);
   };
 
   const applyKeywordImmediately = () => {
-    setAppliedKeyword(keyword);
-    setPage(0);
+    updateListQuery({ keyword, page: 0 });
   };
 
   const handleJobRowClick = (
@@ -1828,8 +1848,10 @@ function OfficeJobsListPageContent() {
                             id="filter-priority"
                             value={priorityFilter}
                             onChange={(e) => {
-                              setPriorityFilter(e.target.value);
-                              setPage(0);
+                              updateListQuery({
+                                priorityFilter: e.target.value,
+                                page: 0,
+                              });
                             }}
                             className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
                           >
@@ -1853,8 +1875,10 @@ function OfficeJobsListPageContent() {
                               id="filter-status"
                               value={statusFilter}
                               onChange={(e) => {
-                                setStatusFilter(e.target.value);
-                                setPage(0);
+                                updateListQuery({
+                                  statusFilter: e.target.value,
+                                  page: 0,
+                                });
                               }}
                               className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
                             >
@@ -1894,10 +1918,12 @@ function OfficeJobsListPageContent() {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setListClientFilter(null);
+                                    updateListQuery({
+                                      clientFilter: null,
+                                      page: 0,
+                                    });
                                     setClientSearchQuery("");
                                     setClientSearchOpen(false);
-                                    setPage(0);
                                   }}
                                   className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
                                   aria-label="Clear client filter"
@@ -1959,14 +1985,16 @@ function OfficeJobsListPageContent() {
                                           role="option"
                                           onMouseDown={(e) => e.preventDefault()}
                                           onClick={() => {
-                                            setListClientFilter({
-                                              clientId: c.clientId,
-                                              code: c.code,
-                                              name: c.name,
+                                            updateListQuery({
+                                              clientFilter: {
+                                                clientId: c.clientId,
+                                                code: c.code,
+                                                name: c.name,
+                                              },
+                                              page: 0,
                                             });
                                             setClientSearchQuery("");
                                             setClientSearchOpen(false);
-                                            setPage(0);
                                           }}
                                           className="flex w-full px-3 py-2 text-left text-sm hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
                                         >
@@ -2001,21 +2029,23 @@ function OfficeJobsListPageContent() {
                                 openManageCategories((list) => {
                                   const active = activeCategoriesSorted(list);
                                   setCategoryOptions(active);
-                                  setCategoryFilter((prev) => {
-                                    if (
-                                      prev &&
-                                      !active.some((c) => c.code === prev)
-                                    ) {
-                                      setPage(0);
-                                      return "";
-                                    }
-                                    return prev;
-                                  });
+                                  // 콜백 시점의 최신 URL 기준 (클로저의 categoryFilter는 stale 가능)
+                                  const current = parseOfficeJobsListQuery(
+                                    new URLSearchParams(window.location.search)
+                                  ).categoryFilter;
+                                  if (
+                                    current &&
+                                    !active.some((c) => c.code === current)
+                                  ) {
+                                    updateListQuery({
+                                      categoryFilter: "",
+                                      page: 0,
+                                    });
+                                  }
                                 });
                                 return;
                               }
-                              setCategoryFilter(v);
-                              setPage(0);
+                              updateListQuery({ categoryFilter: v, page: 0 });
                             }}
                             className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
                           >
@@ -2483,7 +2513,9 @@ function OfficeJobsListPageContent() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  onClick={() =>
+                    updateListQuery({ page: Math.max(0, page - 1) })
+                  }
                   disabled={data?.first}
                   className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-50"
                   aria-label="Previous page"
@@ -2496,7 +2528,11 @@ function OfficeJobsListPageContent() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                  onClick={() =>
+                    updateListQuery({
+                      page: Math.min(totalPages - 1, page + 1),
+                    })
+                  }
                   disabled={data?.last}
                   className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-50"
                   aria-label="Next page"
@@ -2602,6 +2638,11 @@ function OfficeJobsListPageContent() {
                 </ul>
               )}
             </div>
+            {invoiceUploadModalError ? (
+              <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+                {invoiceUploadModalError}
+              </div>
+            ) : null}
             <div className="mt-4 flex justify-end">
               <button
                 type="button"
@@ -2638,6 +2679,11 @@ function OfficeJobsListPageContent() {
             <p className="mt-1 text-right text-xs text-slate-500">
               {rejectReasonDetail.length}/2000
             </p>
+            {rejectModalError ? (
+              <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+                {rejectModalError}
+              </div>
+            ) : null}
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
@@ -2832,6 +2878,13 @@ function OfficeJobsListPageContent() {
               </div>
             </div>
 
+            {sendModalError ? (
+              <div className="shrink-0 border-t border-slate-100 px-5 pt-3">
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+                  {sendModalError}
+                </div>
+              </div>
+            ) : null}
             <div className="flex shrink-0 justify-end gap-2 border-t border-slate-100 px-5 py-4">
               <button
                 type="button"

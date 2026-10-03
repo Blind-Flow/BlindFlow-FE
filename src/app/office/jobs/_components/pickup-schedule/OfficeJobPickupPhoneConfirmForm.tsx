@@ -9,6 +9,7 @@ import {
 } from "@/lib/office/officePickupScheduleRequestErrorMessage";
 import { CLIENT_PICKUP_REQUEST_NOTE_MAX_LENGTH } from "@/constants/clientPickupRequest";
 import { timeInputToHhmmss } from "@/app/office/pickup-requests/_components/pickupScheduleOfficeFormUtils";
+import { todayPickupScheduleDateInput } from "@/lib/pickup/pickupScheduleConstraints";
 
 export type OfficeJobPickupPhoneConfirmFormProps = {
   jobId: number;
@@ -39,7 +40,7 @@ export function OfficeJobPickupPhoneConfirmForm({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setConfirmedDate("");
+    setConfirmedDate(todayPickupScheduleDateInput());
     setTimeStart("");
     setTimeEnd("");
     setOfficeComment("");

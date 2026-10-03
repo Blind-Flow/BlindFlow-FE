@@ -129,6 +129,7 @@ import {
 } from "@/constants/jobSectionStepOffice";
 import { useWorkstationOptions } from "@/hooks/useWorkstationOptions";
 import { useFabricCuttingSections } from "@/hooks/useFabricCuttingSections";
+import { useOfficeJobsListHref } from "@/hooks/useOfficeJobsListHref";
 import { prepareSectionItemsForSubmit } from "@/lib/cuttingPlan/normalizeItemDataForCutting";
 import { useGridRangeSelection } from "@/hooks/useGridRangeSelection";
 import { getOfficeCuttingPlan } from "@/lib/api/cuttingPlan";
@@ -242,6 +243,7 @@ export default function JobEditPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const navContext = parseOfficeJobNavContext(searchParams);
+  const jobsListHref = useOfficeJobsListHref();
   const jobId =
     typeof params.jobId === "string" ? parseInt(params.jobId, 10) : NaN;
 
@@ -1642,6 +1644,7 @@ export default function JobEditPage() {
             from: navContext.from,
             tab: navContext.tab,
             jobStatus: job.status,
+            listHref: jobsListHref,
           })
         )
       );
@@ -1888,11 +1891,13 @@ export default function JobEditPage() {
     from: navContext.from,
     tab: navContext.tab,
     jobStatus: job?.status,
+    listHref: jobsListHref,
   });
   const listBackLabel = resolveOfficeJobBackLabel({
     from: navContext.from,
     tab: navContext.tab,
     jobStatus: job?.status,
+    listHref: jobsListHref,
   });
 
   if (loading) {

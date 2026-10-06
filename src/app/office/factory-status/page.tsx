@@ -16,21 +16,36 @@ import {
 import { isOfficeForbiddenError } from "@/lib/api/office";
 import { OfficeEquipmentForbiddenNotice } from "@/app/office/_components/OfficeEquipmentForbiddenNotice";
 import { FactoryStatusUploadConfirmModal } from "./_components/FactoryStatusUploadConfirmModal";
-import type { FactoryJobStatus, FactoryStatusSyncResultResponse } from "@/types/factoryStatus";
+import type {
+  FactoryJobStatus,
+  FactoryStatusSyncResultResponse,
+} from "@/types/factoryStatus";
 
 const STATUS_LABELS: Record<FactoryJobStatus, string> = {
   READY: "Ready (pickup)",
   IN_PROGRESS: "In progress",
   HOLD_CANCELLED: "Hold / Cancelled",
   UNKNOWN: "Unknown",
+  PICKED_UP: "Picked up",
 };
 
+// WIP 시트 상태 4개 + Picked up 시트 (#351)
 const STATUS_ORDER: FactoryJobStatus[] = [
   "READY",
   "IN_PROGRESS",
   "HOLD_CANCELLED",
   "UNKNOWN",
+  "PICKED_UP",
 ];
+
+/** 상태별 건수 — PICKED_UP은 Picked up 시트 요약, 나머지는 WIP 시트 요약에서 읽는다. */
+function statusCount(
+  result: FactoryStatusSyncResultResponse,
+  status: FactoryJobStatus,
+): number {
+  const summary = status === "PICKED_UP" ? result.pickedUp : result.wip;
+  return summary.byStatus[status] ?? 0;
+}
 
 export default function FactoryStatusPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -129,9 +144,10 @@ export default function FactoryStatusPage() {
           Factory Status
         </h1>
         <p className="mt-1 text-sm text-slate-500">
-          Upload the Factory work status excel (WIP sheet) so clients can
-          check whether their job is ready for pickup. The file itself is
-          never stored — it is parsed and discarded immediately.
+          Upload the Factory work status excel (WIP and Picked up sheets) so
+          clients can check whether their job is ready for pickup and see
+          jobs already picked up. The file itself is never stored — it is
+          parsed and discarded immediately.
         </p>
       </div>
 
@@ -162,8 +178,10 @@ export default function FactoryStatusPage() {
             />
             <div>
               <p className="font-medium text-emerald-900">
-                {result.totalParsed} job{result.totalParsed === 1 ? "" : "s"}{" "}
-                reflected
+                WIP {result.wip.totalParsed} job
+                {result.wip.totalParsed === 1 ? "" : "s"} · Picked up{" "}
+                {result.pickedUp.totalParsed} job
+                {result.pickedUp.totalParsed === 1 ? "" : "s"} reflected
               </p>
               <p className="mt-1 text-xs text-emerald-700">
                 Last synced at{" "}
@@ -176,7 +194,7 @@ export default function FactoryStatusPage() {
             </div>
           </div>
 
-          <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
             {STATUS_ORDER.map((status) => (
               <div
                 key={status}
@@ -186,24 +204,41 @@ export default function FactoryStatusPage() {
                   {STATUS_LABELS[status]}
                 </dt>
                 <dd className="mt-0.5 text-lg font-semibold text-slate-900">
-                  {result.byStatus[status] ?? 0}
+                  {statusCount(result, status)}
                 </dd>
               </div>
             ))}
           </dl>
 
-          {result.unknownRows.length > 0 && (
+          {result.wip.unknownRows.length > 0 && (
             <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
               <p className="font-medium">
-                {result.unknownRows.length} row
-                {result.unknownRows.length === 1 ? "" : "s"} could not be
+                {result.wip.unknownRows.length} WIP row
+                {result.wip.unknownRows.length === 1 ? "" : "s"} could not be
                 classified — please check these excel row numbers:
               </p>
               <p className="mt-1 font-mono text-xs">
-                {result.unknownRows.join(", ")}
+                {result.wip.unknownRows.join(", ")}
               </p>
             </div>
           )}
+
+          {/* skippedRows는 업로드 직후 응답에만 있고, 페이지 진입 시 GET 요약에서는 null (#351) */}
+          {result.wip.skippedRows && result.wip.skippedRows.length > 0 && (
+            <SkippedRowsNotice
+              tone="neutral"
+              rows={result.wip.skippedRows}
+              description="in WIP were skipped (memo / cash rows, or missing DETAILS)"
+            />
+          )}
+          {result.pickedUp.skippedRows &&
+            result.pickedUp.skippedRows.length > 0 && (
+              <SkippedRowsNotice
+                tone="warning"
+                rows={result.pickedUp.skippedRows}
+                description="in Picked up were skipped (missing DATE, DETAILS or pickup date) — please check these excel row numbers"
+              />
+            )}
         </div>
       )}
 
@@ -254,9 +289,38 @@ export default function FactoryStatusPage() {
           </button>
         </div>
         <p className="mt-2 text-xs text-slate-400">
-          WIP sheet only. Header must be DATE / JOB# / # / DETAILS.
+          Both WIP and Picked up sheets are required. Header must be DATE /
+          JOB# / # / DETAILS, and the Picked up sheet needs PICKED UP &gt; DATE
+          in column T.
         </p>
       </div>
+    </div>
+  );
+}
+
+function SkippedRowsNotice({
+  tone,
+  rows,
+  description,
+}: {
+  tone: "neutral" | "warning";
+  rows: number[];
+  description: string;
+}) {
+  const title = `${rows.length} row${rows.length === 1 ? "" : "s"} ${description}`;
+  if (tone === "neutral") {
+    // WIP 스킵은 매번 나오는 메모/현금 행이라 기본은 접어둔다
+    return (
+      <details className="mt-4 rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700">
+        <summary className="cursor-pointer font-medium">{title}</summary>
+        <p className="mt-1 font-mono text-xs">{rows.join(", ")}</p>
+      </details>
+    );
+  }
+  return (
+    <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+      <p className="font-medium">{title}:</p>
+      <p className="mt-1 font-mono text-xs">{rows.join(", ")}</p>
     </div>
   );
 }

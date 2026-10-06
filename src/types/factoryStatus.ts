@@ -6,28 +6,46 @@ export type FactoryJobStatus =
   | 'READY'
   | 'IN_PROGRESS'
   | 'HOLD_CANCELLED'
-  | 'UNKNOWN';
+  | 'UNKNOWN'
+  | 'PICKED_UP'; // Picked up 시트 행 전용 — 색 판정 없이 고정 (#351)
+
+// 엑셀의 어느 시트에서 온 행인지 (#351)
+export type FactoryStatusSheet = 'WIP' | 'PICKED_UP';
+
+// 시트 하나의 업로드 반영 결과
+export interface FactoryStatusSheetSummary {
+  totalParsed: number;
+  // 그 시트에서 나올 수 있는 상태만 담김 (WIP: 색 판정 상태 4개, Picked up: PICKED_UP)
+  byStatus: Partial<Record<FactoryJobStatus, number>>;
+  unknownRows: number[]; // WIP만 해당, Picked up은 항상 빈 배열
+  // JOB#는 있지만 스킵 규칙에 걸려 빠진 엑셀 행 번호. 업로드 응답에만 있고 GET 요약에서는 null
+  skippedRows: number[] | null;
+}
 
 // POST /office/factory-status/excel, GET /office/factory-status
 export interface FactoryStatusSyncResultResponse {
-  totalParsed: number;
-  byStatus: Record<FactoryJobStatus, number>;
-  unknownRows: number[];
+  wip: FactoryStatusSheetSummary;
+  pickedUp: FactoryStatusSheetSummary;
   uploadedAt: string | null; // ISO datetime, null이면 업로드 이력 없음
 }
 
 // GET /client/factory-status
 export interface FactoryStatusItemResponse {
+  id: number; // 스냅샷 내 유일한 행 식별자 (Order No + Job# 중복 행이 있고, 두 시트의 엑셀 행 번호도 겹침)
   orderNo: string;
   jobNo: string | null;
   details: string;
   status: FactoryJobStatus;
   orderDate: string | null; // ISO date (yyyy-MM-dd)
-  excelRowNumber: number; // 스냅샷 내 유일한 행 식별자 (Order No + Job# 중복 행이 실제로 존재)
+  sheet: FactoryStatusSheet;
+  pickedUpDate: string | null; // ISO date (yyyy-MM-dd), Picked up 행만 있음
+  excelRowNumber: number;
 }
 
 // GET /client/factory-status
 export interface ClientFactoryStatusResponse {
-  syncedAt: string | null; // ISO datetime, null이면 업로드 이력 없음
+  syncedAt: string | null; // ISO datetime, null이면 업로드 이력 없음 (전체 기준 — 이 Client 행이 0개여도 채워짐)
+  pickedUpFrom: string | null; // ISO date, Picked up 시트 전체(Client 구분 없음)의 가장 이른 픽업일
+  pickedUpTo: string | null; // ISO date, 가장 늦은 픽업일
   items: FactoryStatusItemResponse[];
 }

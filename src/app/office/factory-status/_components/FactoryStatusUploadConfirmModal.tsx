@@ -30,8 +30,8 @@ export function FactoryStatusUploadConfirmModal({
           <span className="font-medium text-slate-900">
             &ldquo;{fileName}&rdquo;
           </span>{" "}
-          will replace all existing Factory Status data. This cannot be
-          undone.
+          will replace all existing Factory Status data (both WIP and Picked
+          up sheets). This cannot be undone.
         </p>
 
         <div className="mt-6 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">

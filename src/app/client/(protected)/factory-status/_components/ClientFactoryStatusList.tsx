@@ -15,6 +15,7 @@ const STATUS_LABEL: Record<FactoryJobStatus, string> = {
   IN_PROGRESS: "In progress",
   HOLD_CANCELLED: "Hold / Cancelled",
   UNKNOWN: "Checking",
+  PICKED_UP: "Picked up",
 };
 
 const STATUS_BADGE_CLASS: Record<FactoryJobStatus, string> = {
@@ -22,11 +23,14 @@ const STATUS_BADGE_CLASS: Record<FactoryJobStatus, string> = {
   IN_PROGRESS: "bg-slate-100 text-slate-700",
   HOLD_CANCELLED: "bg-red-100 text-red-800",
   UNKNOWN: "bg-amber-100 text-amber-800",
+  PICKED_UP: "bg-sky-100 text-sky-800",
 };
 
+// 필터 칩 순서: All → Ready for pickup → In progress → Picked up → Checking (#351)
 const STATUS_ORDER: FactoryJobStatus[] = [
   "READY",
   "IN_PROGRESS",
+  "PICKED_UP",
   "HOLD_CANCELLED",
   "UNKNOWN",
 ];
@@ -43,9 +47,19 @@ type StatusFilter = "ALL" | FactoryJobStatus;
 
 const PAGE_SIZE = 12;
 
+/** "2026-08-03" → "3 Aug 2026". 타임존 영향 없게 로컬 날짜로 만든다. */
+function formatIsoDate(isoDate: string): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-AU", {
+    dateStyle: "medium",
+  });
+}
+
 export function ClientFactoryStatusList() {
   const [items, setItems] = useState<FactoryStatusItemResponse[]>([]);
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
+  const [pickedUpFrom, setPickedUpFrom] = useState<string | null>(null);
+  const [pickedUpTo, setPickedUpTo] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
@@ -65,6 +79,8 @@ export function ClientFactoryStatusList() {
         if (cancelled) return;
         setItems(data?.items ?? []);
         setSyncedAt(data?.syncedAt ?? null);
+        setPickedUpFrom(data?.pickedUpFrom ?? null);
+        setPickedUpTo(data?.pickedUpTo ?? null);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -96,6 +112,7 @@ export function ClientFactoryStatusList() {
       IN_PROGRESS: 0,
       HOLD_CANCELLED: 0,
       UNKNOWN: 0,
+      PICKED_UP: 0,
     };
     for (const item of visibleItems) {
       counts[item.status] += 1;
@@ -204,6 +221,14 @@ export function ClientFactoryStatusList() {
               />
             ))}
           </div>
+
+          {/* 보관 기간은 엑셀 운영에 맡기므로 실제로 남아 있는 범위를 알려준다 (시트 전체 기준, #351) */}
+          {statusFilter === "PICKED_UP" && pickedUpFrom && pickedUpTo ? (
+            <p className="-mt-2 mb-3 text-xs text-slate-500">
+              Showing all picked-up jobs in our records:{" "}
+              {formatIsoDate(pickedUpFrom)} – {formatIsoDate(pickedUpTo)}
+            </p>
+          ) : null}
         </>
       )}
 
@@ -231,7 +256,8 @@ export function ClientFactoryStatusList() {
           <ul className="space-y-2">
             {pageItems.map((item) => (
               <li
-                key={item.excelRowNumber}
+                // Order No + Job# 중복 행(#328)이 있고 두 시트의 엑셀 행 번호도 겹쳐서(#351) id를 key로 쓴다
+                key={item.id}
                 className="rounded-xl bg-white px-3 py-2.5 shadow-sm ring-1 ring-slate-100"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -255,9 +281,11 @@ export function ClientFactoryStatusList() {
                 <p className="mt-1.5 line-clamp-2 text-xs text-slate-500">
                   {item.details}
                 </p>
-                {item.orderDate ? (
+                {item.orderDate || item.pickedUpDate ? (
                   <p className="mt-0.5 text-xs text-slate-400">
-                    Ordered {item.orderDate}
+                    {item.orderDate ? `Ordered ${item.orderDate}` : null}
+                    {item.orderDate && item.pickedUpDate ? " · " : null}
+                    {item.pickedUpDate ? `Picked up ${item.pickedUpDate}` : null}
                   </p>
                 ) : null}
               </li>

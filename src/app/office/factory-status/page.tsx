@@ -15,6 +15,7 @@ import {
 } from "@/lib/api/officeFactoryStatus";
 import { isOfficeForbiddenError } from "@/lib/api/office";
 import { OfficeEquipmentForbiddenNotice } from "@/app/office/_components/OfficeEquipmentForbiddenNotice";
+import { FactoryStatusParsingRulesPopover } from "./_components/FactoryStatusParsingRulesPopover";
 import { FactoryStatusUploadConfirmModal } from "./_components/FactoryStatusUploadConfirmModal";
 import type {
   FactoryJobStatus,
@@ -243,9 +244,12 @@ export default function FactoryStatusPage() {
       )}
 
       <div className="rounded-xl border border-slate-300 bg-white p-4 shadow-sm">
-        <h2 className="text-sm font-semibold text-slate-900">
-          Update factory status
-        </h2>
+        <div className="flex items-center gap-1.5">
+          <h2 className="text-sm font-semibold text-slate-900">
+            Update factory status
+          </h2>
+          <FactoryStatusParsingRulesPopover />
+        </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50">
             <FileSpreadsheet className="h-4 w-4 text-slate-400" aria-hidden />
@@ -288,11 +292,6 @@ export default function FactoryStatusPage() {
             Upload
           </button>
         </div>
-        <p className="mt-2 text-xs text-slate-400">
-          Both WIP and Picked up sheets are required. Header must be DATE /
-          JOB# / # / DETAILS, and the Picked up sheet needs PICKED UP &gt; DATE
-          in column T.
-        </p>
       </div>
     </div>
   );
@@ -308,19 +307,17 @@ function SkippedRowsNotice({
   description: string;
 }) {
   const title = `${rows.length} row${rows.length === 1 ? "" : "s"} ${description}`;
-  if (tone === "neutral") {
-    // WIP 스킵은 매번 나오는 메모/현금 행이라 기본은 접어둔다
-    return (
-      <details className="mt-4 rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700">
-        <summary className="cursor-pointer font-medium">{title}</summary>
-        <p className="mt-1 font-mono text-xs">{rows.join(", ")}</p>
-      </details>
-    );
-  }
+  // 두 시트 모두 접어두고, 색으로만 구분한다:
+  // WIP 스킵은 매번 나오는 메모/현금 행(정상 제외) → 회색,
+  // Picked up 스킵은 픽업일 누락 등 실제 job이 Client 화면에서 빠진 것(확인 필요) → 노랑
+  const toneClass =
+    tone === "neutral"
+      ? "border-slate-200 bg-white text-slate-700"
+      : "border-amber-200 bg-amber-50 text-amber-900";
   return (
-    <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-      <p className="font-medium">{title}:</p>
+    <details className={`mt-4 rounded-lg border p-3 text-sm ${toneClass}`}>
+      <summary className="cursor-pointer font-medium">{title}</summary>
       <p className="mt-1 font-mono text-xs">{rows.join(", ")}</p>
-    </div>
+    </details>
   );
 }

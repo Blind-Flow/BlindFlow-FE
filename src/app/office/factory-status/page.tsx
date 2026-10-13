@@ -16,36 +16,14 @@ import {
 import { isOfficeForbiddenError } from "@/lib/api/office";
 import { OfficeEquipmentForbiddenNotice } from "@/app/office/_components/OfficeEquipmentForbiddenNotice";
 import { FactoryStatusParsingRulesPopover } from "./_components/FactoryStatusParsingRulesPopover";
+import { FactoryStatusSummaryPopover } from "./_components/FactoryStatusSummaryPopover";
 import { FactoryStatusUploadConfirmModal } from "./_components/FactoryStatusUploadConfirmModal";
-import type {
-  FactoryJobStatus,
-  FactoryStatusSyncResultResponse,
-} from "@/types/factoryStatus";
+import { OfficeFactoryStatusItemsTable } from "./_components/OfficeFactoryStatusItemsTable";
+import type { FactoryStatusSyncResultResponse } from "@/types/factoryStatus";
 
-const STATUS_LABELS: Record<FactoryJobStatus, string> = {
-  READY: "Ready (pickup)",
-  IN_PROGRESS: "In progress",
-  HOLD_CANCELLED: "Hold / Cancelled",
-  UNKNOWN: "Unknown",
-  PICKED_UP: "Picked up",
-};
-
-// WIP 시트 상태 4개 + Picked up 시트 (#351)
-const STATUS_ORDER: FactoryJobStatus[] = [
-  "READY",
-  "IN_PROGRESS",
-  "HOLD_CANCELLED",
-  "UNKNOWN",
-  "PICKED_UP",
-];
-
-/** 상태별 건수 — PICKED_UP은 Picked up 시트 요약, 나머지는 WIP 시트 요약에서 읽는다. */
-function statusCount(
-  result: FactoryStatusSyncResultResponse,
-  status: FactoryJobStatus,
-): number {
-  const summary = status === "PICKED_UP" ? result.pickedUp : result.wip;
-  return summary.byStatus[status] ?? 0;
+/** OS에서 끌어온 파일인지 — 페이지 안 텍스트·요소 드래그는 건드리지 않는다. */
+function isFileDrag(e: { dataTransfer: DataTransfer | null }): boolean {
+  return Array.from(e.dataTransfer?.types ?? []).includes("Files");
 }
 
 export default function FactoryStatusPage() {
@@ -59,6 +37,11 @@ export default function FactoryStatusPage() {
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
+  // 업로드가 성공하면 올려서 아래 목록을 다시 조회하게 한다 (#356)
+  const [itemsReloadKey, setItemsReloadKey] = useState(0);
+  // 업로드 박스 위로 파일을 끌고 왔는지. 자식 요소를 지날 때도 enter/leave가 나서 깊이로 센다.
+  const [dragging, setDragging] = useState(false);
+  const dragDepthRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -101,6 +84,74 @@ export default function FactoryStatusPage() {
     [],
   );
 
+  // 박스 밖에 떨어뜨린 파일을 브라우저가 열어버리지 않게 이 페이지에서만 막는다
+  useEffect(() => {
+    const preventFileOpen = (e: DragEvent) => {
+      if (isFileDrag(e)) e.preventDefault();
+    };
+    window.addEventListener("dragover", preventFileOpen);
+    window.addEventListener("drop", preventFileOpen);
+    return () => {
+      window.removeEventListener("dragover", preventFileOpen);
+      window.removeEventListener("drop", preventFileOpen);
+    };
+  }, []);
+
+  const handleDragEnter = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      if (!isFileDrag(e) || submitting) return;
+      e.preventDefault();
+      dragDepthRef.current += 1;
+      setDragging(true);
+    },
+    [submitting],
+  );
+
+  const handleDragOver = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = submitting ? "none" : "copy";
+    },
+    [submitting],
+  );
+
+  const handleDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (!isFileDrag(e)) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragging(false);
+  }, []);
+
+  // 놓으면 파일 "선택"만 한다 — 업로드는 기존처럼 Upload 버튼 → 확인 모달 (스냅샷 전체 교체라 실수 방지)
+  const handleDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      dragDepthRef.current = 0;
+      setDragging(false);
+      if (submitting) return;
+
+      // accept=".xlsx"는 파일 선택 창에만 적용되므로 드롭은 직접 검사한다
+      const files = Array.from(e.dataTransfer.files);
+      if (files.length !== 1) {
+        setError("Drop one file at a time.");
+        return;
+      }
+      const [file] = files;
+      if (!file.name.toLowerCase().endsWith(".xlsx")) {
+        setError("Only .xlsx files are supported.");
+        return;
+      }
+      // 이전에 파일 선택 창으로 고른 값이 남아 있지 않게 비운다
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+      setSelectedFile(file);
+      setError(null);
+    },
+    [submitting],
+  );
+
   const handleConfirmUpload = useCallback(async () => {
     if (!selectedFile) return;
     setSubmitting(true);
@@ -108,6 +159,7 @@ export default function FactoryStatusPage() {
     try {
       const uploaded = await uploadFactoryStatusExcel(selectedFile);
       setResult(uploaded);
+      setItemsReloadKey((key) => key + 1);
       setConfirmOpen(false);
       resetFileInput();
     } catch (err) {
@@ -170,80 +222,48 @@ export default function FactoryStatusPage() {
         </div>
       ) : null}
 
+      {/* 요약은 한 줄만 두고 상세(상태별 건수·경고·스킵 행)는 아이콘 뒤로 접는다 (#356) */}
       {result && result.uploadedAt && (
-        <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-6">
-          <div className="flex items-start gap-2">
-            <CheckCircle2
-              className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600"
-              aria-hidden
-            />
-            <div>
-              <p className="font-medium text-emerald-900">
-                WIP {result.wip.totalParsed} job
-                {result.wip.totalParsed === 1 ? "" : "s"} · Picked up{" "}
-                {result.pickedUp.totalParsed} job
-                {result.pickedUp.totalParsed === 1 ? "" : "s"} reflected
-              </p>
-              <p className="mt-1 text-xs text-emerald-700">
-                Last synced at{" "}
-                {new Date(result.uploadedAt).toLocaleString("en-AU", {
-                  dateStyle: "medium",
-                  timeStyle: "short",
-                  hour12: false,
-                })}
-              </p>
-            </div>
-          </div>
-
-          <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
-            {STATUS_ORDER.map((status) => (
-              <div
-                key={status}
-                className="rounded-lg border border-emerald-100 bg-white px-3 py-2"
-              >
-                <dt className="text-xs text-slate-500">
-                  {STATUS_LABELS[status]}
-                </dt>
-                <dd className="mt-0.5 text-lg font-semibold text-slate-900">
-                  {statusCount(result, status)}
-                </dd>
-              </div>
-            ))}
-          </dl>
-
-          {result.wip.unknownRows.length > 0 && (
-            <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-              <p className="font-medium">
-                {result.wip.unknownRows.length} WIP row
-                {result.wip.unknownRows.length === 1 ? "" : "s"} could not be
-                classified — please check these excel row numbers:
-              </p>
-              <p className="mt-1 font-mono text-xs">
-                {result.wip.unknownRows.join(", ")}
-              </p>
-            </div>
-          )}
-
-          {/* skippedRows는 업로드 직후 응답에만 있고, 페이지 진입 시 GET 요약에서는 null (#351) */}
-          {result.wip.skippedRows && result.wip.skippedRows.length > 0 && (
-            <SkippedRowsNotice
-              tone="neutral"
-              rows={result.wip.skippedRows}
-              description="in WIP were skipped (memo / cash rows, or missing DETAILS)"
-            />
-          )}
-          {result.pickedUp.skippedRows &&
-            result.pickedUp.skippedRows.length > 0 && (
-              <SkippedRowsNotice
-                tone="warning"
-                rows={result.pickedUp.skippedRows}
-                description="in Picked up were skipped (missing DATE, DETAILS or pickup date) — please check these excel row numbers"
-              />
-            )}
+        <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-600">
+          <CheckCircle2
+            className="h-4 w-4 shrink-0 text-emerald-600"
+            aria-hidden
+          />
+          <span>
+            Last synced at{" "}
+            {new Date(result.uploadedAt).toLocaleString("en-AU", {
+              dateStyle: "medium",
+              timeStyle: "short",
+              hour12: false,
+            })}
+          </span>
+          <span className="text-slate-300" aria-hidden>
+            ·
+          </span>
+          <span>
+            WIP {result.wip.totalParsed.toLocaleString("en-AU")} · Picked up{" "}
+            {result.pickedUp.totalParsed.toLocaleString("en-AU")}
+          </span>
+          <FactoryStatusSummaryPopover result={result} />
         </div>
       )}
 
-      <div className="rounded-xl border border-slate-300 bg-white p-4 shadow-sm">
+      <div
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className={`relative rounded-xl border bg-white p-4 shadow-sm transition-colors ${
+          dragging
+            ? "border-dashed border-[#0070ba] bg-blue-50/60 ring-2 ring-[#0070ba]/20"
+            : "border-slate-300"
+        }`}
+      >
+        {dragging && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-blue-50/80 text-sm font-medium text-[#0070ba]">
+            Drop the excel file here
+          </div>
+        )}
         <div className="flex items-center gap-1.5">
           <h2 className="text-sm font-semibold text-slate-900">
             Update factory status
@@ -279,7 +299,9 @@ export default function FactoryStatusPage() {
               </button>
             </span>
           ) : (
-            <span className="text-xs text-slate-400">No file selected</span>
+            <span className="text-xs text-slate-400">
+              No file selected — or drag a file here
+            </span>
           )}
 
           <button
@@ -293,31 +315,10 @@ export default function FactoryStatusPage() {
           </button>
         </div>
       </div>
-    </div>
-  );
-}
 
-function SkippedRowsNotice({
-  tone,
-  rows,
-  description,
-}: {
-  tone: "neutral" | "warning";
-  rows: number[];
-  description: string;
-}) {
-  const title = `${rows.length} row${rows.length === 1 ? "" : "s"} ${description}`;
-  // 두 시트 모두 접어두고, 색으로만 구분한다:
-  // WIP 스킵은 매번 나오는 메모/현금 행(정상 제외) → 회색,
-  // Picked up 스킵은 픽업일 누락 등 실제 job이 Client 화면에서 빠진 것(확인 필요) → 노랑
-  const toneClass =
-    tone === "neutral"
-      ? "border-slate-200 bg-white text-slate-700"
-      : "border-amber-200 bg-amber-50 text-amber-900";
-  return (
-    <details className={`mt-4 rounded-lg border p-3 text-sm ${toneClass}`}>
-      <summary className="cursor-pointer font-medium">{title}</summary>
-      <p className="mt-1 font-mono text-xs">{rows.join(", ")}</p>
-    </details>
+      {result && result.uploadedAt && (
+        <OfficeFactoryStatusItemsTable reloadKey={itemsReloadKey} />
+      )}
+    </div>
   );
 }

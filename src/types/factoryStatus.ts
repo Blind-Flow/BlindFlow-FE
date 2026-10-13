@@ -49,3 +49,18 @@ export interface ClientFactoryStatusResponse {
   pickedUpTo: string | null; // ISO date, 가장 늦은 픽업일
   items: FactoryStatusItemResponse[];
 }
+
+// GET /office/factory-status/items — Client에게 노출되는 행 (#356)
+// 등록된 Client에 매칭된 행만 내려오고, HOLD_CANCELLED는 포함 (숨김은 FE가 Client 화면과 같은 규칙으로 처리)
+export interface OfficeFactoryStatusItemResponse extends FactoryStatusItemResponse {
+  clientCode: string; // 이 행이 노출되는 Client의 code (clients.code)
+  clientName: string;
+}
+
+// GET /office/factory-status/items (#356)
+export interface OfficeFactoryStatusListResponse {
+  syncedAt: string | null; // ISO datetime, null이면 업로드 이력 없음
+  pickedUpFrom: string | null; // ISO date, Picked up 시트 전체의 가장 이른 픽업일
+  pickedUpTo: string | null; // ISO date, 가장 늦은 픽업일
+  items: OfficeFactoryStatusItemResponse[];
+}

@@ -15,6 +15,8 @@ export function ClientAuthDock() {
   const [pending, setPending] = useState(false);
 
   const onAccount = pathname.startsWith("/client/account");
+  // 대화창 입력줄(+ JOB# 버튼)과 겹쳐서 Messages 화면에서는 숨김
+  const hidden = pathname.startsWith("/client/messages");
 
   async function handleLogout() {
     setPending(true);
@@ -25,6 +27,8 @@ export function ClientAuthDock() {
       router.replace("/client/login");
     }
   }
+
+  if (hidden) return null;
 
   return (
     <div className="pointer-events-none fixed bottom-4 left-4 z-50 flex flex-col gap-1">

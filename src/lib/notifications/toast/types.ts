@@ -10,6 +10,8 @@ export type ToastInput = {
   body: string;
   /** Auto-dismiss after ms; omit for default (30s). */
   durationMs?: number;
+  /** 있으면 토스트 본문을 눌렀을 때 실행 후 닫힘 */
+  onClick?: () => void;
 };
 
 export type ToastRecord = ToastInput & {

@@ -35,19 +35,25 @@ export function parseOfficeNotificationEvent(
 }
 
 /**
- * BE only publishes 8 categories on Office WS; unknown categories are ignored.
+ * BE only publishes 9 categories on Office WS; unknown categories are ignored.
  */
 export function handleOfficeWsMessage(
   event: OfficeNotificationEvent,
   handlers: {
     onBadgeRefetch: () => void;
     onToast?: (event: OfficeNotificationEvent) => void;
+    /** 대화 메시지(#354)는 알림함에 없어서 벨 배지와 무관 — 토스트·배지는 대화 위젯이 처리 */
+    onConversationMessage?: (event: OfficeNotificationEvent) => void;
   }
 ): void {
   if (!isOfficeWsNotificationCategory(event.category)) {
     if (process.env.NODE_ENV === "development") {
       console.warn("[office-ws] unexpected category:", event.category);
     }
+    return;
+  }
+  if (event.category === "CONVERSATION_CLIENT_MESSAGE") {
+    handlers.onConversationMessage?.(event);
     return;
   }
   handlers.onToast?.(event);

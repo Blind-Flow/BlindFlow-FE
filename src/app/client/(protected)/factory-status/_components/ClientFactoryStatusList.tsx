@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { PackageSearch, Search } from "lucide-react";
+import Link from "next/link";
+import { MessageCircle, PackageSearch, Search } from "lucide-react";
 
+import { CONVERSATION_ENABLED } from "@/constants/conversation";
 import { getMyFactoryStatus } from "@/lib/api/clientFactoryStatus";
 import { isClientPortalForbiddenError } from "@/lib/api/clientFetcher";
 import type {
@@ -281,12 +283,24 @@ export function ClientFactoryStatusList() {
                 <p className="mt-1.5 line-clamp-2 text-xs text-slate-500">
                   {item.details}
                 </p>
-                {item.orderDate || item.pickedUpDate ? (
-                  <p className="mt-0.5 text-xs text-slate-400">
-                    {item.orderDate ? `Ordered ${item.orderDate}` : null}
-                    {item.orderDate && item.pickedUpDate ? " · " : null}
-                    {item.pickedUpDate ? `Picked up ${item.pickedUpDate}` : null}
-                  </p>
+                {item.orderDate || item.pickedUpDate || CONVERSATION_ENABLED ? (
+                  <div className="mt-0.5 flex items-center justify-between gap-2">
+                    <p className="min-w-0 text-xs text-slate-400">
+                      {item.orderDate ? `Ordered ${item.orderDate}` : null}
+                      {item.orderDate && item.pickedUpDate ? " · " : null}
+                      {item.pickedUpDate ? `Picked up ${item.pickedUpDate}` : null}
+                    </p>
+                    {CONVERSATION_ENABLED ? (
+                      // 대화창을 열면서 입력창에 이 행의 JOB#를 미리 채움 (#354)
+                      <Link
+                        href={`/client/messages?job=${encodeURIComponent(item.orderNo)}`}
+                        className="-my-1 inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[#0070ba] hover:bg-[#0070ba]/10"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" aria-hidden />
+                        Ask
+                      </Link>
+                    ) : null}
+                  </div>
                 ) : null}
               </li>
             ))}

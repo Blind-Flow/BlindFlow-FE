@@ -4,6 +4,17 @@ import { X } from "lucide-react";
 
 import { useToast } from "@/lib/notifications/toast/useToast";
 
+function ToastText({ title, body }: { title: string; body: string }) {
+  return (
+    <>
+      <p className="text-sm font-semibold text-slate-900">{title}</p>
+      {body.trim() !== "" ? (
+        <p className="mt-1 text-sm leading-snug text-slate-600">{body}</p>
+      ) : null}
+    </>
+  );
+}
+
 export function ToastViewport() {
   const { toasts, dismissToast } = useToast();
 
@@ -21,14 +32,22 @@ export function ToastViewport() {
           role="status"
           className="pointer-events-auto flex gap-3 rounded-lg border border-slate-200 bg-white p-4 shadow-lg ring-1 ring-slate-900/5"
         >
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-slate-900">{toast.title}</p>
-            {toast.body.trim() !== "" ? (
-              <p className="mt-1 text-sm leading-snug text-slate-600">
-                {toast.body}
-              </p>
-            ) : null}
-          </div>
+          {toast.onClick ? (
+            <button
+              type="button"
+              onClick={() => {
+                toast.onClick?.();
+                dismissToast(toast.id);
+              }}
+              className="min-w-0 flex-1 text-left"
+            >
+              <ToastText title={toast.title} body={toast.body} />
+            </button>
+          ) : (
+            <div className="min-w-0 flex-1">
+              <ToastText title={toast.title} body={toast.body} />
+            </div>
+          )}
           <button
             type="button"
             onClick={() => dismissToast(toast.id)}

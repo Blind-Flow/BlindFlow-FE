@@ -34,12 +34,17 @@ import {
 } from "@/lib/notifications/stomp/officeStompSession";
 import { getOfficeUserIdFromToken } from "@/lib/auth/jwtPayload";
 import { useToast } from "@/lib/notifications/toast/useToast";
+import type { OfficeNotificationEvent } from "@/types/notification";
+
+export type OfficeConversationMessageListener = (event: OfficeNotificationEvent) => void;
 
 export type OfficeNotificationContextValue = {
   unreadCount: number;
   unreadLoading: boolean;
   connectionState: StompConnectionState;
   refreshUnread: () => Promise<void>;
+  /** CONVERSATION_CLIENT_MESSAGE WS 구독(#354 대화 위젯). 해제 함수 반환 */
+  subscribeConversationMessages: (listener: OfficeConversationMessageListener) => () => void;
 };
 
 const OfficeNotificationContext =
@@ -72,6 +77,7 @@ export function OfficeNotificationProvider({ children }: { children: ReactNode }
   const clientRef = useRef<Client | null>(null);
   const refreshUnreadRef = useRef<(() => Promise<void>) | null>(null);
   const pushToastRef = useRef(pushToast);
+  const conversationListenersRef = useRef(new Set<OfficeConversationMessageListener>());
 
   pushToastRef.current = pushToast;
 
@@ -128,6 +134,9 @@ export function OfficeNotificationProvider({ children }: { children: ReactNode }
           onBadgeRefetch: () => {
             void refreshUnreadRef.current?.();
           },
+          onConversationMessage: (e) => {
+            conversationListenersRef.current.forEach((listener) => listener(e));
+          },
         });
       },
     });
@@ -144,14 +153,25 @@ export function OfficeNotificationProvider({ children }: { children: ReactNode }
     };
   }, [authSessionKey]);
 
+  const subscribeConversationMessages = useCallback(
+    (listener: OfficeConversationMessageListener) => {
+      conversationListenersRef.current.add(listener);
+      return () => {
+        conversationListenersRef.current.delete(listener);
+      };
+    },
+    []
+  );
+
   const value = useMemo(
     () => ({
       unreadCount,
       unreadLoading,
       connectionState,
       refreshUnread,
+      subscribeConversationMessages,
     }),
-    [unreadCount, unreadLoading, connectionState, refreshUnread]
+    [unreadCount, unreadLoading, connectionState, refreshUnread, subscribeConversationMessages]
   );
 
   return (

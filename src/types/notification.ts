@@ -19,6 +19,9 @@ export interface NotificationPayload {
   stepName?: string;
   fromStatus?: string;
   toStatus?: string;
+  /** CONVERSATION_CLIENT_MESSAGE (#354) — 위젯에서 그 Client 방 열기 */
+  clientId?: number;
+  clientName?: string;
 }
 
 export interface NotificationListItemResponse {

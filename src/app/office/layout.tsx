@@ -1,4 +1,5 @@
 import { OfficeAuthDock } from "./_components/OfficeAuthDock";
+import { OfficeConversationWidget } from "./_components/conversation/OfficeConversationWidget";
 import { OfficeNotificationProviderRoot } from "./_components/OfficeNotificationProviderRoot";
 import { OfficeCategoryModalProvider } from "./_components/OfficeCategoryModalContext";
 import { OfficeFabricModalProvider } from "./_components/OfficeFabricModalContext";
@@ -27,6 +28,7 @@ export default function OfficeLayout({
         </header>
         <main className="flex-1 px-4 py-6 md:px-6">{children}</main>
         <OfficeAuthDock />
+        <OfficeConversationWidget />
       </div>
       </OfficeNotificationProviderRoot>
       </OfficeFabricModalProvider>

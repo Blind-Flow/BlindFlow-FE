@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+import { frozenColumnCount, headerGroups, visibleColumns } from "./columns";
+import { formatLedgerDate } from "./dates";
+import { ledgerRowColor } from "./rowColor";
+import type { FactoryStatusColumn, FactoryStatusSystemField } from "@/types/factoryStatusLedger";
+
+let nextId = 1;
+function col(
+  label: string,
+  opts: { group?: string | null; system?: FactoryStatusSystemField; hidden?: boolean; sort?: number } = {}
+): FactoryStatusColumn {
+  const id = nextId++;
+  return {
+    columnId: id,
+    systemField: opts.system ?? null,
+    label,
+    groupLabel: opts.group ?? null,
+    valueType: opts.system ? null : "TEXT",
+    optionListId: null,
+    sortOrder: opts.sort ?? id,
+    hidden: opts.hidden ?? false,
+    version: 0,
+  };
+}
+
+describe("visibleColumns", () => {
+  it("숨김 제외 + sortOrder 순", () => {
+    const a = col("A", { sort: 2 });
+    const b = col("B", { sort: 1 });
+    const c = col("C", { sort: 3, hidden: true });
+    expect(visibleColumns([a, b, c]).map((x) => x.label)).toEqual(["B", "A"]);
+  });
+});
+
+describe("headerGroups", () => {
+  it("연속된 같은 그룹만 병합, 떨어지면 별개, 그룹 없음은 1칸씩", () => {
+    const cols = [
+      col("DATE"),
+      col("CUTTING", { group: "ROLLER" }),
+      col("BY", { group: "ROLLER" }),
+      col("MEMO"),
+      col("CUTTING", { group: "ROLLER" }),
+    ];
+    expect(headerGroups(cols).map((g) => [g.groupLabel, g.startIndex, g.span])).toEqual([
+      [null, 0, 1],
+      ["ROLLER", 1, 2],
+      [null, 3, 1],
+      ["ROLLER", 4, 1],
+    ]);
+  });
+
+  it("빈 문자열 그룹은 그룹 없음으로", () => {
+    expect(headerGroups([col("A", { group: "" }), col("B", { group: "" })]).length).toBe(2);
+  });
+});
+
+describe("frozenColumnCount", () => {
+  it("BAY# 바로 뒤가 상태면 상태까지", () => {
+    const cols = [col("DATE"), col("BAY#", { system: "BAY_NO" }), col("STATUS", { system: "STATUS" }), col("X")];
+    expect(frozenColumnCount(cols)).toBe(3);
+  });
+  it("상태가 떨어져 있으면 BAY#까지", () => {
+    const cols = [col("BAY#", { system: "BAY_NO" }), col("X"), col("STATUS", { system: "STATUS" })];
+    expect(frozenColumnCount(cols)).toBe(1);
+  });
+  it("BAY#가 숨겨져 없으면 고정 없음", () => {
+    expect(frozenColumnCount([col("DATE"), col("X")])).toBe(0);
+  });
+});
+
+describe("formatLedgerDate", () => {
+  it("ISO는 dd/MM/yyyy, 아니면 원문", () => {
+    expect(formatLedgerDate("2026-09-22")).toBe("22/09/2026");
+    expect(formatLedgerDate("TBA")).toBe("TBA");
+  });
+});
+
+describe("ledgerRowColor", () => {
+  it("상태 × 문의 표시", () => {
+    expect(ledgerRowColor("IN_PROGRESS", false)).toBeNull();
+    expect(ledgerRowColor("IN_PROGRESS", true)).toBe("#00B0F0");
+    expect(ledgerRowColor("READY_FOR_PICKUP", false)).toBe("#92D050");
+    expect(ledgerRowColor("PICKED_UP", true)).toBe("#00B050");
+    expect(ledgerRowColor("HOLD", true)).toBe("#FFC000");
+    expect(ledgerRowColor("CANCELLED", true)).toBe("#FF0000");
+  });
+});

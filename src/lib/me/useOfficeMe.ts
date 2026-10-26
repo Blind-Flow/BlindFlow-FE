@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { getOfficeMe } from "@/lib/api/me";
 import type { MeResponse } from "@/types/me";
 import { canMutateOfficePickupSchedule } from "@/lib/me/canMutateOfficePickupSchedule";
+import { canEditFactoryStatusLedger } from "@/lib/me/canEditFactoryStatusLedger";
 
 export function useOfficeMe() {
   const [me, setMe] = useState<MeResponse | null>(null);
@@ -36,5 +37,6 @@ export function useOfficeMe() {
     loading,
     error,
     canMutatePickupSchedule: canMutateOfficePickupSchedule(me),
+    canEditFactoryStatus: canEditFactoryStatusLedger(me),
   };
 }

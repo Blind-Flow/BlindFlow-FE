@@ -21,8 +21,7 @@ function isSettingsNavActive(pathname: string) {
     pathname.startsWith("/office/clients") ||
     pathname.startsWith("/office/equipment") ||
     pathname.startsWith("/office/workstations") ||
-    pathname.startsWith("/office/kiosks") ||
-    pathname.startsWith("/office/factory-status")
+    pathname.startsWith("/office/kiosks")
   );
 }
 
@@ -44,6 +43,13 @@ export function OfficeHeaderNav() {
         active={pathname.startsWith("/office/notices")}
       >
         Notices
+      </OfficeNavLink>
+      {/* 장부화(#358)로 매일 쓰는 작업 화면이 되어 Settings에서 상단으로 올림 */}
+      <OfficeNavLink
+        href="/office/factory-status"
+        active={pathname.startsWith("/office/factory-status")}
+      >
+        Factory Status
       </OfficeNavLink>
       <OfficeNavDivider />
       <OfficeSettingsMenu active={isSettingsNavActive(pathname)} />

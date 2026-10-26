@@ -1,0 +1,115 @@
+// =============================================================================
+// Factory Status 장부 DTO (#358) — 엑셀 업로드(snapshot, factoryStatus.ts)와 별개 도메인
+// 컷오버 후 snapshot 쪽 타입을 통째로 지우기 쉽게 파일을 나눈다.
+// =============================================================================
+
+// WIP 탭 = PICKED_UP 외 전부(HOLD·CANCELLED 포함), Picked up 탭 = PICKED_UP
+export type FactoryStatusLedgerTab = 'WIP' | 'PICKED_UP';
+
+export type FactoryStatusRowStatus =
+  | 'IN_PROGRESS'
+  | 'READY_FOR_PICKUP'
+  | 'PICKED_UP'
+  | 'HOLD'
+  | 'CANCELLED';
+
+// 고정 컬럼(존재만 고정 — 라벨·그룹·위치는 바뀔 수 있음). 값은 행의 고정 필드에서 읽는다.
+export type FactoryStatusSystemField =
+  | 'ORDER_DATE'
+  | 'ORDER_NO'
+  | 'JOB_NO'
+  | 'DETAILS'
+  | 'BAY_NO'
+  | 'STATUS'
+  | 'PICKED_UP_DATE';
+
+// 동적 컬럼 입력기 종류. 값은 타입과 무관하게 항상 문자열(형식 안 맞는 기존 값 보존)
+export type FactoryStatusValueType = 'TEXT' | 'DATE' | 'SELECT';
+
+export interface FactoryStatusColumn {
+  columnId: number;
+  systemField: FactoryStatusSystemField | null; // null = 동적 컬럼(값은 row.extraValues[columnId])
+  label: string;
+  groupLabel: string | null; // 2단 헤더 윗줄. 연속된 같은 값끼리 병합
+  valueType: FactoryStatusValueType | null; // 동적 컬럼만, 고정 컬럼은 null
+  optionListId: number | null; // SELECT 컬럼만
+  sortOrder: number;
+  hidden: boolean;
+  version: number;
+}
+
+export interface FactoryStatusOption {
+  optionId: number;
+  label: string;
+  hidden: boolean;
+}
+
+// options는 BE가 대소문자 무시 알파벳순으로 내려줌 — 배열 순서 그대로 쓴다
+export interface FactoryStatusOptionList {
+  listId: number;
+  name: string;
+  options: FactoryStatusOption[];
+}
+
+export interface FactoryStatusLedgerRow {
+  rowId: number;
+  orderDate: string | null; // ISO date (yyyy-MM-dd)
+  orderNo: string; // JOB#
+  jobNo: string | null; // #
+  details: string | null;
+  bayNo: string | null;
+  clientCode: string | null; // JOB# 첫 '-' 앞 토큰, '-'가 없으면 null
+  clientName: string | null; // null = 미매칭(경고 배지)
+  status: FactoryStatusRowStatus;
+  pickedUpDate: string | null; // ISO date
+  hasInquiry: boolean; // 문의 표시(행 색 계산용)
+  extraValues: Record<string, string>; // 키 = columnId(문자열)
+  version: number; // PATCH에 그대로 보냄
+}
+
+export interface FactoryStatusLedgerTabCounts {
+  wip: number;
+  pickedUp: number; // from 기간 기준(픽업일 없는 PICKED_UP 행 포함)
+}
+
+// GET /office/factory-status/ledger?tab=&from=
+export interface FactoryStatusLedgerResponse {
+  tab: FactoryStatusLedgerTab;
+  from: string | null; // Picked up 기간 하한(ISO date), null = 전체
+  counts: FactoryStatusLedgerTabCounts;
+  columns: FactoryStatusColumn[]; // 숨김 포함, sortOrder 순
+  optionLists: FactoryStatusOptionList[]; // 숨김 항목 포함
+  rows: FactoryStatusLedgerRow[]; // 해당 탭 행, BE 정렬 순
+}
+
+// GET /office/factory-status/logs 한 줄
+export interface FactoryStatusRowLog {
+  logId: number;
+  rowId: number; // 삭제된 행이면 더 이상 없을 수 있음
+  orderNo: string | null; // 기록 시점 JOB#
+  jobNo: string | null;
+  fieldName: string; // created / imported / deleted / has_inquiry / 고정 필드명(bay_no, status …)
+  fieldLabel: string; // BE가 정한 표시 이름(고정 필드는 현재 컬럼 라벨)
+  oldValue: string | null; // deleted면 삭제 직전 행 전체 JSON
+  newValue: string | null; // created(복제)면 원본 rowId, imported면 "시트!행"
+  changedBy: number | null;
+  changedByName: string | null; // 사용자를 못 찾으면 null
+  changedAt: string; // ISO datetime
+}
+
+export interface FactoryStatusLogsQuery {
+  from?: string; // ISO date, 변경 날짜 하한(포함)
+  to?: string; // ISO date, 그날 끝까지 포함
+  clientCode?: string;
+  orderNo?: string; // JOB# 부분 일치
+  changedBy?: string; // 수정자 이름 부분 일치
+  rowId?: number; // 행 하나의 이력(사이드 패널)
+  page?: number;
+  size?: number; // 기본 50, 최대 200
+}
+
+export interface FactoryStatusLogsPage {
+  content: FactoryStatusRowLog[];
+  page: number;
+  hasNext: boolean;
+}

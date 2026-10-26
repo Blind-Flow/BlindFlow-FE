@@ -8,6 +8,7 @@ export interface MeResponse {
   email: string;
   role: Role;
   isMaster: boolean;
+  canEditFactoryStatus: boolean; // Factory Status 장부 쓰기 플래그(Master는 이 값과 무관하게 쓰기 가능) — #358
   fullName: string;
   phone: string | null;
   address: string | null;

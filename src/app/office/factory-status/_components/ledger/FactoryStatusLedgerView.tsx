@@ -1,12 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Pencil } from "lucide-react";
 
-import { isOfficeForbiddenError } from "@/lib/api/office";
-import { getFactoryStatusLedger } from "@/lib/api/officeFactoryStatusLedger";
+import { OfficeApiError, isOfficeForbiddenError } from "@/lib/api/office";
+import {
+  addFactoryStatusOption,
+  createFactoryStatusRows,
+  deleteFactoryStatusRow,
+  getFactoryStatusLedger,
+  updateFactoryStatusRow,
+} from "@/lib/api/officeFactoryStatusLedger";
 import { pickedUpFromForPeriod } from "@/lib/factoryStatusLedger/dates";
 import type { PickedUpPeriod } from "@/lib/factoryStatusLedger/dates";
 import {
@@ -15,16 +21,31 @@ import {
   panelFilterCount,
 } from "@/lib/factoryStatusLedger/filters";
 import type { LedgerFilters } from "@/lib/factoryStatusLedger/filters";
+import {
+  describeChanges,
+  effectiveChanges,
+  fieldKeyForColumn,
+  inverseChanges,
+} from "@/lib/factoryStatusLedger/rowChanges";
+import { createRowPatchQueue } from "@/lib/factoryStatusLedger/rowPatchQueue";
+import { LEDGER_STATUS_LABELS } from "@/lib/factoryStatusLedger/rowColor";
+import { useToast } from "@/lib/notifications/toast/useToast";
 import { OfficeEquipmentForbiddenNotice } from "@/app/office/_components/OfficeEquipmentForbiddenNotice";
+import { FactoryStatusLedgerConfirmModal } from "./FactoryStatusLedgerConfirmModal";
 import { FactoryStatusLedgerFilterBar } from "./FactoryStatusLedgerFilterBar";
 import { FactoryStatusLedgerHistoryPanel } from "./FactoryStatusLedgerHistoryPanel";
 import { FactoryStatusLedgerHistoryToolbar } from "./FactoryStatusLedgerHistoryToolbar";
+import { FactoryStatusLedgerRowHistoryPanel } from "./FactoryStatusLedgerRowHistoryPanel";
+import type { RowMenuAction } from "./FactoryStatusLedgerRowMenu";
 import { useLedgerHistory } from "./useLedgerHistory";
 import { FactoryStatusLedgerTable } from "./FactoryStatusLedgerTable";
 import type {
+  FactoryStatusColumn,
+  FactoryStatusLedgerRow,
   FactoryStatusLedgerResponse,
   FactoryStatusLedgerTab,
   FactoryStatusLedgerTabCounts,
+  FactoryStatusRowChanges,
 } from "@/types/factoryStatusLedger";
 
 type LedgerTabKey = "wip" | "picked-up" | "history";
@@ -44,6 +65,44 @@ const API_TAB: Record<LedgerTabKey, FactoryStatusLedgerTab | null> = {
   history: null,
 };
 
+// 상태 변경으로 탭에서 빠진 행 — Undo로 원래 자리에 되돌릴 때 쓴다
+type MovedRow = {
+  before: FactoryStatusLedgerRow;
+  tab: FactoryStatusLedgerTab;
+  index: number;
+  saved: FactoryStatusLedgerRow;
+};
+
+// Ctrl+Z 한 번에 되돌릴 단위. inverse = 직전 값, moved = 그 변경으로 탭에서 빠졌으면 원래 자리 정보
+type UndoItem = { rowId: number; inverse: FactoryStatusRowChanges; moved: MovedRow | null };
+type UndoEntry =
+  | { kind: "changes"; items: UndoItem[] }
+  | { kind: "duplicate"; row: FactoryStatusLedgerRow };
+
+const UNDO_LIMIT = 50;
+
+type PendingConfirm =
+  | { kind: "delete"; row: FactoryStatusLedgerRow }
+  | { kind: "bulk"; rowIds: number[]; changes: FactoryStatusRowChanges; label: string; skipped: number };
+
+/** WIP 탭 = PICKED_UP 외 전부, Picked up 탭 = PICKED_UP */
+function belongsToTab(row: FactoryStatusLedgerRow, tab: FactoryStatusLedgerTab): boolean {
+  return tab === "PICKED_UP" ? row.status === "PICKED_UP" : row.status !== "PICKED_UP";
+}
+
+/** 지금 탭 건수를 delta만큼, 반대 탭은 그 반대로(행이 두 탭 사이를 옮겨 다니므로). 404 삭제는 지금 탭만 */
+function adjustCounts(
+  counts: FactoryStatusLedgerTabCounts,
+  tab: FactoryStatusLedgerTab,
+  delta: number,
+  otherTab = true
+): FactoryStatusLedgerTabCounts {
+  const other = otherTab ? -delta : 0;
+  return tab === "WIP"
+    ? { wip: counts.wip + delta, pickedUp: counts.pickedUp + other }
+    : { wip: counts.wip + other, pickedUp: counts.pickedUp + delta };
+}
+
 function parseTabKey(value: string | null): LedgerTabKey {
   return TAB_KEYS.includes(value as LedgerTabKey) ? (value as LedgerTabKey) : "wip";
 }
@@ -54,6 +113,12 @@ function parseTabKey(value: string | null): LedgerTabKey {
  * 탭을 열 때마다 그 탭 행 전체를 다시 조회한다(다른 사람이 고친 값은 재조회 때 보이는 설계).
  * 검색·필터는 받은 행 안에서 FE가 처리하고, Picked up 기간만 서버 from으로 다시 조회한다.
  * 필터 값은 탭을 바꿔도 유지(WIP 전용 필터는 Picked up 탭에서 적용만 안 함).
+ * 편집 모드: 기본은 보기 모드, [Edit] 토글로 들어감. 탭을 바꿔도 유지, 새로고침하면 보기 모드(URL에 안 남김).
+ * 셀 저장은 행별 순차 PATCH 큐(rowPatchQueue) — 화면은 바로 바뀌고, 실패·409·404는 토스트.
+ * 고친 행은 필터에 더는 안 맞아도 필터를 바꿀 때까지 남겨 둔다(고친 행이 눈앞에서 사라지지 않게).
+ * 예외: 상태를 바꿔 탭이 달라지면(WIP ↔ Picked up) 저장 성공 후 그 탭에서 빼고 Undo 토스트.
+ * Ctrl+Z(편집 모드): 저장이 성공한 동작만 최근 50개까지 쌓고, 되돌리기도 일반 PATCH(이력엔 수정으로 남음).
+ * 셀·상태·문의 = 직전 값으로, 여러 행 변경 = 한 번에, 복제 = 만든 행 DELETE. 삭제는 대상 아님. 새로고침하면 비워짐.
  */
 export function FactoryStatusLedgerView({ viewSwitch }: { viewSwitch: ReactNode }) {
   const router = useRouter();
@@ -77,6 +142,64 @@ export function FactoryStatusLedgerView({ viewSwitch }: { viewSwitch: ReactNode 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  // 고친 뒤 필터에서 벗어나도 남겨 둘 행. 필터·탭·기간이 바뀌면 비운다
+  const [keptRowIds, setKeptRowIds] = useState<ReadonlySet<number>>(() => new Set());
+  // 행 메뉴 — 여러 행 변경·삭제는 확인 창부터
+  const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [historyRowId, setHistoryRowId] = useState<number | null>(null);
+  const { pushToast } = useToast();
+
+  // 큐 콜백은 한 번 만들어지므로 최신 값은 ref로 읽는다
+  const ledgerRef = useRef<FactoryStatusLedgerResponse | null>(null);
+  ledgerRef.current = ledger;
+  const pushToastRef = useRef(pushToast);
+  pushToastRef.current = pushToast;
+  // 서버가 마지막으로 돌려준 행(탭에서 빠진 행의 Undo는 화면 목록에 없으므로 여기서 최신 값을 읽는다)
+  const savedRowsRef = useRef(new Map<number, FactoryStatusLedgerRow>());
+
+  const [patchQueue] = useState(() =>
+    createRowPatchQueue(async (rowId, version, changes) => {
+      const saved = await updateFactoryStatusRow(rowId, version, changes);
+      savedRowsRef.current.set(saved.rowId, saved);
+      return saved;
+    }, {
+      onRowChange: (row) =>
+        setLedger((prev) =>
+          prev && { ...prev, rows: prev.rows.map((r) => (r.rowId === row.rowId ? row : r)) }
+        ),
+      onRowRemoved: (rowId) => {
+        const tab = ledgerRef.current?.tab;
+        if (ledgerRef.current?.rows.some((r) => r.rowId === rowId) && tab) {
+          setCounts((prev) => prev && adjustCounts(prev, tab, -1, false));
+        }
+        setLedger((prev) => prev && { ...prev, rows: prev.rows.filter((r) => r.rowId !== rowId) });
+        pushToastRef.current({
+          title: "Row no longer exists",
+          body: "Someone else deleted this row. It has been removed from the list.",
+          durationMs: 8000,
+        });
+      },
+      onConflict: (_rowId, latest, discarded) => {
+        const columns = ledgerRef.current?.columns ?? [];
+        const lost = discarded.map((changes) => describeChanges(changes, columns)).join(", ");
+        pushToastRef.current({
+          title: "Someone else changed this row first",
+          body: latest
+            ? `The row now shows their changes. Not saved: ${lost}`
+            : `Not saved: ${lost}. Reload the tab to see the latest values.`,
+        });
+      },
+      onError: (_rowId, error) => {
+        pushToastRef.current({
+          title: "Not saved",
+          body: error instanceof Error ? error.message : "Failed to save the cell.",
+          durationMs: 8000,
+        });
+      },
+    })
+  );
 
   useEffect(() => {
     if (!apiTab) return;
@@ -111,7 +234,7 @@ export function FactoryStatusLedgerView({ viewSwitch }: { viewSwitch: ReactNode 
   // 장부 탭·History 탭 검색창이 같은 ref를 쓴다(한 번에 하나만 그려짐)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === "KeyF") {
         e.preventDefault();
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
@@ -121,12 +244,312 @@ export function FactoryStatusLedgerView({ viewSwitch }: { viewSwitch: ReactNode 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  useEffect(() => {
+    setKeptRowIds(new Set());
+  }, [filters, apiTab, pickedUpFrom]);
+
   const isWip = activeTab === "wip";
   const allRows = useMemo(() => ledger?.rows ?? [], [ledger]);
-  const filteredRows = useMemo(
-    () => filterLedgerRows(allRows, filters, isWip),
-    [allRows, filters, isWip]
-  );
+  const filteredRows = useMemo(() => {
+    const matched = filterLedgerRows(allRows, filters, isWip);
+    if (keptRowIds.size === 0) return matched;
+    const matchedIds = new Set(matched.map((r) => r.rowId));
+    return allRows.filter((r) => matchedIds.has(r.rowId) || keptRowIds.has(r.rowId));
+  }, [allRows, filters, isWip, keptRowIds]);
+
+  const undoStackRef = useRef<UndoEntry[]>([]);
+  const pushUndo = (entry: UndoEntry) => {
+    undoStackRef.current = [...undoStackRef.current, entry].slice(-UNDO_LIMIT);
+  };
+
+  /**
+   * 변경 확정 → 값이 그대로면 아무것도 안 함. 행은 최신 화면 값으로(드롭다운 항목 추가처럼 늦게 오는 확정 대비).
+   * 저장되면 Ctrl+Z 단위(UndoItem)를 돌려준다. recordUndo=false = 부르는 쪽이 모아서 쌓음(여러 행 변경).
+   */
+  const commitChanges = (
+    rowId: number,
+    requested: FactoryStatusRowChanges,
+    { announceMove = true, recordUndo = true }: { announceMove?: boolean; recordUndo?: boolean } = {}
+  ): Promise<UndoItem | null> => {
+    const row = ledgerRef.current?.rows.find((r) => r.rowId === rowId);
+    if (!row) return Promise.resolve(null);
+    const changes = effectiveChanges(row, requested);
+    if (Object.keys(changes).length === 0) return Promise.resolve(null);
+    setKeptRowIds((prev) => (prev.has(rowId) ? prev : new Set(prev).add(rowId)));
+    const inverse = inverseChanges(row, changes);
+    return patchQueue.enqueue(row, changes).then((result) => {
+      if (result !== "saved") return null;
+      // 상태로 탭이 바뀌면 저장이 성공한 뒤에 뺀다(실패하면 큐가 원래 값으로 돌려놓으므로 행이 그대로 남음)
+      const moved = changes.status !== undefined ? moveOutIfTabChanged(row) : null;
+      if (moved && announceMove) announceMoves([moved]);
+      const item: UndoItem = { rowId, inverse, moved };
+      if (recordUndo) pushUndo({ kind: "changes", items: [item] });
+      return item;
+    });
+  };
+
+  /** 직전 값으로 되돌리는 PATCH. 행이 지금 목록에 없으면(다른 탭) 마지막 저장 행으로 — 화면은 그 탭 재조회 때 */
+  const revertChanges = (rowId: number, inverse: FactoryStatusRowChanges) => {
+    const row = ledgerRef.current?.rows.find((r) => r.rowId === rowId) ?? savedRowsRef.current.get(rowId);
+    if (!row) return;
+    const changes = effectiveChanges(row, inverse);
+    if (Object.keys(changes).length === 0) return;
+    void patchQueue.enqueue(row, changes);
+  };
+
+  // 성공 토스트 없음(2026-10-27) — 결과가 표에 바로 보이고 엑셀도 알리지 않는다. 기록이 없으면 아무 일도 안 함
+  const undoLast = () => {
+    const entry = undoStackRef.current.at(-1);
+    if (!entry) return;
+    undoStackRef.current = undoStackRef.current.slice(0, -1);
+    if (entry.kind === "duplicate") {
+      void deleteRow(entry.row);
+      return;
+    }
+    // 앞자리부터 다시 넣어야 뒤 행들의 원래 위치가 맞는다
+    [...entry.items]
+      .sort((a, b) => (a.moved?.index ?? 0) - (b.moved?.index ?? 0))
+      .forEach((item) => {
+        if (item.moved) undoMove(item.moved.before, item.moved.tab, item.moved.index);
+        else revertChanges(item.rowId, item.inverse);
+      });
+  };
+  const undoLastRef = useRef(undoLast);
+  undoLastRef.current = undoLast;
+
+  // Ctrl+Z — 편집 모드의 장부 탭에서만. 입력칸 안에서는 브라우저 기본(글자 되돌리기), 확인 창이 떠 있으면 무시
+  const undoEnabled = editMode && activeTab !== "history" && confirm === null;
+  useEffect(() => {
+    if (!undoEnabled) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.code !== "KeyZ") return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.closest("input, textarea, select") || target.isContentEditable)) return;
+      e.preventDefault();
+      undoLastRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [undoEnabled]);
+
+  // 저장 대기 중 PATCH가 있으면 새로고침·닫기 전에 브라우저 경고
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!patchQueue.hasPending()) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [patchQueue]);
+
+  const commitCell = (rowId: number, column: FactoryStatusColumn, value: string | null) => {
+    void commitChanges(rowId, { [fieldKeyForColumn(column)]: value });
+  };
+
+  /** before = 상태 바꾸기 전 행. 저장된 상태가 지금 탭에 안 맞으면 목록에서 빼고 건수 조정(토스트는 announceMoves) */
+  const moveOutIfTabChanged = (before: FactoryStatusLedgerRow): MovedRow | null => {
+    const current = ledgerRef.current;
+    const saved = savedRowsRef.current.get(before.rowId);
+    if (!current || !saved || belongsToTab(saved, current.tab)) return null;
+    const tab = current.tab;
+    const index = current.rows.findIndex((r) => r.rowId === saved.rowId);
+    if (index < 0) return null;
+    setLedger((prev) => prev && { ...prev, rows: prev.rows.filter((r) => r.rowId !== saved.rowId) });
+    setCounts((prev) => prev && adjustCounts(prev, tab, -1));
+    return { before, tab, index, saved };
+  };
+
+  /** 탭을 옮긴 행들 → 토스트 하나(클릭 = 전부 되돌리기). 여러 행 변경도 토스트는 한 번 */
+  const announceMoves = (moved: MovedRow[]) => {
+    if (moved.length === 0) return;
+    const tab = moved[0].tab;
+    const where = tab === "WIP" ? "Picked up" : "WIP";
+    const first = moved[0].saved;
+    pushToast({
+      title: moved.length === 1 ? `Moved to ${where}` : `Moved ${moved.length} rows to ${where}`,
+      body:
+        moved.length === 1
+          ? `${[first.orderNo, first.jobNo].filter(Boolean).join(" #")} — click here to undo.`
+          : "Click here to undo.",
+      durationMs: 10_000,
+      // 앞자리부터 다시 넣어야 뒤 행들의 원래 위치가 맞는다
+      onClick: () =>
+        [...moved].sort((a, b) => a.index - b.index).forEach((m) => undoMove(m.before, m.tab, m.index)),
+    });
+  };
+
+  /**
+   * 탭 이동 되돌리기 = 상태를 원래대로 PATCH. Picked up 틱 때 비어 있던 픽업일을 BE가 오늘로 채웠으면 그것도 비운다
+   * (직접 Picked up → WIP로 되돌릴 때는 픽업일을 지우지 않는 설계와 별개 — Undo는 틱 자체를 없던 일로).
+   * 저장되면 원래 자리에 다시 넣는다(그 사이 탭을 옮겼으면 넣지 않음 — 그 탭 재조회 때 보임).
+   */
+  const undoMove = (before: FactoryStatusLedgerRow, tab: FactoryStatusLedgerTab, index: number) => {
+    const latest = savedRowsRef.current.get(before.rowId);
+    if (!latest) return;
+    const requested: FactoryStatusRowChanges = { status: before.status };
+    if (before.pickedUpDate === null && latest.pickedUpDate !== null) requested.picked_up_date = null;
+    // 토스트 Undo와 Ctrl+Z를 둘 다 눌러도 두 번째는 할 일 없음
+    const changes = effectiveChanges(latest, requested);
+    if (Object.keys(changes).length === 0) return;
+    void patchQueue.enqueue(latest, changes).then((result) => {
+      const restored = savedRowsRef.current.get(before.rowId);
+      if (result !== "saved" || !restored || ledgerRef.current?.tab !== tab) return;
+      setLedger((prev) => {
+        if (!prev || prev.tab !== tab || prev.rows.some((r) => r.rowId === restored.rowId)) return prev;
+        const rows = [...prev.rows];
+        rows.splice(Math.min(index, rows.length), 0, restored);
+        return { ...prev, rows };
+      });
+      setCounts((prev) => prev && adjustCounts(prev, tab, 1));
+    });
+  };
+
+
+  const rowAction = (action: RowMenuAction, rowIds: number[]) => {
+    const rows = (ledgerRef.current?.rows ?? []).filter((r) => rowIds.includes(r.rowId));
+    if (rows.length === 0) return;
+    if (action.kind === "history") {
+      setHistoryRowId(rows[0].rowId);
+      return;
+    }
+    if (action.kind === "delete") {
+      setConfirm({ kind: "delete", row: rows[0] });
+      return;
+    }
+    if (action.kind !== "status" && action.kind !== "inquiry") return;
+    const changes: FactoryStatusRowChanges =
+      action.kind === "status" ? { status: action.status } : { has_inquiry: String(action.on) };
+    // 행 하나는 상태 칸 드롭다운과 같게 바로(틱마다 확인 X)
+    if (rows.length === 1) {
+      void commitChanges(rows[0].rowId, changes);
+      return;
+    }
+    const target = rows.filter((r) => Object.keys(effectiveChanges(r, changes)).length > 0);
+    const label =
+      action.kind === "status" ? `status to ${LEDGER_STATUS_LABELS[action.status]}` : `inquiry ${action.on ? "on" : "off"}`;
+    if (target.length === 0) {
+      pushToast({ title: "Nothing to change", body: `All ${rows.length} rows already have ${label}.`, durationMs: 5000 });
+      return;
+    }
+    setConfirm({ kind: "bulk", rowIds: target.map((r) => r.rowId), changes, label, skipped: rows.length - target.length });
+  };
+
+  // 여러 행 = 행마다 PATCH(행끼리 독립 — 실패한 행만 큐가 토스트로 알림). 탭 이동은 모아서 토스트 하나
+  const runBulk = async (rowIds: number[], changes: FactoryStatusRowChanges) => {
+    const results = await Promise.all(
+      rowIds.map((rowId) => commitChanges(rowId, changes, { announceMove: false, recordUndo: false }))
+    );
+    const items = results.filter((item): item is UndoItem => item !== null);
+    announceMoves(items.flatMap((item) => (item.moved ? [item.moved] : [])));
+    // 여러 행 변경은 Ctrl+Z 한 번에 전부
+    if (items.length > 0) pushUndo({ kind: "changes", items });
+  };
+
+  // 성공 토스트 없음(행이 표에서 사라지는 것으로 충분) — 실패·404만 알린다
+  const deleteRow = async (row: FactoryStatusLedgerRow) => {
+    const tab = ledgerRef.current?.tab;
+    const remove = () => {
+      setLedger((prev) => prev && { ...prev, rows: prev.rows.filter((r) => r.rowId !== row.rowId) });
+      if (tab) setCounts((prev) => prev && adjustCounts(prev, tab, -1, false));
+      if (historyRowId === row.rowId) setHistoryRowId(null);
+    };
+    try {
+      await deleteFactoryStatusRow(row.rowId);
+      remove();
+    } catch (err) {
+      if (err instanceof OfficeApiError && err.httpStatus === 404) {
+        remove();
+        pushToast({ title: "Row no longer exists", body: "Someone else already deleted this row.", durationMs: 8000 });
+        return;
+      }
+      pushToast({
+        title: "Not deleted",
+        body: err instanceof Error ? err.message : "Failed to delete the row.",
+        durationMs: 8000,
+      });
+    }
+  };
+
+  const runConfirm = async () => {
+    if (!confirm) return;
+    setConfirmBusy(true);
+    try {
+      if (confirm.kind === "delete") await deleteRow(confirm.row);
+      else await runBulk(confirm.rowIds, confirm.changes);
+    } finally {
+      setConfirmBusy(false);
+      setConfirm(null);
+    }
+  };
+
+  /**
+   * 행 복제(부분 픽업용) — 동적 컬럼·상태·문의 표시까지 전부 복사(sourceRowId는 created 이력용).
+   * 새 행은 원본 바로 아래에 넣고(정렬 위치는 새로고침 때), 필터에 걸려도 보이게 남겨 둔다.
+   */
+  const duplicateRow = async (rowId: number): Promise<number | null> => {
+    const source = ledgerRef.current?.rows.find((r) => r.rowId === rowId);
+    const tab = ledgerRef.current?.tab;
+    if (!source || !tab) return null;
+    try {
+      const res = await createFactoryStatusRows([
+        {
+          orderDate: source.orderDate,
+          orderNo: source.orderNo,
+          jobNo: source.jobNo,
+          details: source.details ?? "",
+          bayNo: source.bayNo,
+          status: source.status,
+          pickedUpDate: source.pickedUpDate,
+          hasInquiry: source.hasInquiry,
+          extraValues: source.extraValues,
+          sourceRowId: source.rowId,
+        },
+      ]);
+      const created = res.rows[0];
+      if (!created) return null;
+      setLedger((prev) => {
+        if (!prev || prev.tab !== tab) return prev;
+        const rows = [...prev.rows];
+        const index = rows.findIndex((r) => r.rowId === source.rowId);
+        rows.splice(index < 0 ? rows.length : index + 1, 0, created);
+        return { ...prev, rows };
+      });
+      setCounts((prev) => prev && adjustCounts(prev, tab, 1, false));
+      setKeptRowIds((prev) => new Set(prev).add(created.rowId));
+      pushUndo({ kind: "duplicate", row: created });
+      return created.rowId;
+    } catch (err) {
+      pushToast({
+        title: "Not duplicated",
+        body: err instanceof Error ? err.message : "Failed to duplicate the row.",
+        durationMs: 8000,
+      });
+      return null;
+    }
+  };
+
+  const addOption = async (listId: number, label: string): Promise<string | null> => {
+    try {
+      const list = await addFactoryStatusOption(listId, label);
+      setLedger((prev) =>
+        prev && { ...prev, optionLists: prev.optionLists.map((l) => (l.listId === listId ? list : l)) }
+      );
+      const saved = list.options.find((o) => o.label.toLowerCase() === label.toLowerCase());
+      return saved?.label ?? label;
+    } catch (err) {
+      pushToast({
+        title: "Option not added",
+        body: err instanceof Error ? err.message : "Failed to add the option.",
+        durationMs: 8000,
+      });
+      return null;
+    }
+  };
+
+  // 이력 패널의 행(탭 이동·삭제로 목록에서 빠지면 패널도 닫힌 것으로)
+  const historyRow = historyRowId === null ? null : allRows.find((r) => r.rowId === historyRowId) ?? null;
+  const closeHistory = useCallback(() => setHistoryRowId(null), []);
 
   const updateFilters = (patch: Partial<LedgerFilters>) =>
     setFilters((prev) => ({ ...prev, ...patch }));
@@ -204,8 +627,25 @@ export function FactoryStatusLedgerView({ viewSwitch }: { viewSwitch: ReactNode 
             searchInputRef={searchInputRef}
           />
         )}
-        {/* 오른쪽 액션: [편집](F2)·내보내기/가져오기(F5)·docket(F6)은 이 줄에 붙는다 */}
-        <div className="ml-auto">{viewSwitch}</div>
+        {/* 오른쪽 액션: [Edit]·내보내기/가져오기(F5)·docket(F6)은 이 줄에 붙는다 */}
+        <div className="ml-auto flex items-center gap-2">
+          {activeTab !== "history" && (
+            <button
+              type="button"
+              aria-pressed={editMode}
+              onClick={() => setEditMode((on) => !on)}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${
+                editMode
+                  ? "border-[#0070ba] bg-[#0070ba] text-white hover:bg-[#005a96]"
+                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden />
+              {editMode ? "Editing" : "Edit"}
+            </button>
+          )}
+          {viewSwitch}
+        </div>
       </div>
 
       {error && (
@@ -229,8 +669,36 @@ export function FactoryStatusLedgerView({ viewSwitch }: { viewSwitch: ReactNode 
           // 필터가 바뀌면 맨 위로 — 결과가 줄었는데 스크롤이 아래에 남아 빈 화면이 되지 않게
           scrollResetKey={JSON.stringify(filters)}
           emptyMessage={allRows.length > 0 ? "No rows match the filters." : "No rows."}
+          editMode={editMode}
+          optionLists={ledger.optionLists}
+          onCellCommit={commitCell}
+          onAddOption={addOption}
+          onRowChanges={(rowId, changes) => void commitChanges(rowId, changes)}
+          onRowAction={rowAction}
+          onDuplicateRow={duplicateRow}
         />
       ) : null}
+
+      {historyRowId !== null && historyRow && (
+        <FactoryStatusLedgerRowHistoryPanel row={historyRow} onClose={closeHistory} />
+      )}
+
+      {confirm && (
+        <FactoryStatusLedgerConfirmModal
+          title={confirm.kind === "delete" ? "Delete row" : `Change ${confirm.rowIds.length} rows`}
+          message={
+            confirm.kind === "delete"
+              ? `Delete ${[confirm.row.orderNo, confirm.row.jobNo].filter(Boolean).join(" #")}?\nThe row is removed for everyone. Its values stay in History.`
+              : `Change ${confirm.label} for ${confirm.rowIds.length} rows?` +
+                (confirm.skipped > 0 ? `\n${confirm.skipped} selected rows already have it and are skipped.` : "")
+          }
+          confirmLabel={confirm.kind === "delete" ? "Delete" : "Change"}
+          danger={confirm.kind === "delete"}
+          submitting={confirmBusy}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => void runConfirm()}
+        />
+      )}
     </div>
   );
 }

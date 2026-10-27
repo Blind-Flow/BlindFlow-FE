@@ -69,8 +69,8 @@ describe("frozenColumnCount", () => {
 });
 
 describe("formatLedgerDate", () => {
-  it("ISO는 dd/MM/yyyy, 아니면 원문", () => {
-    expect(formatLedgerDate("2026-09-22")).toBe("22/09/2026");
+  it("ISO는 dd-MM-yy, 아니면 원문", () => {
+    expect(formatLedgerDate("2026-09-22")).toBe("22-09-26");
     expect(formatLedgerDate("TBA")).toBe("TBA");
   });
 });

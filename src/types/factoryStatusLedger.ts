@@ -113,3 +113,48 @@ export interface FactoryStatusLogsPage {
   page: number;
   hasNext: boolean;
 }
+
+// =============================================================================
+// 쓰기 API (#358 F2)
+// =============================================================================
+
+// PATCH changes 키 = 이력 field_name. 동적 컬럼은 `col:<columnId>`
+export type FactoryStatusRowFixedFieldKey =
+  | 'order_date'
+  | 'order_no'
+  | 'job_no'
+  | 'details'
+  | 'bay_no'
+  | 'status'
+  | 'picked_up_date'
+  | 'has_inquiry';
+
+export type FactoryStatusRowFieldKey = FactoryStatusRowFixedFieldKey | `col:${number}`;
+
+// 키 없음 = 변경 없음, null = 비움. 값은 전부 문자열(날짜 ISO, 상태 enum 이름, 문의 true/false)
+export type FactoryStatusRowChanges = Partial<Record<FactoryStatusRowFieldKey, string | null>>;
+
+// PATCH /office/factory-status/rows/{rowId}
+export interface FactoryStatusRowUpdateRequest {
+  version: number;
+  changes: FactoryStatusRowChanges;
+}
+
+// POST /office/factory-status/rows 한 행. 붙여넣기 = DATE·JOB#·#·DETAILS만, 복제 = 원본 값 전체 + sourceRowId
+export interface FactoryStatusRowCreateItem {
+  orderDate: string | null;
+  orderNo: string;
+  jobNo: string | null;
+  details: string;
+  bayNo?: string | null;
+  status?: FactoryStatusRowStatus; // 생략 = IN_PROGRESS
+  pickedUpDate?: string | null;
+  hasInquiry?: boolean; // 생략 = false
+  extraValues?: Record<string, string>;
+  sourceRowId?: number | null;
+}
+
+export interface FactoryStatusRowCreateResponse {
+  rows: FactoryStatusLedgerRow[]; // 요청 순서
+  unmatchedClientCodes: string[];
+}

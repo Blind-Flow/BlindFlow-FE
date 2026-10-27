@@ -9,12 +9,43 @@ export function toIsoDate(date: Date): string {
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /**
- * 장부 날짜 표시 — 이사님 장부처럼 dd/MM/yyyy.
+ * 장부 날짜 표시 — 이사님 Job Update 엑셀과 같은 dd-MM-yy(2026-10-27 변경, 처음엔 dd/MM/yyyy).
  * ISO 형식이 아닌 값(가져오기 때 날짜가 아니던 원문, 예: "TBA")은 그대로 돌려준다.
  */
 export function formatLedgerDate(value: string): string {
   const m = ISO_DATE.exec(value);
-  return m ? `${m[3]}/${m[2]}/${m[1]}` : value;
+  return m ? `${m[3]}-${m[2]}-${m[1].slice(2)}` : value;
+}
+
+/** ISO 날짜(yyyy-MM-dd) 형식인지 — 동적 DATE 컬럼의 "형식 안 맞음" 표시용 */
+export function isIsoDate(value: string): boolean {
+  return ISO_DATE.test(value);
+}
+
+const YMD_INPUT = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/;
+const DMY_INPUT = /^(\d{1,2})[-/.](\d{1,2})(?:[-/.](\d{2}|\d{4}))?$/;
+
+function isoIfValid(y: number, m: number, d: number): string | null {
+  const date = new Date(y, m - 1, d);
+  if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) return null;
+  return toIsoDate(date);
+}
+
+/**
+ * 셀 날짜 입력 → ISO. 4자리 연도로 시작하면 연-월-일, 나머지는 일-월-연(호주식).
+ * 22-09-26 · 22/09/26 · 22-09-2026 · 2026-09-22 · 22/9(올해). 구분자는 - / . 모두.
+ * 날짜가 아니거나 없는 날짜(31-02-26)면 null. 빈 입력은 호출하는 쪽에서 "비움"으로 처리.
+ */
+export function parseLedgerDateInput(input: string, today: Date = new Date()): string | null {
+  const text = input.trim();
+  const ymd = YMD_INPUT.exec(text);
+  if (ymd) return isoIfValid(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
+  const dmy = DMY_INPUT.exec(text);
+  if (!dmy) return null;
+  const year = dmy[3] === undefined
+    ? today.getFullYear()
+    : dmy[3].length === 2 ? 2000 + Number(dmy[3]) : Number(dmy[3]);
+  return isoIfValid(year, Number(dmy[2]), Number(dmy[1]));
 }
 
 function monthsAgo(months: number, today: Date): string {

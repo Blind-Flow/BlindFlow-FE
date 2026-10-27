@@ -47,10 +47,10 @@ export function describeRowEvent(log: FactoryStatusRowLog): string {
   return "Row deleted";
 }
 
-/** "2026-10-27T14:05:09" → "27/10/2026 14:05" (BE LocalDateTime, 타임존 변환 없이 그대로) */
+/** "2026-10-27T14:05:09" → "27-10-26 14:05" (BE LocalDateTime, 타임존 변환 없이 그대로) */
 export function formatLogDateTime(value: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
-  return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : value;
+  return m ? `${m[3]}-${m[2]}-${m[1].slice(2)} ${m[4]}:${m[5]}` : value;
 }
 
 /** 삭제된 행 스냅샷(deleted 줄 old_value JSON)에서 보여줄 고정 필드. 동적 컬럼은 이력 정책상 보여주지 않는다. */

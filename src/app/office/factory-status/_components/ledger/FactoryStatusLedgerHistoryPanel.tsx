@@ -21,7 +21,7 @@ function EmptyValue() {
   return <span className="italic text-slate-400">(empty)</span>;
 }
 
-function ChangeCell({ log }: { log: FactoryStatusRowLog }) {
+export function ChangeCell({ log }: { log: FactoryStatusRowLog }) {
   const oldText = formatLogValue(log.fieldName, log.oldValue);
   const newText = formatLogValue(log.fieldName, log.newValue);
   return (
@@ -37,7 +37,7 @@ function ChangeCell({ log }: { log: FactoryStatusRowLog }) {
   );
 }
 
-function DeletedRowCell({
+export function DeletedRowCell({
   log,
   expanded,
   onToggle,

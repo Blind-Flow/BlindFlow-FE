@@ -28,7 +28,7 @@ function log(overrides: Partial<FactoryStatusRowLog>): FactoryStatusRowLog {
 
 describe("formatLogValue", () => {
   it("날짜·상태·문의 표시를 화면 형식으로, 나머지는 그대로", () => {
-    expect(formatLogValue("picked_up_date", "2026-10-27")).toBe("27/10/2026");
+    expect(formatLogValue("picked_up_date", "2026-10-27")).toBe("27-10-26");
     expect(formatLogValue("status", "READY_FOR_PICKUP")).toBe("Ready");
     expect(formatLogValue("has_inquiry", "true")).toBe("On");
     expect(formatLogValue("bay_no", "38")).toBe("38");
@@ -49,8 +49,8 @@ describe("describeRowEvent / logKind", () => {
 });
 
 describe("formatLogDateTime", () => {
-  it("타임존 변환 없이 dd/MM/yyyy HH:mm", () => {
-    expect(formatLogDateTime("2026-10-27T09:05:30.123")).toBe("27/10/2026 09:05");
+  it("타임존 변환 없이 dd-MM-yy HH:mm", () => {
+    expect(formatLogDateTime("2026-10-27T09:05:30.123")).toBe("27-10-26 09:05");
   });
 });
 
@@ -67,7 +67,7 @@ describe("parseDeletedRowSnapshot", () => {
     );
     expect(fields?.find((f) => f.label === "JOB#")?.value).toBe("ABC-1");
     expect(fields?.find((f) => f.label === "STATUS")?.value).toBe("Hold");
-    expect(fields?.find((f) => f.label === "DATE")?.value).toBe("01/09/2026");
+    expect(fields?.find((f) => f.label === "DATE")?.value).toBe("01-09-26");
     expect(fields?.find((f) => f.label === "Inquiry")?.value).toBe("On");
     expect(fields?.find((f) => f.label === "BAY#")?.value).toBeNull();
     expect(parseDeletedRowSnapshot("{oops")).toBeNull();

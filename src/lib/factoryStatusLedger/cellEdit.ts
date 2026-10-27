@@ -72,7 +72,7 @@ export function exactOption(list: FactoryStatusOptionList, text: string): Factor
 }
 
 /**
- * 지우지 않고 두는 기존 값 표시(편집 모드에서만 보여 줌). 날짜 컬럼에 날짜가 아닌 원문, 드롭다운 컬럼에 목록에 없는 값.
+ * 지우지 않고 두는 기존 값 표시(쓰기 권한자에게만 보여 줌). 날짜 컬럼에 날짜가 아닌 원문, 드롭다운 컬럼에 목록에 없는 값.
  * 숨긴 항목 값은 "목록에 없는 값"이 아니다(예전에 고른 값).
  */
 export function cellValueWarning(

@@ -106,3 +106,32 @@ export function isDateColumn(column: FactoryStatusColumn): boolean {
     (column.systemField === null && column.valueType === "DATE")
   );
 }
+
+/**
+ * 그룹 헤더 이름 변경 대상(#358 F3). 화면에서 병합된 컬럼들 + 그 사이·양끝에 붙어 있는 숨긴 같은 그룹 컬럼.
+ * 숨긴 컬럼을 빼면 다시 보였을 때 옛 이름으로 그룹이 갈라지므로 전체(숨김 포함) 순서에서 같은 이름이 이어진 구간을 잡는다.
+ */
+export function groupColumnIds(columns: FactoryStatusColumn[], visibleIds: number[]): number[] {
+  const ordered = [...columns].sort((a, b) => a.sortOrder - b.sortOrder);
+  const result = new Set<number>();
+  for (const id of visibleIds) {
+    const index = ordered.findIndex((c) => c.columnId === id);
+    if (index < 0) continue;
+    const label = ordered[index].groupLabel || null;
+    result.add(id);
+    if (label === null) continue;
+    for (let i = index - 1; i >= 0 && (ordered[i].groupLabel || null) === label; i--) result.add(ordered[i].columnId);
+    for (let i = index + 1; i < ordered.length && (ordered[i].groupLabel || null) === label; i++) result.add(ordered[i].columnId);
+  }
+  return ordered.filter((c) => result.has(c.columnId)).map((c) => c.columnId);
+}
+
+/** 그룹 지정 입력칸 추천값 — 지금 쓰는 그룹 이름(중복 없이, 화면 순서) */
+export function existingGroupLabels(columns: FactoryStatusColumn[]): string[] {
+  const labels: string[] = [];
+  for (const column of visibleColumns(columns)) {
+    const label = column.groupLabel || null;
+    if (label !== null && !labels.includes(label)) labels.push(label);
+  }
+  return labels;
+}

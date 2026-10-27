@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ClipboardEvent, CSSProperties, KeyboardEvent, MouseEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { ChevronDown } from "lucide-react";
 
 import {
   cellRawValue,
@@ -20,11 +21,14 @@ import {
   resolveCellInput,
 } from "@/lib/factoryStatusLedger/cellEdit";
 import { nextCellPosition, scrollToReveal } from "@/lib/factoryStatusLedger/cellNavigation";
+import { canInsertColumn } from "@/lib/factoryStatusLedger/columnManagement";
 import type { CellPosition } from "@/lib/factoryStatusLedger/cellNavigation";
 import { formatLedgerDate } from "@/lib/factoryStatusLedger/dates";
 import { LEDGER_STATUS_LABELS, ledgerRowColor } from "@/lib/factoryStatusLedger/rowColor";
 import { useToast } from "@/lib/notifications/toast/useToast";
 import { FactoryStatusLedgerCellEditor } from "./FactoryStatusLedgerCellEditor";
+import { FactoryStatusLedgerColumnMenu } from "./FactoryStatusLedgerColumnMenu";
+import type { ColumnMenuAction, ColumnMenuTarget } from "./FactoryStatusLedgerColumnMenu";
 import type { CellEditMode, CellMove } from "./FactoryStatusLedgerCellEditor";
 import { FactoryStatusLedgerRowMenu } from "./FactoryStatusLedgerRowMenu";
 import type { RowMenuAction } from "./FactoryStatusLedgerRowMenu";
@@ -77,31 +81,33 @@ const WARNING_MARK =
  * 행 가상 스크롤: 보이는 행(+여유분)만 그리고 위·아래는 빈 spacer 행으로 높이를 채운다.
  * 행 높이가 가변이라 그린 행은 실제 높이를 재서(measureElement) 위치를 보정한다.
  * 페이지가 아니라 표 안에서 스크롤해야 헤더 고정이 유지되므로 컨테이너 높이를 창에 맞춘다.
- * 셀 선택·키보드 이동(엑셀식)은 보기·편집 모드 모두. 값 편집은 편집 모드에서만:
+ * 셀 선택·키보드 이동(엑셀식)은 읽기 전용 Office도. 값 편집은 쓰기 권한자(canEdit)만 — 편집 모드 토글 없음:
  * 바로 타이핑 = 덮어쓰기, Enter·F2·더블클릭 = 이어서 편집, 확정 = onCellCommit(저장 순서는 View의 큐).
  * 상태 칸은 클릭·Enter·F2·Space로 색 견본 드롭다운(상태 + Inquiry) → onRowChanges.
  * 행 번호 칸 클릭(Shift = 범위, Ctrl = 하나씩 추가)으로 여러 행 선택, 우클릭 = 행 메뉴 → onRowAction.
- * 셀 하나 단위: Ctrl+C = 보이는 값 복사(보기 모드도), 편집 모드 Delete = 비우기·Backspace = 비우고 편집·Ctrl+V = 값 하나 붙이기.
+ * 셀 하나 단위: Ctrl+C = 보이는 값 복사(읽기 전용도), 쓰기 권한자 Delete = 비우기·Backspace = 비우고 편집·Ctrl+V = 값 하나 붙이기.
  * 여러 칸·여러 행 붙여넣기는 F4(새 행 등록)·F7-2(범위) — 지금은 안내만. Ctrl+Z는 View(저장 기록을 들고 있음).
+ * 헤더 우클릭·칸 오른쪽 ▾ = 컬럼·그룹 메뉴(쓰기 권한자, F3) → onColumnAction.
  */
 export function FactoryStatusLedgerTable({
   columns,
   rows,
   scrollResetKey,
   emptyMessage = "No rows.",
-  editMode = false,
+  canEdit = false,
   optionLists,
   onCellCommit,
   onAddOption,
   onRowChanges,
   onRowAction,
   onDuplicateRow,
+  onColumnAction,
 }: {
   columns: FactoryStatusColumn[];
   rows: FactoryStatusLedgerRow[];
   scrollResetKey?: string;
   emptyMessage?: string;
-  editMode?: boolean;
+  canEdit?: boolean;
   optionLists: FactoryStatusOptionList[];
   /** 셀 확정. value = PATCH 값(null = 비움). 같은 값이면 저장 안 하는 판단은 받는 쪽 */
   onCellCommit: (rowId: number, column: FactoryStatusColumn, value: string | null) => void;
@@ -113,6 +119,8 @@ export function FactoryStatusLedgerTable({
   onRowAction: (action: RowMenuAction, rowIds: number[]) => void;
   /** 행 복제 → 새 행 id(실패 = null). 새 행을 선택해 둔다 */
   onDuplicateRow: (rowId: number) => Promise<number | null>;
+  /** 헤더 메뉴(F3). 입력 창·저장은 받는 쪽 */
+  onColumnAction?: (action: ColumnMenuAction, target: ColumnMenuTarget) => void;
 }) {
   const { pushToast } = useToast();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -126,16 +134,9 @@ export function FactoryStatusLedgerTable({
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; rowIds: number[]; single: number | null } | null>(
     null
   );
+  const [columnMenu, setColumnMenu] = useState<{ x: number; y: number; target: ColumnMenuTarget } | null>(null);
   // 상태 드롭다운이 열린 칸(td — 메뉴 위치 기준)
   const [statusMenu, setStatusMenu] = useState<{ rowId: number; cell: HTMLElement } | null>(null);
-
-  // 편집 모드를 끄면 열린 입력칸·메뉴는 취소
-  useEffect(() => {
-    if (!editMode) {
-      setEditing(null);
-      setStatusMenu(null);
-    }
-  }, [editMode]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -222,7 +223,7 @@ export function FactoryStatusLedgerTable({
   };
 
   const openStatusMenu = (row: FactoryStatusLedgerRow, column: FactoryStatusColumn, cell?: HTMLElement | null) => {
-    if (!editMode) return;
+    if (!canEdit) return;
     const target =
       cell ?? scrollRef.current?.querySelector<HTMLElement>(`[data-cell="${row.rowId}-${column.columnId}"]`);
     if (!target) return;
@@ -291,6 +292,62 @@ export function FactoryStatusLedgerTable({
     setRowMenu({ x: e.clientX, y: e.clientY, rowIds: [row.rowId], single: row.rowId });
   };
 
+  // 헤더 메뉴 — 우클릭(마우스 위치) 또는 ▾ 버튼(버튼 아래)
+  const openColumnMenu = (target: ColumnMenuTarget, x: number, y: number) => {
+    if (!canEdit || !onColumnAction || editing) return;
+    setStatusMenu(null);
+    setRowMenu(null);
+    setColumnMenu({ x, y, target });
+  };
+
+  const closeColumnMenu = (refocus: boolean) => {
+    setColumnMenu(null);
+    if (refocus) scrollRef.current?.focus({ preventScroll: true });
+  };
+
+  const chooseColumnAction = (action: ColumnMenuAction) => {
+    const menu = columnMenu;
+    closeColumnMenu(false);
+    if (menu) onColumnAction?.(action, menu.target);
+  };
+
+  const columnTarget = (column: FactoryStatusColumn, index: number): ColumnMenuTarget => ({
+    kind: "column",
+    column,
+    canInsertLeft: canInsertColumn(index, frozenCount, "left"),
+    canInsertRight: canInsertColumn(index, frozenCount, "right"),
+  });
+
+  // 헤더 칸 공통: 우클릭 핸들러 + hover 때 보이는 ▾ 버튼
+  const headerMenuProps = (target: ColumnMenuTarget) =>
+    canEdit && onColumnAction
+      ? {
+          onContextMenu: (e: MouseEvent) => {
+            e.preventDefault();
+            openColumnMenu(target, e.clientX, e.clientY);
+          },
+        }
+      : {};
+
+  const headerMenuButton = (target: ColumnMenuTarget) =>
+    canEdit && onColumnAction ? (
+      <button
+        type="button"
+        aria-label="Column menu"
+        tabIndex={-1}
+        onMouseDown={(e) => {
+          // 표 포커스·셀 선택에 영향 없이 메뉴만
+          e.preventDefault();
+          e.stopPropagation();
+          const rect = e.currentTarget.getBoundingClientRect();
+          openColumnMenu(target, rect.left, rect.bottom + 2);
+        }}
+        className="absolute right-0 top-0 flex h-full w-4 items-center justify-center text-slate-500 opacity-0 hover:bg-slate-200 group-hover:opacity-100"
+      >
+        <ChevronDown className="h-3 w-3" aria-hidden />
+      </button>
+    ) : null;
+
   const closeRowMenu = (refocus: boolean) => {
     setRowMenu(null);
     if (refocus) scrollRef.current?.focus({ preventScroll: true });
@@ -358,7 +415,7 @@ export function FactoryStatusLedgerTable({
   const onClipboardPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     e.preventDefault();
     scrollRef.current?.focus({ preventScroll: true });
-    if (!editMode || !position) return;
+    if (!canEdit || !position) return;
     // 엑셀에서 셀 하나를 복사하면 끝에 줄바꿈이 붙는다
     const text = e.clipboardData.getData("text/plain").replace(/\r?\n$/, "");
     if (/[\t\r\n]/.test(text)) {
@@ -392,7 +449,7 @@ export function FactoryStatusLedgerTable({
   };
 
   const startEdit = (row: FactoryStatusLedgerRow, column: FactoryStatusColumn, mode: CellEditMode, typed?: string) => {
-    if (!editMode || !cellEditorKind(column)) return;
+    if (!canEdit || !cellEditorKind(column)) return;
     setSelected({ rowId: row.rowId, columnId: column.columnId });
     setEditing({
       rowId: row.rowId,
@@ -434,9 +491,9 @@ export function FactoryStatusLedgerTable({
         return true;
       }
       if (!label) onCellCommit(row.rowId, column, null);
-      else if (exact) onCellCommit(row.rowId, column, exact.label);
+      else if (exact && !exact.hidden) onCellCommit(row.rowId, column, exact.label);
       else if (list) {
-        // 목록에 추가한 뒤 그 이름으로 저장(대소문자는 BE가 저장한 대로)
+        // 목록에 추가한 뒤 그 이름으로 저장(대소문자는 BE가 저장한 대로). 숨긴 같은 이름이면 BE가 숨김을 풀고 그 항목을 돌려줌
         void onAddOption(list.listId, label).then((saved) => {
           if (saved) onCellCommit(row.rowId, column, saved);
         });
@@ -472,16 +529,16 @@ export function FactoryStatusLedgerTable({
       return;
     }
     if (ctrlKey && !e.shiftKey && e.code === "KeyV" && position) {
-      if (!editMode) {
+      if (!canEdit) {
         e.preventDefault();
-        pushToast({ title: "View mode", body: "Turn on Edit to paste.", durationMs: 3000 });
+        pushToast({ title: "Read only", body: "You don't have permission to edit.", durationMs: 3000 });
         return;
       }
       preparePaste();
       return;
     }
 
-    if (editMode && position && !ctrlKey && cellEditorKind(visible[position.col])) {
+    if (canEdit && position && !ctrlKey && cellEditorKind(visible[position.col])) {
       const row = rows[position.row];
       const column = visible[position.col];
       if (e.key === "Delete") {
@@ -497,7 +554,7 @@ export function FactoryStatusLedgerTable({
       }
     }
 
-    if (editMode && position) {
+    if (canEdit && position) {
       const row = rows[position.row];
       const column = visible[position.col];
       if (column.systemField === "STATUS" && (e.key === "Enter" || e.key === "F2" || e.key === " ") && !ctrlKey) {
@@ -574,12 +631,16 @@ export function FactoryStatusLedgerTable({
             onSubmit={(text, move, addOption) => commitText(row, column, text, move, false, addOption)}
             onBlurCommit={(text) => commitText(row, column, text, null, true)}
             onCancel={() => finishEdit(null, true)}
+            onEditList={
+              onColumnAction &&
+              (() => onColumnAction({ kind: "edit-list" }, columnTarget(column, visible.indexOf(column))))
+            }
           />
         </td>
       );
     }
 
-    const warning = editMode ? cellValueWarning(row, column, optionLists) : null;
+    const warning = canEdit ? cellValueWarning(row, column, optionLists) : null;
     const handlers = { onMouseDown, onDoubleClick, onContextMenu: (e: MouseEvent) => openRowMenu(row, column, e) };
 
     if (column.systemField === "STATUS") {
@@ -587,11 +648,11 @@ export function FactoryStatusLedgerTable({
         <td
           key={column.columnId}
           data-cell={`${row.rowId}-${column.columnId}`}
-          className={`${singleLine} ${editMode ? "cursor-pointer" : ""}`}
+          className={`${singleLine} ${canEdit ? "cursor-pointer" : ""}`}
           style={style}
           onMouseDown={onMouseDown}
           onContextMenu={handlers.onContextMenu}
-          // 편집 모드에서는 클릭 한 번으로 색 드롭다운(엑셀 채우기 색 고르듯)
+          // 쓰기 권한자는 클릭 한 번으로 색 드롭다운(엑셀 채우기 색 고르듯)
           onClick={(e) => openStatusMenu(row, column, e.currentTarget)}
         >
           {LEDGER_STATUS_LABELS[row.status]}
@@ -648,10 +709,8 @@ export function FactoryStatusLedgerTable({
     <div
       ref={scrollRef}
       // relative z-0: sticky 헤더(z-index)가 표 밖 드롭다운(Client 필터 등) 위로 올라오지 않게 쌓임 맥락을 가둔다
-      // tabIndex: 셀 클릭으로 포커스를 받아 방향키 이동. 편집 모드는 굵은 파란 테두리로 구분
-      className={`relative z-0 overflow-auto rounded-md bg-white outline-none ${
-        editMode ? "border-2 border-[#0070ba]" : "border border-slate-300"
-      }`}
+      // tabIndex: 셀 클릭으로 포커스를 받아 방향키 이동
+      className="relative z-0 overflow-auto rounded-md border border-slate-300 bg-white outline-none"
       style={{ height: height ?? undefined }}
       tabIndex={0}
       onKeyDown={onKeyDown}
@@ -687,12 +746,21 @@ export function FactoryStatusLedgerTable({
               const column = visible[group.startIndex];
               const isFrozen = group.startIndex < frozenCount;
               const lastIndex = group.startIndex + group.span - 1;
+              const headerTarget: ColumnMenuTarget =
+                group.groupLabel === null
+                  ? columnTarget(column, group.startIndex)
+                  : {
+                      kind: "group",
+                      groupLabel: group.groupLabel,
+                      columnIds: visible.slice(group.startIndex, lastIndex + 1).map((c) => c.columnId),
+                    };
               return (
                 <th
                   key={`${group.startIndex}-${group.groupLabel ?? column.columnId}`}
                   colSpan={group.span}
                   rowSpan={group.groupLabel === null ? 2 : 1}
-                  className={`${CELL_BORDER} ${frozenEdge(lastIndex)} bg-slate-100 px-1.5 text-center font-semibold whitespace-nowrap`}
+                  {...headerMenuProps(headerTarget)}
+                  className={`${CELL_BORDER} ${frozenEdge(lastIndex)} group bg-slate-100 px-1.5 text-center font-semibold whitespace-nowrap`}
                   style={{
                     position: "sticky",
                     top: 0,
@@ -701,6 +769,7 @@ export function FactoryStatusLedgerTable({
                   }}
                 >
                   {group.groupLabel ?? column.label}
+                  {headerMenuButton(headerTarget)}
                 </th>
               );
             })}
@@ -716,7 +785,8 @@ export function FactoryStatusLedgerTable({
                   return (
                     <th
                       key={column.columnId}
-                      className={`${CELL_BORDER} ${frozenEdge(index)} bg-slate-100 px-1.5 text-center font-semibold whitespace-nowrap`}
+                      {...headerMenuProps(columnTarget(column, index))}
+                      className={`${CELL_BORDER} ${frozenEdge(index)} group bg-slate-100 px-1.5 text-center font-semibold whitespace-nowrap`}
                       style={{
                         position: "sticky",
                         top: HEADER_ROW_HEIGHT,
@@ -725,6 +795,7 @@ export function FactoryStatusLedgerTable({
                       }}
                     >
                       {column.label}
+                      {headerMenuButton(columnTarget(column, index))}
                     </th>
                   );
                 })
@@ -801,9 +872,18 @@ export function FactoryStatusLedgerTable({
           y={rowMenu.y}
           row={rowMenu.single === null ? null : rows.find((r) => r.rowId === rowMenu.single) ?? null}
           selectedCount={rowMenu.rowIds.length}
-          editMode={editMode}
+          canEdit={canEdit}
           onAction={chooseRowAction}
           onClose={closeRowMenu}
+        />
+      )}
+      {columnMenu && (
+        <FactoryStatusLedgerColumnMenu
+          x={columnMenu.x}
+          y={columnMenu.y}
+          target={columnMenu.target}
+          onAction={chooseColumnAction}
+          onClose={closeColumnMenu}
         />
       )}
       {rows.length === 0 && (

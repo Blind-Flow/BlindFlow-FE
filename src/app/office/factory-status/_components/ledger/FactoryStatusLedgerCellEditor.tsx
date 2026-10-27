@@ -38,6 +38,7 @@ export function FactoryStatusLedgerCellEditor({
   onSubmit,
   onBlurCommit,
   onCancel,
+  onEditList,
 }: {
   kind: CellEditorKind;
   initialText: string;
@@ -47,6 +48,8 @@ export function FactoryStatusLedgerCellEditor({
   onSubmit: (text: string, move: CellMove | null, addOption?: boolean) => boolean;
   onBlurCommit: (text: string) => void;
   onCancel: () => void;
+  /** 드롭다운 맨 아래 "Edit list…"(F3) — 입력을 취소하고 목록 관리 창으로 */
+  onEditList?: () => void;
 }) {
   const [text, setText] = useState(initialText);
   const inputRef = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
@@ -94,6 +97,13 @@ export function FactoryStatusLedgerCellEditor({
         onSubmit={submit}
         onCancel={cancel}
         onBlur={onBlur}
+        onEditList={
+          onEditList &&
+          (() => {
+            cancel();
+            onEditList();
+          })
+        }
       />
     );
   }
@@ -175,6 +185,7 @@ function SelectEditor({
   onSubmit,
   onCancel,
   onBlur,
+  onEditList,
 }: {
   inputRef: RefObject<(HTMLInputElement & HTMLTextAreaElement) | null>;
   text: string;
@@ -184,12 +195,15 @@ function SelectEditor({
   onSubmit: (text: string, move: CellMove | null, addOption?: boolean) => void;
   onCancel: () => void;
   onBlur: () => void;
+  onEditList?: () => void;
 }) {
   // edit 모드(기존 값으로 시작)는 목록을 좁히지 않고 전체를 보여 주고 지금 값에 커서를 둔다
   const [filtering, setFiltering] = useState(mode === "replace");
   const query = filtering ? text : "";
   const matches = matchingOptions(optionList, query);
-  const exact = exactOption(optionList, text);
+  // 숨긴 항목은 없는 것처럼 — 같은 이름을 치면 "Add 'X'"가 나오고, 고르면 BE가 숨김을 풀어 준다(2026-10-28)
+  const found = exactOption(optionList, text);
+  const exact = found && !found.hidden ? found : null;
   const items: SelectItem[] = matches.map((o) => ({ kind: "option", label: o.label }));
   if (text.trim() && !exact) items.push({ kind: "add", label: text.trim() });
 
@@ -305,6 +319,19 @@ function SelectEditor({
                 {item.kind === "add" ? `Add '${item.label}'` : item.label}
               </li>
             ))}
+            {onEditList && (
+              <li
+                role="option"
+                aria-selected={false}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onEditList();
+                }}
+                className="cursor-pointer border-t border-slate-200 px-2 py-1 text-slate-500 hover:bg-slate-100"
+              >
+                Edit list…
+              </li>
+            )}
           </ul>,
           document.body
         )}

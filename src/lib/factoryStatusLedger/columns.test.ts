@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { frozenColumnCount, headerGroups, visibleColumns } from "./columns";
+import {
+  existingGroupLabels,
+  frozenColumnCount,
+  groupColumnIds,
+  headerGroups,
+  visibleColumns,
+} from "./columns";
 import { formatLedgerDate } from "./dates";
 import { ledgerRowColor } from "./rowColor";
 import type { FactoryStatusColumn, FactoryStatusSystemField } from "@/types/factoryStatusLedger";
@@ -83,5 +89,43 @@ describe("ledgerRowColor", () => {
     expect(ledgerRowColor("PICKED_UP", true)).toBe("#00B050");
     expect(ledgerRowColor("HOLD", true)).toBe("#FFC000");
     expect(ledgerRowColor("CANCELLED", true)).toBe("#FF0000");
+  });
+});
+
+describe("groupColumnIds", () => {
+  it("병합된 컬럼 + 붙어 있는 숨긴 같은 그룹 컬럼", () => {
+    const before = col("X", { group: "ROLLER" , hidden: true });
+    const a = col("CUTTING", { group: "ROLLER" });
+    const hidden = col("BY", { group: "ROLLER", hidden: true });
+    const b = col("PACKING", { group: "ROLLER" });
+    const other = col("CUTTING", { group: "VB" });
+    const columns = [other, b, hidden, a, before];
+    expect(groupColumnIds(columns, [a.columnId, b.columnId])).toEqual([
+      before.columnId,
+      a.columnId,
+      hidden.columnId,
+      b.columnId,
+    ]);
+  });
+
+  it("떨어진 같은 이름 그룹은 포함하지 않음", () => {
+    const a = col("CUTTING", { group: "ROLLER" });
+    const gap = col("MEMO");
+    const far = col("CUTTING", { group: "ROLLER" });
+    expect(groupColumnIds([a, gap, far], [a.columnId])).toEqual([a.columnId]);
+  });
+});
+
+describe("existingGroupLabels", () => {
+  it("보이는 컬럼의 그룹 이름, 중복 없이 화면 순서", () => {
+    const columns = [
+      col("A", { group: "ROLLER" }),
+      col("B", { group: "ROLLER" }),
+      col("C"),
+      col("D", { group: "VB" }),
+      col("E", { group: "HIDDEN", hidden: true }),
+      col("F", { group: "ROLLER" }),
+    ];
+    expect(existingGroupLabels(columns)).toEqual(["ROLLER", "VB"]);
   });
 });

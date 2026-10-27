@@ -5,6 +5,10 @@
 
 import { officeFetcher } from './office';
 import type {
+  FactoryStatusColumn,
+  FactoryStatusColumnCreateRequest,
+  FactoryStatusColumnOrderRequest,
+  FactoryStatusColumnUpdateRequest,
   FactoryStatusLedgerResponse,
   FactoryStatusLedgerRow,
   FactoryStatusLedgerTab,
@@ -103,5 +107,88 @@ export function addFactoryStatusOption(
     method: 'POST',
     headers: JSON_HEADERS,
     body: JSON.stringify({ label }),
+  });
+}
+
+// ----------------------------------------------------------------------------- 컬럼·목록 관리(F3)
+// 컬럼 API 응답 = 컬럼 정의 전체(재번호로 다른 컬럼 version도 바뀌므로 화면은 통째로 교체).
+// 409(컬럼 version 4092·순서 id 집합 4093)의 result도 최신 컬럼 정의 전체.
+
+/** 동적 컬럼 삽입(afterColumnId 뒤, null = 맨 앞) */
+export function createFactoryStatusColumn(
+  request: FactoryStatusColumnCreateRequest
+): Promise<FactoryStatusColumn[]> {
+  return officeFetcher<FactoryStatusColumn[]>(`${BASE}/columns`, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(request),
+  });
+}
+
+/** 라벨·그룹·타입·목록·숨김 변경. 고정 컬럼은 라벨·그룹만(나머지 400) */
+export function updateFactoryStatusColumn(
+  columnId: number,
+  request: FactoryStatusColumnUpdateRequest
+): Promise<FactoryStatusColumn[]> {
+  return officeFetcher<FactoryStatusColumn[]>(`${BASE}/columns/${columnId}`, {
+    method: 'PATCH',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(request),
+  });
+}
+
+/** 순서 일괄 변경(드래그). version은 보지 않고 id 집합만 검사 */
+export function reorderFactoryStatusColumns(
+  request: FactoryStatusColumnOrderRequest
+): Promise<FactoryStatusColumn[]> {
+  return officeFetcher<FactoryStatusColumn[]>(`${BASE}/columns/order`, {
+    method: 'PUT',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(request),
+  });
+}
+
+/** 여러 컬럼의 그룹을 한 번에(상위 헤더 이름 변경·그룹 지정). null = 그룹 풀기 */
+export function changeFactoryStatusColumnGroup(
+  columnIds: number[],
+  groupLabel: string | null
+): Promise<FactoryStatusColumn[]> {
+  return officeFetcher<FactoryStatusColumn[]>(`${BASE}/columns/group`, {
+    method: 'PATCH',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ columnIds, groupLabel }),
+  });
+}
+
+/** 드롭다운 목록 추가. 응답 = 만든 목록(항목 없음) */
+export function createFactoryStatusOptionList(name: string): Promise<FactoryStatusOptionList> {
+  return officeFetcher<FactoryStatusOptionList>(`${BASE}/option-lists`, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ name }),
+  });
+}
+
+/** 목록 이름 변경(대소문자 무시 중복 409). 응답 = 목록 전체 */
+export function renameFactoryStatusOptionList(
+  listId: number,
+  name: string
+): Promise<FactoryStatusOptionList> {
+  return officeFetcher<FactoryStatusOptionList>(`${BASE}/option-lists/${listId}`, {
+    method: 'PATCH',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ name }),
+  });
+}
+
+/** 항목 이름 변경·숨김(바뀐 값만). 행 값은 그대로. 응답 = 그 항목이 속한 목록 전체 */
+export function updateFactoryStatusOption(
+  optionId: number,
+  changes: { label?: string; hidden?: boolean }
+): Promise<FactoryStatusOptionList> {
+  return officeFetcher<FactoryStatusOptionList>(`${BASE}/options/${optionId}`, {
+    method: 'PATCH',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(changes),
   });
 }

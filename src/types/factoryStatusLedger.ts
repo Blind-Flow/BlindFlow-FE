@@ -158,3 +158,32 @@ export interface FactoryStatusRowCreateResponse {
   rows: FactoryStatusLedgerRow[]; // 요청 순서
   unmatchedClientCodes: string[];
 }
+
+// =============================================================================
+// 컬럼·목록 관리 API (#358 F3, BE #365) — 컬럼 API 응답은 모두 컬럼 정의 전체(숨김 포함, sortOrder 순)
+// =============================================================================
+
+// POST /office/factory-status/columns — 동적 컬럼만 만들 수 있음
+export interface FactoryStatusColumnCreateRequest {
+  afterColumnId: number | null; // 이 컬럼 바로 뒤(숨긴 컬럼도 가능), null = 맨 앞
+  label: string;
+  groupLabel: string | null; // null = 그룹 없음
+  valueType: FactoryStatusValueType;
+  optionListId?: number | null; // SELECT만, 다른 타입이면 보내지 않음
+}
+
+// PATCH /office/factory-status/columns/{columnId} — 바뀐 값만(키 없음 = 변경 없음)
+export interface FactoryStatusColumnUpdateRequest {
+  version: number;
+  label?: string;
+  groupLabel?: string; // "" = 그룹에서 빠짐(null은 변경 없음으로 처리됨)
+  valueType?: FactoryStatusValueType; // SELECT가 아니게 바꾸면 목록은 BE가 비움
+  optionListId?: number;
+  hidden?: boolean;
+}
+
+// PUT /office/factory-status/columns/order
+export interface FactoryStatusColumnOrderRequest {
+  columnIds: number[]; // 새 순서의 전체 id(숨김 포함)
+  moved?: { columnId: number; groupLabel: string | null }; // 옮긴 컬럼의 이동 후 그룹
+}

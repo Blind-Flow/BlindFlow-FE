@@ -82,7 +82,8 @@ function FactoryStatusPageContent() {
     );
   }
 
-  return <FactoryStatusLedgerView viewSwitch={viewSwitch} />;
+  // 지금은 쓰기 권한자만 여기 오지만, 컷오버 때 분기를 풀면 읽기 전용 Office도 같은 화면을 본다
+  return <FactoryStatusLedgerView viewSwitch={viewSwitch} canEdit={canEditFactoryStatus} />;
 }
 
 export default function FactoryStatusPage() {

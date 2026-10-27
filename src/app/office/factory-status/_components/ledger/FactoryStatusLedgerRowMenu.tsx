@@ -47,7 +47,7 @@ function Swatch({ color }: { color: string | null }) {
 
 /**
  * 행 우클릭 메뉴(#358 F2 작업 5).
- * - 행 하나: 상태(색 견본)·Inquiry·복제·이력·삭제. 보기 모드는 이력만.
+ * - 행 하나: 상태(색 견본)·Inquiry·복제·이력·삭제. 읽기 전용은 이력만.
  * - 여러 행(행 번호 칸으로 선택): 상태·Inquiry 켜기/끄기만(삭제·같은 값 채우기는 제외 — 2026-10-27 결정).
  * x·y = 마우스 위치(화면 밖으로 나가지 않게 보정).
  */
@@ -56,7 +56,7 @@ export function FactoryStatusLedgerRowMenu({
   y,
   row,
   selectedCount,
-  editMode,
+  canEdit,
   onAction,
   onClose,
 }: {
@@ -64,7 +64,7 @@ export function FactoryStatusLedgerRowMenu({
   y: number;
   row: FactoryStatusLedgerRow | null; // null = 여러 행
   selectedCount: number;
-  editMode: boolean;
+  canEdit: boolean;
   onAction: (action: RowMenuAction) => void;
   onClose: (refocus: boolean) => void;
 }) {
@@ -72,7 +72,7 @@ export function FactoryStatusLedgerRowMenu({
   const [position, setPosition] = useState({ top: y, left: x });
 
   const items: MenuItem[] = [];
-  if (editMode) {
+  if (canEdit) {
     STATUS_ORDER.forEach((status) =>
       items.push({
         key: status,
@@ -110,7 +110,7 @@ export function FactoryStatusLedgerRowMenu({
     }
   }
   if (row) {
-    if (editMode) {
+    if (canEdit) {
       items.push({
         key: "duplicate",
         action: { kind: "duplicate" },
@@ -125,7 +125,7 @@ export function FactoryStatusLedgerRowMenu({
       label: "View history",
       icon: <History className="h-3.5 w-3.5 text-slate-500" />,
     });
-    if (editMode) {
+    if (canEdit) {
       items.push({
         key: "delete",
         action: { kind: "delete" },
@@ -181,8 +181,8 @@ export function FactoryStatusLedgerRowMenu({
           {selectedCount} rows selected
         </div>
       )}
-      {!editMode && !row && (
-        <div className="px-2 py-1.5 text-slate-500">Turn on Edit to change rows.</div>
+      {!canEdit && !row && (
+        <div className="px-2 py-1.5 text-slate-500">Read only — you can't change rows.</div>
       )}
       {items.map((item, index) => (
         <div key={item.key}>

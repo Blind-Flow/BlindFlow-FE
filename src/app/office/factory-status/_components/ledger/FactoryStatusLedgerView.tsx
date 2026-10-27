@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { AlertTriangle, Pencil } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 
 import { OfficeApiError, isOfficeForbiddenError } from "@/lib/api/office";
 import {
@@ -13,6 +13,8 @@ import {
   getFactoryStatusLedger,
   updateFactoryStatusRow,
 } from "@/lib/api/officeFactoryStatusLedger";
+import { existingGroupLabels, groupColumnIds, visibleColumns } from "@/lib/factoryStatusLedger/columns";
+import { columnInsertPlacement, columnTypeChange } from "@/lib/factoryStatusLedger/columnManagement";
 import { pickedUpFromForPeriod } from "@/lib/factoryStatusLedger/dates";
 import type { PickedUpPeriod } from "@/lib/factoryStatusLedger/dates";
 import {
@@ -31,13 +33,20 @@ import { createRowPatchQueue } from "@/lib/factoryStatusLedger/rowPatchQueue";
 import { LEDGER_STATUS_LABELS } from "@/lib/factoryStatusLedger/rowColor";
 import { useToast } from "@/lib/notifications/toast/useToast";
 import { OfficeEquipmentForbiddenNotice } from "@/app/office/_components/OfficeEquipmentForbiddenNotice";
+import { FactoryStatusLedgerColumnDialog } from "./FactoryStatusLedgerColumnDialog";
+import type { ColumnDialogMode, ColumnDialogValues } from "./FactoryStatusLedgerColumnDialog";
+import type { ColumnMenuAction, ColumnMenuTarget } from "./FactoryStatusLedgerColumnMenu";
 import { FactoryStatusLedgerConfirmModal } from "./FactoryStatusLedgerConfirmModal";
 import { FactoryStatusLedgerFilterBar } from "./FactoryStatusLedgerFilterBar";
+import { FactoryStatusLedgerHiddenColumnsPopover } from "./FactoryStatusLedgerHiddenColumnsPopover";
 import { FactoryStatusLedgerHistoryPanel } from "./FactoryStatusLedgerHistoryPanel";
+import { FactoryStatusLedgerOptionListDialog } from "./FactoryStatusLedgerOptionListDialog";
 import { FactoryStatusLedgerHistoryToolbar } from "./FactoryStatusLedgerHistoryToolbar";
 import { FactoryStatusLedgerRowHistoryPanel } from "./FactoryStatusLedgerRowHistoryPanel";
 import type { RowMenuAction } from "./FactoryStatusLedgerRowMenu";
+import { useLedgerColumnActions } from "./useLedgerColumnActions";
 import { useLedgerHistory } from "./useLedgerHistory";
+import { FactoryStatusLedgerTextPromptModal } from "./FactoryStatusLedgerTextPromptModal";
 import { FactoryStatusLedgerTable } from "./FactoryStatusLedgerTable";
 import type {
   FactoryStatusColumn,
@@ -49,6 +58,17 @@ import type {
 } from "@/types/factoryStatusLedger";
 
 type LedgerTabKey = "wip" | "picked-up" | "history";
+
+// 헤더 메뉴 이름 입력 창 — submit = 저장 성공 여부(실패면 창 유지)
+type ColumnPrompt = {
+  title: string;
+  label: string;
+  initialValue: string;
+  hint?: string;
+  allowEmpty?: boolean;
+  suggestions?: string[];
+  submit: (value: string) => Promise<boolean>;
+};
 
 const TAB_KEYS: LedgerTabKey[] = ["wip", "picked-up", "history"];
 
@@ -113,14 +133,20 @@ function parseTabKey(value: string | null): LedgerTabKey {
  * 탭을 열 때마다 그 탭 행 전체를 다시 조회한다(다른 사람이 고친 값은 재조회 때 보이는 설계).
  * 검색·필터는 받은 행 안에서 FE가 처리하고, Picked up 기간만 서버 from으로 다시 조회한다.
  * 필터 값은 탭을 바꿔도 유지(WIP 전용 필터는 Picked up 탭에서 적용만 안 함).
- * 편집 모드: 기본은 보기 모드, [Edit] 토글로 들어감. 탭을 바꿔도 유지, 새로고침하면 보기 모드(URL에 안 남김).
+ * 편집: 쓰기 권한자(canEdit)는 화면을 열면 바로 편집(편집 모드 토글 없음, 2026-10-27), 읽기 전용 Office는 보기만.
  * 셀 저장은 행별 순차 PATCH 큐(rowPatchQueue) — 화면은 바로 바뀌고, 실패·409·404는 토스트.
  * 고친 행은 필터에 더는 안 맞아도 필터를 바꿀 때까지 남겨 둔다(고친 행이 눈앞에서 사라지지 않게).
  * 예외: 상태를 바꿔 탭이 달라지면(WIP ↔ Picked up) 저장 성공 후 그 탭에서 빼고 Undo 토스트.
- * Ctrl+Z(편집 모드): 저장이 성공한 동작만 최근 50개까지 쌓고, 되돌리기도 일반 PATCH(이력엔 수정으로 남음).
+ * Ctrl+Z(쓰기 권한자): 저장이 성공한 동작만 최근 50개까지 쌓고, 되돌리기도 일반 PATCH(이력엔 수정으로 남음).
  * 셀·상태·문의 = 직전 값으로, 여러 행 변경 = 한 번에, 복제 = 만든 행 DELETE. 삭제는 대상 아님. 새로고침하면 비워짐.
  */
-export function FactoryStatusLedgerView({ viewSwitch }: { viewSwitch: ReactNode }) {
+export function FactoryStatusLedgerView({
+  viewSwitch,
+  canEdit,
+}: {
+  viewSwitch: ReactNode;
+  canEdit: boolean;
+}) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -142,14 +168,20 @@ export function FactoryStatusLedgerView({ viewSwitch }: { viewSwitch: ReactNode 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
-  const [editMode, setEditMode] = useState(false);
   // 고친 뒤 필터에서 벗어나도 남겨 둘 행. 필터·탭·기간이 바뀌면 비운다
   const [keptRowIds, setKeptRowIds] = useState<ReadonlySet<number>>(() => new Set());
   // 행 메뉴 — 여러 행 변경·삭제는 확인 창부터
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [historyRowId, setHistoryRowId] = useState<number | null>(null);
+  // 헤더 메뉴(F3)의 이름 입력 창
+  const [columnPrompt, setColumnPrompt] = useState<ColumnPrompt | null>(null);
+  // 컬럼 삽입·타입 변경 창
+  const [columnDialog, setColumnDialog] = useState<ColumnDialogMode | null>(null);
+  // 드롭다운 목록 관리 창(목록 id)
+  const [optionListDialogId, setOptionListDialogId] = useState<number | null>(null);
   const { pushToast } = useToast();
+  const columnActions = useLedgerColumnActions(setLedger, pushToast);
 
   // 큐 콜백은 한 번 만들어지므로 최신 값은 ref로 읽는다
   const ledgerRef = useRef<FactoryStatusLedgerResponse | null>(null);
@@ -317,8 +349,8 @@ export function FactoryStatusLedgerView({ viewSwitch }: { viewSwitch: ReactNode 
   const undoLastRef = useRef(undoLast);
   undoLastRef.current = undoLast;
 
-  // Ctrl+Z — 편집 모드의 장부 탭에서만. 입력칸 안에서는 브라우저 기본(글자 되돌리기), 확인 창이 떠 있으면 무시
-  const undoEnabled = editMode && activeTab !== "history" && confirm === null;
+  // Ctrl+Z — 쓰기 권한자의 장부 탭에서만. 입력칸 안에서는 브라우저 기본(글자 되돌리기), 확인 창이 떠 있으면 무시
+  const undoEnabled = canEdit && activeTab !== "history" && confirm === null && columnPrompt === null && columnDialog === null && optionListDialogId === null;
   useEffect(() => {
     if (!undoEnabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -548,6 +580,171 @@ export function FactoryStatusLedgerView({ viewSwitch }: { viewSwitch: ReactNode 
   };
 
   // 이력 패널의 행(탭 이동·삭제로 목록에서 빠지면 패널도 닫힌 것으로)
+  // ---------------------------------------------------------------- 헤더 메뉴(F3)
+  // 저장 시점의 최신 컬럼(version)으로 보낸다 — 창을 연 사이 409로 컬럼이 바뀌었을 수 있음
+  const latestColumn = (columnId: number) =>
+    ledgerRef.current?.columns.find((c) => c.columnId === columnId) ?? null;
+
+  const openColumnPrompt = (prompt: ColumnPrompt) =>
+    setColumnPrompt({
+      ...prompt,
+      submit: async (value) => {
+        const ok = await prompt.submit(value);
+        if (ok) setColumnPrompt(null);
+        return ok;
+      },
+    });
+
+  const showColumn = async (columnId: number) => {
+    const column = latestColumn(columnId);
+    if (!column?.hidden) return true;
+    return columnActions.updateColumn(columnId, { version: column.version, hidden: false });
+  };
+
+  // 숨기기는 확인 없이 바로 + 토스트로 되돌리기(다시 보이기는 툴바 "Hidden columns"에서도)
+  const hideColumn = async (columnId: number) => {
+    const column = latestColumn(columnId);
+    if (!column) return;
+    if (!(await columnActions.updateColumn(columnId, { version: column.version, hidden: true }))) return;
+    pushToast({
+      title: "Column hidden",
+      body: `'${column.label}' is hidden. Click to undo.`,
+      durationMs: 10000,
+      onClick: () => {
+        void showColumn(columnId);
+      },
+    });
+  };
+
+  // 새 목록을 고른 경우 먼저 만든다. 같은 이름(대소문자 무시)이 이미 있으면 그 목록을 쓴다
+  // — 목록은 만들었는데 컬럼 저장이 실패해 다시 누를 때 이름 중복 409가 나지 않게
+  const resolveOptionList = async (values: ColumnDialogValues): Promise<number | null> => {
+    if (values.newListName === null) return values.optionListId;
+    const name = values.newListName.toLowerCase();
+    const existing = ledgerRef.current?.optionLists.find((l) => l.name.toLowerCase() === name);
+    if (existing) return existing.listId;
+    const list = await columnActions.createOptionList(values.newListName);
+    return list?.listId ?? null;
+  };
+
+  const submitColumnDialog = async (values: ColumnDialogValues): Promise<boolean> => {
+    const mode = columnDialog;
+    if (!mode) return false;
+    const listId = values.valueType === "SELECT" ? await resolveOptionList(values) : null;
+    if (values.valueType === "SELECT" && listId === null) return false;
+    let ok: boolean;
+    if (mode.kind === "insert") {
+      // 창을 연 사이 순서가 바뀌었을 수 있어 저장 시점 컬럼으로 위치를 다시 계산
+      const anchor = latestColumn(mode.anchor.columnId) ?? mode.anchor;
+      const { afterColumnId, groupLabel } = columnInsertPlacement(
+        ledgerRef.current?.columns ?? [],
+        anchor,
+        mode.side
+      );
+      ok = await columnActions.createColumn({
+        afterColumnId,
+        label: values.label,
+        groupLabel,
+        valueType: values.valueType,
+        ...(listId !== null ? { optionListId: listId } : {}),
+      });
+    } else {
+      const column = latestColumn(mode.column.columnId);
+      if (!column) return false;
+      const change = columnTypeChange(column, values.valueType, listId);
+      ok = change === null || (await columnActions.updateColumn(column.columnId, { version: column.version, ...change }));
+    }
+    if (ok) setColumnDialog(null);
+    return ok;
+  };
+
+  const columnAction = (action: ColumnMenuAction, target: ColumnMenuTarget) => {
+    const columns = ledgerRef.current?.columns ?? [];
+    if (target.kind === "group") {
+      if (action.kind !== "rename-group") return;
+      // 화면에 병합된 컬럼 + 사이·양끝의 숨긴 같은 그룹 컬럼까지(다시 보일 때 그룹이 갈라지지 않게)
+      const ids = groupColumnIds(columns, target.columnIds);
+      openColumnPrompt({
+        title: "Rename group",
+        label: "Group name",
+        initialValue: target.groupLabel,
+        allowEmpty: true,
+        hint: "Leave empty to ungroup these columns.",
+        submit: (value) => columnActions.changeColumnGroup(ids, value || null),
+      });
+      return;
+    }
+    const { columnId } = target.column;
+    switch (action.kind) {
+      case "insert":
+        setColumnDialog({
+          kind: "insert",
+          side: action.side,
+          anchor: target.column,
+          groupLabel: columnInsertPlacement(columns, target.column, action.side).groupLabel,
+        });
+        return;
+      case "change-type":
+        setColumnDialog({ kind: "type", column: target.column });
+        return;
+      case "edit-list":
+        if (target.column.optionListId !== null) setOptionListDialogId(target.column.optionListId);
+        return;
+      case "rename":
+        openColumnPrompt({
+          title: "Rename column",
+          label: "Column name",
+          initialValue: target.column.label,
+          submit: async (label) => {
+            const column = latestColumn(columnId);
+            return column ? columnActions.updateColumn(columnId, { version: column.version, label }) : false;
+          },
+        });
+        return;
+      case "set-group":
+        openColumnPrompt({
+          title: `Set group — ${target.column.label}`,
+          label: "Group name",
+          initialValue: target.column.groupLabel ?? "",
+          allowEmpty: true,
+          suggestions: existingGroupLabels(columns),
+          hint: "Next to a column with the same group name, the headers merge. Leave empty for no group.",
+          submit: (value) => columnActions.changeColumnGroup([columnId], value || null),
+        });
+        return;
+      case "hide":
+        void hideColumn(columnId);
+        return;
+    }
+  };
+
+  /**
+   * 항목 수정. 숨긴 항목과 같은 이름(대소문자 무시)으로 바꾸면 BE는 중복 409를 내므로(숨김 포함 검사)
+   * 대신 숨긴 항목을 다시 보이게 하고(입력한 대소문자로) 고치던 항목을 숨긴다 — 결과는 이름 변경과 같다(셀 값은 원래 그대로).
+   * 두 번 호출이라 두 번째가 실패하면 둘 다 보이는 채로 남는다(토스트로 알림, 다시 숨기면 됨).
+   */
+  const updateOption = async (
+    listId: number,
+    optionId: number,
+    changes: { label?: string; hidden?: boolean }
+  ): Promise<boolean> => {
+    const list = ledgerRef.current?.optionLists.find((l) => l.listId === listId);
+    const label = changes.label?.toLowerCase();
+    const hiddenSame =
+      label === undefined
+        ? undefined
+        : list?.options.find((o) => o.hidden && o.optionId !== optionId && o.label.toLowerCase() === label);
+    if (!hiddenSame || changes.label === undefined) {
+      return (await columnActions.updateOption(optionId, changes)) !== null;
+    }
+    const restore = hiddenSame.label === changes.label ? { hidden: false } : { label: changes.label, hidden: false };
+    if ((await columnActions.updateOption(hiddenSame.optionId, restore)) === null) return false;
+    return (await columnActions.updateOption(optionId, { hidden: true })) !== null;
+  };
+
+  const optionListDialog =
+    optionListDialogId === null ? null : ledger?.optionLists.find((l) => l.listId === optionListDialogId) ?? null;
+
   const historyRow = historyRowId === null ? null : allRows.find((r) => r.rowId === historyRowId) ?? null;
   const closeHistory = useCallback(() => setHistoryRowId(null), []);
 
@@ -627,22 +824,10 @@ export function FactoryStatusLedgerView({ viewSwitch }: { viewSwitch: ReactNode 
             searchInputRef={searchInputRef}
           />
         )}
-        {/* 오른쪽 액션: [Edit]·내보내기/가져오기(F5)·docket(F6)은 이 줄에 붙는다 */}
+        {/* 오른쪽 액션: 내보내기/가져오기(F5)·docket(F6)은 이 줄에 붙는다 */}
         <div className="ml-auto flex items-center gap-2">
-          {activeTab !== "history" && (
-            <button
-              type="button"
-              aria-pressed={editMode}
-              onClick={() => setEditMode((on) => !on)}
-              className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${
-                editMode
-                  ? "border-[#0070ba] bg-[#0070ba] text-white hover:bg-[#005a96]"
-                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-              }`}
-            >
-              <Pencil className="h-3.5 w-3.5" aria-hidden />
-              {editMode ? "Editing" : "Edit"}
-            </button>
+          {canEdit && activeTab !== "history" && ledger && (
+            <FactoryStatusLedgerHiddenColumnsPopover columns={ledger.columns} onShow={showColumn} />
           )}
           {viewSwitch}
         </div>
@@ -669,18 +854,56 @@ export function FactoryStatusLedgerView({ viewSwitch }: { viewSwitch: ReactNode 
           // 필터가 바뀌면 맨 위로 — 결과가 줄었는데 스크롤이 아래에 남아 빈 화면이 되지 않게
           scrollResetKey={JSON.stringify(filters)}
           emptyMessage={allRows.length > 0 ? "No rows match the filters." : "No rows."}
-          editMode={editMode}
+          canEdit={canEdit}
           optionLists={ledger.optionLists}
           onCellCommit={commitCell}
           onAddOption={addOption}
           onRowChanges={(rowId, changes) => void commitChanges(rowId, changes)}
           onRowAction={rowAction}
           onDuplicateRow={duplicateRow}
+          onColumnAction={columnAction}
         />
       ) : null}
 
       {historyRowId !== null && historyRow && (
         <FactoryStatusLedgerRowHistoryPanel row={historyRow} onClose={closeHistory} />
+      )}
+
+      {columnPrompt && (
+        <FactoryStatusLedgerTextPromptModal
+          title={columnPrompt.title}
+          label={columnPrompt.label}
+          initialValue={columnPrompt.initialValue}
+          hint={columnPrompt.hint}
+          allowEmpty={columnPrompt.allowEmpty}
+          suggestions={columnPrompt.suggestions}
+          onCancel={() => setColumnPrompt(null)}
+          onSubmit={columnPrompt.submit}
+        />
+      )}
+
+      {columnDialog && ledger && (
+        <FactoryStatusLedgerColumnDialog
+          mode={columnDialog}
+          optionLists={ledger.optionLists}
+          onCancel={() => setColumnDialog(null)}
+          onSubmit={submitColumnDialog}
+        />
+      )}
+
+      {optionListDialog && ledger && (
+        <FactoryStatusLedgerOptionListDialog
+          list={optionListDialog}
+          usedBy={visibleColumns(ledger.columns)
+            .filter((c) => c.optionListId === optionListDialog.listId)
+            .map((c) => (c.groupLabel ? `${c.groupLabel} ${c.label}` : c.label))}
+          onRenameList={async (name) =>
+            (await columnActions.renameOptionList(optionListDialog.listId, name)) !== null
+          }
+          onAddOption={async (label) => (await addOption(optionListDialog.listId, label)) !== null}
+          onUpdateOption={(optionId, changes) => updateOption(optionListDialog.listId, optionId, changes)}
+          onClose={() => setOptionListDialogId(null)}
+        />
       )}
 
       {confirm && (

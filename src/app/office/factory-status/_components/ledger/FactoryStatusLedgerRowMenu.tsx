@@ -135,6 +135,16 @@ export function FactoryStatusLedgerRowMenu({
         separatorBefore: true,
       });
     }
+  } else if (canEdit) {
+    // 여러 행 삭제(F7-2) — 확인 창 → 일괄 DELETE 1번
+    items.push({
+      key: "delete",
+      action: { kind: "delete" },
+      label: `Delete ${selectedCount} rows`,
+      icon: <Trash2 className="h-3.5 w-3.5" />,
+      danger: true,
+      separatorBefore: true,
+    });
   }
 
   const [highlight, setHighlight] = useState(-1);

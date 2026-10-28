@@ -1,6 +1,6 @@
 // =============================================================================
 // Factory Status 장부 API (#358) — BE OfficeFactoryStatusLedgerController
-// 쓰기 API: 행·항목 추가 = F2, 컬럼·목록 관리 = F3
+// 쓰기 API: 행·항목 추가 = F2, 컬럼·목록 관리 = F3, 일괄 수정·삭제 = F7-2
 // =============================================================================
 
 import { officeFetcher } from './office';
@@ -15,6 +15,7 @@ import type {
   FactoryStatusLogsPage,
   FactoryStatusLogsQuery,
   FactoryStatusOptionList,
+  FactoryStatusRowBulkUpdateItem,
   FactoryStatusRowChanges,
   FactoryStatusRowCreateItem,
   FactoryStatusRowCreateResponse,
@@ -90,6 +91,30 @@ export function updateFactoryStatusRow(
     method: 'PATCH',
     headers: JSON_HEADERS,
     body: JSON.stringify({ version, changes }),
+  });
+}
+
+/**
+ * 여러 행 PATCH(#370 — 범위 지우기·덮어쓰기 붙여넣기). 한 트랜잭션: 하나라도 실패하면 아무것도 저장 안 됨.
+ * 응답 = 요청한 행 전부의 최신 값(요청 순서, 안 바뀐 행 포함).
+ * 404 result = 없는 rowId 목록(409보다 먼저), 409 result = 어긋난 행들의 최신 값, 400 result = 첫 오류 {rowId, field}.
+ */
+export function updateFactoryStatusRows(
+  rows: FactoryStatusRowBulkUpdateItem[]
+): Promise<FactoryStatusLedgerRow[]> {
+  return officeFetcher<FactoryStatusLedgerRow[]>(`${BASE}/rows`, {
+    method: 'PATCH',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ rows }),
+  });
+}
+
+/** 여러 행 hard delete(#370, DELETE에 본문을 싣지 않으려고 POST). 한 트랜잭션, 없는 행 404(result = rowId 목록) */
+export async function deleteFactoryStatusRows(rowIds: number[]): Promise<void> {
+  await officeFetcher<null>(`${BASE}/rows/delete`, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ rowIds }),
   });
 }
 

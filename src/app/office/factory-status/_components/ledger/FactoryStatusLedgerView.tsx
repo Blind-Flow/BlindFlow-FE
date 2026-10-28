@@ -10,8 +10,10 @@ import {
   addFactoryStatusOption,
   createFactoryStatusRows,
   deleteFactoryStatusRow,
+  deleteFactoryStatusRows,
   getFactoryStatusLedger,
   updateFactoryStatusRow,
+  updateFactoryStatusRows,
 } from "@/lib/api/officeFactoryStatusLedger";
 import { existingGroupLabels, groupColumnIds, visibleColumns } from "@/lib/factoryStatusLedger/columns";
 import { columnInsertPlacement, columnTypeChange } from "@/lib/factoryStatusLedger/columnManagement";
@@ -23,7 +25,6 @@ import {
   panelFilterCount,
 } from "@/lib/factoryStatusLedger/filters";
 import type { LedgerFilters } from "@/lib/factoryStatusLedger/filters";
-import { draftRowsFromClipboard } from "@/lib/factoryStatusLedger/pasteRows";
 import type { DraftRow } from "@/lib/factoryStatusLedger/pasteRows";
 import {
   describeChanges,
@@ -32,6 +33,8 @@ import {
   inverseChanges,
 } from "@/lib/factoryStatusLedger/rowChanges";
 import { createRowPatchQueue } from "@/lib/factoryStatusLedger/rowPatchQueue";
+import { changesByRow } from "@/lib/factoryStatusLedger/rangeWrite";
+import type { RangeWritePlan } from "@/lib/factoryStatusLedger/rangeWrite";
 import { LEDGER_STATUS_LABELS } from "@/lib/factoryStatusLedger/rowColor";
 import { useToast } from "@/lib/notifications/toast/useToast";
 import { OfficeEquipmentForbiddenNotice } from "@/app/office/_components/OfficeEquipmentForbiddenNotice";
@@ -44,6 +47,7 @@ import { FactoryStatusLedgerFilterBar } from "./FactoryStatusLedgerFilterBar";
 import { FactoryStatusLedgerHiddenColumnsPopover } from "./FactoryStatusLedgerHiddenColumnsPopover";
 import { FactoryStatusLedgerHistoryPanel } from "./FactoryStatusLedgerHistoryPanel";
 import { FactoryStatusLedgerOptionListDialog } from "./FactoryStatusLedgerOptionListDialog";
+import { FactoryStatusLedgerPastePreviewModal } from "./FactoryStatusLedgerPastePreviewModal";
 import { FactoryStatusLedgerHistoryToolbar } from "./FactoryStatusLedgerHistoryToolbar";
 import { FactoryStatusLedgerRowHistoryPanel } from "./FactoryStatusLedgerRowHistoryPanel";
 import type { RowMenuAction } from "./FactoryStatusLedgerRowMenu";
@@ -51,6 +55,7 @@ import { useLedgerColumnActions } from "./useLedgerColumnActions";
 import { useLedgerHistory } from "./useLedgerHistory";
 import { FactoryStatusLedgerTextPromptModal } from "./FactoryStatusLedgerTextPromptModal";
 import { FactoryStatusLedgerTable } from "./FactoryStatusLedgerTable";
+import type { LedgerTableHandle } from "./FactoryStatusLedgerTable";
 import type {
   FactoryStatusColumn,
   FactoryStatusLedgerRow,
@@ -58,7 +63,9 @@ import type {
   FactoryStatusLedgerTab,
   FactoryStatusLedgerTabCounts,
   FactoryStatusRowChanges,
+  FactoryStatusRowBulkUpdateItem,
   FactoryStatusRowCreateItem,
+  FactoryStatusRowFieldError,
 } from "@/types/factoryStatusLedger";
 
 type LedgerTabKey = "wip" | "picked-up" | "history";
@@ -102,12 +109,15 @@ type UndoItem = { rowId: number; inverse: FactoryStatusRowChanges; moved: MovedR
 type UndoEntry =
   | { kind: "changes"; items: UndoItem[] }
   | { kind: "duplicate"; row: FactoryStatusLedgerRow }
-  | { kind: "added"; rows: FactoryStatusLedgerRow[] };
+  | { kind: "added"; rows: FactoryStatusLedgerRow[] }
+  // 범위 쓰기(F7-2) — 행별 직전 값, 되돌릴 때도 일괄 PATCH 1번
+  | { kind: "range"; inverse: Map<number, FactoryStatusRowChanges> };
 
 const UNDO_LIMIT = 50;
 
 type PendingConfirm =
   | { kind: "delete"; row: FactoryStatusLedgerRow }
+  | { kind: "deleteMany"; rows: FactoryStatusLedgerRow[] }
   | { kind: "bulk"; rowIds: number[]; changes: FactoryStatusRowChanges; label: string; skipped: number };
 
 /** WIP 탭 = PICKED_UP 외 전부, Picked up 탭 = PICKED_UP */
@@ -126,6 +136,48 @@ function adjustCounts(
   return tab === "WIP"
     ? { wip: counts.wip + delta, pickedUp: counts.pickedUp + other }
     : { wip: counts.wip + other, pickedUp: counts.pickedUp + delta };
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+const rowName = (row: FactoryStatusLedgerRow) => [row.orderNo, row.jobNo].filter(Boolean).join(" #");
+
+function confirmTitle(confirm: PendingConfirm): string {
+  if (confirm.kind === "delete") return "Delete row";
+  if (confirm.kind === "deleteMany") return `Delete ${confirm.rows.length} rows`;
+  return `Change ${confirm.rowIds.length} rows`;
+}
+
+// 여러 행 삭제는 지울 행 이름을 앞 몇 개만 보여 준다(범위를 잘못 잡았는지 확인용)
+const DELETE_NAMES_SHOWN = 5;
+
+function confirmMessage(confirm: PendingConfirm): string {
+  if (confirm.kind === "delete") {
+    return `Delete ${rowName(confirm.row)}?\nThe row is removed for everyone. Its values stay in History.`;
+  }
+  if (confirm.kind === "deleteMany") {
+    const names = confirm.rows.slice(0, DELETE_NAMES_SHOWN).map((r) => `• ${rowName(r)}`);
+    const more = confirm.rows.length - names.length;
+    return (
+      `Delete these ${confirm.rows.length} rows?\n${names.join("\n")}` +
+      (more > 0 ? `\n…and ${more} more` : "") +
+      "\nThe rows are removed for everyone. Their values stay in History."
+    );
+  }
+  return (
+    `Change ${confirm.label} for ${confirm.rowIds.length} rows?` +
+    (confirm.skipped > 0 ? `\n${confirm.skipped} selected rows already have it and are skipped.` : "")
+  );
+}
+
+/** 일괄 수정 400의 result({rowId, field})인지 */
+function isRowFieldError(value: unknown): value is FactoryStatusRowFieldError {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as FactoryStatusRowFieldError).rowId === "number" &&
+    typeof (value as FactoryStatusRowFieldError).field === "string"
+  );
 }
 
 /** 새 행 덩어리를 afterRowId 행 바로 아래에(없으면 맨 위) — [Add rows] 저장 후. 제자리(Client별 정렬)는 새로고침 때 */
@@ -196,7 +248,7 @@ export function FactoryStatusLedgerView({
   // 드롭다운 목록 관리 창(목록 id)
   const [optionListDialogId, setOptionListDialogId] = useState<number | null>(null);
   // [Add rows] 붙여넣기 등록 창(F4) — rows = 처음 채울 행(빈 배열 = 빈 창),
-  // afterRowId = 저장 후 새 행을 넣을 자리(Ctrl+V 때 선택 행 아래, null = 맨 위)
+  // afterRowId = 저장 후 새 행을 넣을 자리(열 때 선택 범위의 맨 아래 행, 선택 없음 = 맨 위)
   const [addRows, setAddRows] = useState<{
     rows: DraftRow[];
     extraColumnsIgnored: boolean;
@@ -204,6 +256,9 @@ export function FactoryStatusLedgerView({
   } | null>(null);
   // 방금 [Add rows]로 만든 행 — 행 번호 칸 표시(탭·기간이 바뀌거나 다음 등록 때까지)
   const [addedRowIds, setAddedRowIds] = useState<ReadonlySet<number>>(() => new Set());
+  // 덮어쓰기 붙여넣기 미리보기(F7-2)
+  const [pastePreview, setPastePreview] = useState<RangeWritePlan | null>(null);
+  const [pasteBusy, setPasteBusy] = useState(false);
   const { pushToast } = useToast();
   const columnActions = useLedgerColumnActions(setLedger, pushToast);
 
@@ -320,6 +375,8 @@ export function FactoryStatusLedgerView({
   }, [allRows, filters, isWip, keptRowIds]);
 
   const undoStackRef = useRef<UndoEntry[]>([]);
+  // 응답 안 온 범위 저장(F7-2) — 그동안의 셀 편집·Ctrl+Z는 이것 뒤에
+  const rangeSaveRef = useRef<Promise<boolean> | null>(null);
   const pushUndo = (entry: UndoEntry) => {
     undoStackRef.current = [...undoStackRef.current, entry].slice(-UNDO_LIMIT);
   };
@@ -333,6 +390,9 @@ export function FactoryStatusLedgerView({
     requested: FactoryStatusRowChanges,
     { announceMove = true, recordUndo = true }: { announceMove?: boolean; recordUndo?: boolean } = {}
   ): Promise<UndoItem | null> => {
+    // 범위 저장 중이면 끝난 뒤에(그 응답의 version으로 — 자기 자신과 409 방지)
+    const rangeSave = rangeSaveRef.current;
+    if (rangeSave) return rangeSave.then(() => commitChanges(rowId, requested, { announceMove, recordUndo }));
     const row = ledgerRef.current?.rows.find((r) => r.rowId === rowId);
     if (!row) return Promise.resolve(null);
     const changes = effectiveChanges(row, requested);
@@ -359,8 +419,128 @@ export function FactoryStatusLedgerView({
     void patchQueue.enqueue(row, changes);
   };
 
+  /** 화면 행과 마지막 저장 응답 중 version이 높은 쪽(큐 응답이 아직 화면에 안 그려졌을 수 있음) */
+  const latestRow = (rowId: number): FactoryStatusLedgerRow | null => {
+    const shown = ledgerRef.current?.rows.find((r) => r.rowId === rowId);
+    const saved = savedRowsRef.current.get(rowId);
+    if (!shown || !saved) return shown ?? saved ?? null;
+    return saved.version > shown.version ? saved : shown;
+  };
+
+  /** 서버 행으로 화면 갱신. ref도 바로 바꿔 둔다(다음 저장이 렌더 전에 읽음) */
+  const replaceRows = (saved: FactoryStatusLedgerRow[]) => {
+    saved.forEach((r) => savedRowsRef.current.set(r.rowId, r));
+    const byId = new Map(saved.map((r) => [r.rowId, r]));
+    const update = (prev: FactoryStatusLedgerResponse | null) =>
+      prev && { ...prev, rows: prev.rows.map((r) => byId.get(r.rowId) ?? r) };
+    ledgerRef.current = update(ledgerRef.current);
+    setLedger(update);
+  };
+
+  const removeRows = (rowIds: ReadonlySet<number>) => {
+    const tab = ledgerRef.current?.tab;
+    const onScreen = ledgerRef.current?.rows.filter((r) => rowIds.has(r.rowId)).length ?? 0;
+    const update = (prev: FactoryStatusLedgerResponse | null) =>
+      prev && { ...prev, rows: prev.rows.filter((r) => !rowIds.has(r.rowId)) };
+    ledgerRef.current = update(ledgerRef.current);
+    setLedger(update);
+    if (tab && onScreen > 0) setCounts((prev) => prev && adjustCounts(prev, tab, -onScreen, false));
+    if (historyRowId !== null && rowIds.has(historyRowId)) setHistoryRowId(null);
+  };
+
+  /**
+   * 범위 쓰기(F7-2) — 셀 PATCH 큐가 빈 뒤 일괄 PATCH 1번. 낙관적 반영 없이 응답으로 갱신.
+   * 하나라도 실패하면 BE가 전부 롤백 → 409 = 최신 행으로 교체, 404 = 그 행 빼기, 400 = 어느 칸인지. 재시도 X.
+   * 저장 중 셀 편집·Ctrl+Z·다음 범위 쓰기는 끝난 뒤에 이어서. 성공 = Ctrl+Z 1번 단위.
+   */
+  const saveRowChanges = (
+    byRow: ReadonlyMap<number, FactoryStatusRowChanges>,
+    { recordUndo = true }: { recordUndo?: boolean } = {}
+  ): Promise<boolean> => {
+    const run = async (): Promise<boolean> => {
+      await patchQueue.whenIdle();
+      const items: FactoryStatusRowBulkUpdateItem[] = [];
+      const inverse = new Map<number, FactoryStatusRowChanges>();
+      byRow.forEach((requested, rowId) => {
+        const row = latestRow(rowId);
+        if (!row) return;
+        const changes = effectiveChanges(row, requested);
+        if (Object.keys(changes).length === 0) return;
+        items.push({ rowId, version: row.version, changes });
+        inverse.set(rowId, inverseChanges(row, changes));
+      });
+      if (items.length === 0) return true;
+      try {
+        replaceRows(await updateFactoryStatusRows(items));
+        setKeptRowIds((prev) => new Set([...prev, ...inverse.keys()]));
+        if (recordUndo) pushUndo({ kind: "range", inverse });
+        return true;
+      } catch (err) {
+        showRangeSaveError(err);
+        return false;
+      }
+    };
+    const previous = rangeSaveRef.current ?? Promise.resolve(true);
+    const current = previous.then(run);
+    rangeSaveRef.current = current;
+    void current.finally(() => {
+      if (rangeSaveRef.current === current) rangeSaveRef.current = null;
+    });
+    return current;
+  };
+
+  const showRangeSaveError = (err: unknown) => {
+    const httpStatus = err instanceof OfficeApiError ? err.httpStatus : 0;
+    const result = err instanceof OfficeApiError ? err.result : null;
+    if (httpStatus === 409) {
+      if (Array.isArray(result)) replaceRows(result as FactoryStatusLedgerRow[]);
+      pushToast({
+        title: "Nothing was saved",
+        body: "Someone else changed some of these rows first. The rows now show their changes.",
+        durationMs: 8000,
+      });
+      return;
+    }
+    if (httpStatus === 404) {
+      if (Array.isArray(result)) removeRows(new Set(result as number[]));
+      pushToast({
+        title: "Nothing was saved",
+        body: "Some of these rows no longer exist. They have been removed from the list.",
+        durationMs: 8000,
+      });
+      return;
+    }
+    const message = err instanceof Error ? err.message : "Failed to save.";
+    if (isRowFieldError(result)) {
+      const row = latestRow(result.rowId);
+      const column = ledgerRef.current?.columns.find((c) => fieldKeyForColumn(c) === result.field);
+      pushToast({
+        title: "Nothing was saved",
+        body: `${row?.orderNo ?? `Row ${result.rowId}`} · ${column?.label ?? result.field}: ${message}`,
+        durationMs: 8000,
+      });
+      return;
+    }
+    pushToast({ title: "Nothing was saved", body: message, durationMs: 8000 });
+  };
+
+  /** 미리보기 Paste — 실패해도 창은 닫는다(토스트가 이유를 알리고, 행이 바뀌었으니 다시 붙여야 함) */
+  const confirmPaste = async () => {
+    if (!pastePreview) return;
+    setPasteBusy(true);
+    await saveRowChanges(changesByRow(pastePreview.writes));
+    setPasteBusy(false);
+    setPastePreview(null);
+  };
+
   // 성공 토스트 없음(2026-10-27) — 결과가 표에 바로 보이고 엑셀도 알리지 않는다. 기록이 없으면 아무 일도 안 함
   const undoLast = () => {
+    // 범위 저장 응답 전이면 기다렸다가(그 저장이 Ctrl+Z 대상으로 쌓인 뒤)
+    const rangeSave = rangeSaveRef.current;
+    if (rangeSave) {
+      void rangeSave.then(() => undoLastRef.current());
+      return;
+    }
     const entry = undoStackRef.current.at(-1);
     if (!entry) return;
     undoStackRef.current = undoStackRef.current.slice(0, -1);
@@ -370,6 +550,10 @@ export function FactoryStatusLedgerView({
     }
     if (entry.kind === "added") {
       void deleteAddedRows(entry.rows);
+      return;
+    }
+    if (entry.kind === "range") {
+      void saveRowChanges(entry.inverse, { recordUndo: false });
       return;
     }
     // 앞자리부터 다시 넣어야 뒤 행들의 원래 위치가 맞는다
@@ -384,7 +568,22 @@ export function FactoryStatusLedgerView({
   undoLastRef.current = undoLast;
 
   // Ctrl+Z — 쓰기 권한자의 장부 탭에서만. 입력칸 안에서는 브라우저 기본(글자 되돌리기), 확인 창이 떠 있으면 무시
-  const undoEnabled = canEdit && activeTab !== "history" && confirm === null && columnPrompt === null && columnDialog === null && optionListDialogId === null && addRows === null;
+  const dialogOpen =
+    confirm !== null ||
+    columnPrompt !== null ||
+    columnDialog !== null ||
+    optionListDialogId !== null ||
+    addRows !== null ||
+    pastePreview !== null;
+  const undoEnabled = canEdit && activeTab !== "history" && !dialogOpen;
+
+  // 창을 닫으면 표로 포커스를 돌려준다(방향키·Ctrl+Z가 바로 먹게, F7-2 작업 5). 장부 탭에서만
+  const tableRef = useRef<LedgerTableHandle | null>(null);
+  const dialogWasOpenRef = useRef(false);
+  useEffect(() => {
+    if (dialogWasOpenRef.current && !dialogOpen && activeTab !== "history") tableRef.current?.focus();
+    dialogWasOpenRef.current = dialogOpen;
+  }, [dialogOpen, activeTab]);
   useEffect(() => {
     if (!undoEnabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -410,9 +609,6 @@ export function FactoryStatusLedgerView({
   }, [patchQueue]);
 
   // 표에서 여러 칸·여러 행 Ctrl+V → 그 내용이 채워진 [Add rows] 창(제목 줄뿐이면 빈 창). 저장하면 선택 행 아래에 들어감
-  const openAddRowsFromClipboard = (text: string, afterRowId: number | null) => {
-    setAddRows({ ...draftRowsFromClipboard(text), afterRowId });
-  };
 
   /**
    * [Add rows] 저장(F4) — POST 1번(한 트랜잭션). 성공하면 창을 닫고 새 행을 한 덩어리로(창 순서) Ctrl+V 한 행 아래,
@@ -454,30 +650,32 @@ export function FactoryStatusLedgerView({
     return true;
   };
 
-  /** [Add rows] 되돌리기 — 만든 행을 하나씩 DELETE(일괄 삭제 API 없음). 이미 지워진 행(404)은 지운 것으로 본다 */
+  /** [Add rows] 되돌리기 — 만든 행을 일괄 DELETE 1번. 이미 지워진 행(404)이 있으면 그 행은 지운 것으로 보고 나머지로 한 번 더 */
   const deleteAddedRows = async (rows: FactoryStatusLedgerRow[]) => {
-    const results = await Promise.allSettled(rows.map((row) => deleteFactoryStatusRow(row.rowId)));
-    const removed = new Set<number>();
-    results.forEach((result, i) => {
-      const gone =
-        result.status === "fulfilled" ||
-        (result.reason instanceof OfficeApiError && result.reason.httpStatus === 404);
-      if (gone) removed.add(rows[i].rowId);
-    });
-    const tab = ledgerRef.current?.tab;
-    const onScreen = ledgerRef.current?.rows.filter((r) => removed.has(r.rowId)).length ?? 0;
-    setLedger((prev) => prev && { ...prev, rows: prev.rows.filter((r) => !removed.has(r.rowId)) });
-    if (tab && onScreen > 0) setCounts((prev) => prev && adjustCounts(prev, tab, -onScreen, false));
-    if (historyRowId !== null && removed.has(historyRowId)) setHistoryRowId(null);
-    setAddedRowIds((prev) => new Set([...prev].filter((id) => !removed.has(id))));
-    const failed = rows.length - removed.size;
-    if (failed > 0) {
-      pushToast({
-        title: "Not all rows were removed",
-        body: `${failed} of ${rows.length} added rows could not be deleted. Delete them from the row menu.`,
-        durationMs: 8000,
-      });
+    let rowIds = rows.map((r) => r.rowId);
+    for (let attempt = 0; attempt < 2 && rowIds.length > 0; attempt++) {
+      try {
+        await deleteFactoryStatusRows(rowIds);
+        break;
+      } catch (err) {
+        const missing =
+          err instanceof OfficeApiError && err.httpStatus === 404 && Array.isArray(err.result) ? (err.result as number[]) : null;
+        if (attempt === 0 && missing && missing.length > 0) {
+          removeRows(new Set(missing));
+          rowIds = rowIds.filter((id) => !missing.includes(id));
+          continue;
+        }
+        pushToast({
+          title: "Added rows were not removed",
+          body: `${err instanceof Error ? err.message : "Failed to delete."} Delete them from the row menu.`,
+          durationMs: 8000,
+        });
+        return;
+      }
     }
+    const removed = new Set(rows.map((r) => r.rowId));
+    removeRows(removed);
+    setAddedRowIds((prev) => new Set([...prev].filter((id) => !removed.has(id))));
   };
 
   const commitCell = (rowId: number, column: FactoryStatusColumn, value: string | null) => {
@@ -551,7 +749,7 @@ export function FactoryStatusLedgerView({
       return;
     }
     if (action.kind === "delete") {
-      setConfirm({ kind: "delete", row: rows[0] });
+      setConfirm(rows.length === 1 ? { kind: "delete", row: rows[0] } : { kind: "deleteMany", rows });
       return;
     }
     if (action.kind !== "status" && action.kind !== "inquiry") return;
@@ -608,11 +806,40 @@ export function FactoryStatusLedgerView({
     }
   };
 
+  /**
+   * 여러 행 삭제(F7-2) — 일괄 DELETE 1번(한 트랜잭션). 이미 없는 행이 있으면(404) 아무것도 안 지워짐 →
+   * 없는 행만 화면에서 빼고 알림(다시 하면 나머지가 지워짐). Ctrl+Z 대상 아님(단건 삭제와 같게, 값은 History에)
+   */
+  const deleteRows = async (rows: FactoryStatusLedgerRow[]) => {
+    const rowIds = rows.map((r) => r.rowId);
+    try {
+      await deleteFactoryStatusRows(rowIds);
+      removeRows(new Set(rowIds));
+    } catch (err) {
+      if (err instanceof OfficeApiError && err.httpStatus === 404) {
+        const missing = Array.isArray(err.result) ? (err.result as number[]) : [];
+        removeRows(new Set(missing));
+        pushToast({
+          title: "Nothing was deleted",
+          body: `${missing.length > 0 ? plural(missing.length, "row") : "Some rows"} had already been deleted by someone else and were removed from the list. Delete the rest again.`,
+          durationMs: 8000,
+        });
+        return;
+      }
+      pushToast({
+        title: "Not deleted",
+        body: err instanceof Error ? err.message : "Failed to delete the rows.",
+        durationMs: 8000,
+      });
+    }
+  };
+
   const runConfirm = async () => {
     if (!confirm) return;
     setConfirmBusy(true);
     try {
       if (confirm.kind === "delete") await deleteRow(confirm.row);
+      else if (confirm.kind === "deleteMany") await deleteRows(confirm.rows);
       else await runBulk(confirm.rowIds, confirm.changes);
     } finally {
       setConfirmBusy(false);
@@ -934,7 +1161,13 @@ export function FactoryStatusLedgerView({
           {canEdit && isWip && ledger && (
             <button
               type="button"
-              onClick={() => setAddRows({ rows: [], extraColumnsIgnored: false, afterRowId: null })}
+              onClick={() =>
+                setAddRows({
+                  rows: [],
+                  extraColumnsIgnored: false,
+                  afterRowId: tableRef.current?.selectionBottomRowId() ?? null,
+                })
+              }
               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
               <Plus className="h-4 w-4" aria-hidden />
@@ -972,10 +1205,12 @@ export function FactoryStatusLedgerView({
           canEdit={canEdit}
           optionLists={ledger.optionLists}
           onCellCommit={commitCell}
-          onPasteRows={isWip ? openAddRowsFromClipboard : undefined}
+          onPastePreview={setPastePreview}
+          handleRef={tableRef}
           addedRowIds={addedRowIds}
           onAddOption={addOption}
           onRowChanges={(rowId, changes) => void commitChanges(rowId, changes)}
+          onRangeChanges={(byRow) => void saveRowChanges(byRow)}
           onRowAction={rowAction}
           onDuplicateRow={duplicateRow}
           onColumnAction={columnAction}
@@ -1032,17 +1267,20 @@ export function FactoryStatusLedgerView({
         />
       )}
 
+      {pastePreview && (
+        <FactoryStatusLedgerPastePreviewModal
+          plan={pastePreview}
+          submitting={pasteBusy}
+          onCancel={() => setPastePreview(null)}
+          onConfirm={() => void confirmPaste()}
+        />
+      )}
       {confirm && (
         <FactoryStatusLedgerConfirmModal
-          title={confirm.kind === "delete" ? "Delete row" : `Change ${confirm.rowIds.length} rows`}
-          message={
-            confirm.kind === "delete"
-              ? `Delete ${[confirm.row.orderNo, confirm.row.jobNo].filter(Boolean).join(" #")}?\nThe row is removed for everyone. Its values stay in History.`
-              : `Change ${confirm.label} for ${confirm.rowIds.length} rows?` +
-                (confirm.skipped > 0 ? `\n${confirm.skipped} selected rows already have it and are skipped.` : "")
-          }
-          confirmLabel={confirm.kind === "delete" ? "Delete" : "Change"}
-          danger={confirm.kind === "delete"}
+          title={confirmTitle(confirm)}
+          message={confirmMessage(confirm)}
+          confirmLabel={confirm.kind === "bulk" ? "Change" : "Delete"}
+          danger={confirm.kind !== "bulk"}
           submitting={confirmBusy}
           onCancel={() => setConfirm(null)}
           onConfirm={() => void runConfirm()}

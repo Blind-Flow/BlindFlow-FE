@@ -78,9 +78,9 @@ function readCell(text: string, start: number): { value: string; end: number } {
  * 엑셀·구글 시트에서 복사한 텍스트 → 행·칸. 칸 = 탭, 행 = 줄바꿈(\r\n·\n·\r).
  * 칸 안 줄바꿈(Alt+Enter)이 있으면 엑셀이 그 칸을 "..."로 감싸고 안의 "는 ""로 바꾼다.
  * 따옴표로 시작해도 닫는 따옴표 뒤가 탭·줄바꿈·끝이 아니면(예: `"A" 5`) 감싼 게 아니라 글자 그대로.
- * 끝 줄바꿈과 칸이 전부 빈 행은 버린다.
+ * 끝 줄바꿈은 버린다. 칸이 전부 빈 행도 버리는데, keepBlankRows면 남긴다(덮어쓰기 붙여넣기 — 빈 행도 자리를 차지, F7-2).
  */
-export function parseClipboardTable(text: string): string[][] {
+export function parseClipboardTable(text: string, { keepBlankRows = false }: { keepBlankRows?: boolean } = {}): string[][] {
   const rows: string[][] = [];
   let cells: string[] = [];
   let i = 0;
@@ -99,7 +99,7 @@ export function parseClipboardTable(text: string): string[][] {
     if (i >= text.length) break;
   }
   if (cells.length > 0) rows.push(cells);
-  return rows.filter((r) => r.some((c) => c.trim() !== ""));
+  return keepBlankRows ? rows : rows.filter((r) => r.some((c) => c.trim() !== ""));
 }
 
 /** 장부 제목 줄(DATE / JOB#)을 같이 복사했는지 */

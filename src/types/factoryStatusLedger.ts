@@ -140,6 +140,19 @@ export interface FactoryStatusRowUpdateRequest {
   changes: FactoryStatusRowChanges;
 }
 
+// PATCH /office/factory-status/rows 한 행(#370 일괄 수정 — 한 트랜잭션, 하나라도 실패면 전부 저장 안 됨)
+export interface FactoryStatusRowBulkUpdateItem {
+  rowId: number;
+  version: number;
+  changes: FactoryStatusRowChanges;
+}
+
+// 일괄 수정 400의 result — 첫 오류 하나. field = PATCH 키 형식(order_date, col:12)
+export interface FactoryStatusRowFieldError {
+  rowId: number;
+  field: FactoryStatusRowFieldKey;
+}
+
 // POST /office/factory-status/rows 한 행. 붙여넣기 = DATE·JOB#·#·DETAILS만, 복제 = 원본 값 전체 + sourceRowId
 export interface FactoryStatusRowCreateItem {
   orderDate: string | null;

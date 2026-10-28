@@ -58,16 +58,24 @@ export interface RowPatchQueue {
   enqueue: (row: FactoryStatusLedgerRow, changes: FactoryStatusRowChanges) => Promise<RowPatchOutcome>;
   /** 응답 안 온 PATCH가 있는지(페이지 이탈 경고) */
   hasPending: () => boolean;
+  /** 응답 안 온 PATCH가 전부 끝나면 resolve(일괄 PATCH 전에 — 자기 자신과 409 방지, F7-2) */
+  whenIdle: () => Promise<void>;
 }
 
 export function createRowPatchQueue(send: RowPatchSend, callbacks: RowPatchQueueCallbacks): RowPatchQueue {
   const entries = new Map<number, RowEntry>();
+  const idleWaiters: (() => void)[] = [];
+
+  const removeEntry = (rowId: number) => {
+    entries.delete(rowId);
+    if (entries.size === 0) idleWaiters.splice(0).forEach((resolve) => resolve());
+  };
 
   const displayRow = (entry: RowEntry) =>
     entry.pending.reduce((row, patch) => applyRowChanges(row, patch.changes), entry.confirmed);
 
   const finish = (rowId: number, entry: RowEntry) => {
-    if (entry.pending.length === 0) entries.delete(rowId);
+    if (entry.pending.length === 0) removeEntry(rowId);
     else void sendHead(rowId, entry);
   };
 
@@ -85,7 +93,7 @@ export function createRowPatchQueue(send: RowPatchSend, callbacks: RowPatchQueue
       if (httpStatus === 409) {
         const latest = error instanceof OfficeApiError && isLedgerRow(error.result) ? error.result : null;
         const dropped = entry.pending.splice(0);
-        entries.delete(rowId);
+        removeEntry(rowId);
         callbacks.onRowChange(latest ?? entry.confirmed);
         callbacks.onConflict(rowId, latest, dropped.map((p) => p.changes));
         dropped.forEach((p) => p.resolve("conflict"));
@@ -93,7 +101,7 @@ export function createRowPatchQueue(send: RowPatchSend, callbacks: RowPatchQueue
       }
       if (httpStatus === 404) {
         const dropped = entry.pending.splice(0);
-        entries.delete(rowId);
+        removeEntry(rowId);
         callbacks.onRowRemoved(rowId);
         dropped.forEach((p) => p.resolve("not-found"));
         return;
@@ -121,5 +129,6 @@ export function createRowPatchQueue(send: RowPatchSend, callbacks: RowPatchQueue
       });
     },
     hasPending: () => entries.size > 0,
+    whenIdle: () => (entries.size === 0 ? Promise.resolve() : new Promise<void>((resolve) => idleWaiters.push(resolve))),
   };
 }

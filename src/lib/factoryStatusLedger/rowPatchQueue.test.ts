@@ -159,6 +159,22 @@ describe("rowPatchQueue", () => {
     void queue.enqueue(row({ version: 4, bayNo: "38" }), { bay_no: "40" });
     expect(calls[1].version).toBe(4);
   });
+
+  it("whenIdle: 응답 안 온 PATCH가 모두 끝나야 resolve(실패로 끝나도)", async () => {
+    const { send, calls } = manualSend();
+    const queue = createRowPatchQueue(send, callbacks());
+    await queue.whenIdle(); // 비어 있으면 바로
+    void queue.enqueue(row({ rowId: 1 }), { bay_no: "38" });
+    void queue.enqueue(row({ rowId: 2 }), { bay_no: "40" });
+    let idle = false;
+    void queue.whenIdle().then(() => (idle = true));
+    calls[0].resolve(row({ rowId: 1, version: 1, bayNo: "38" }));
+    await flush();
+    expect(idle).toBe(false);
+    calls[1].reject(new OfficeApiError("FACTORYSTATUS4091", "conflict", { httpStatus: 409 }));
+    await flush();
+    expect(idle).toBe(true);
+  });
 });
 
 describe("rowChanges", () => {

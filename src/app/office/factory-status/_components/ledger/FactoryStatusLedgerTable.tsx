@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ClipboardEvent, CSSProperties, KeyboardEvent, MouseEvent } from "react";
+import type { ClipboardEvent, CSSProperties, KeyboardEvent, MouseEvent, RefObject } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown } from "lucide-react";
 
@@ -32,7 +32,10 @@ import {
   rowIdsInRect,
   singleCellRange,
 } from "@/lib/factoryStatusLedger/cellRange";
-import type { CellIds, CellRangeIds } from "@/lib/factoryStatusLedger/cellRange";
+import type { CellIds, CellRangeIds, RangeRect } from "@/lib/factoryStatusLedger/cellRange";
+import { changesByRow, planRangeClear, planRangePaste } from "@/lib/factoryStatusLedger/rangeWrite";
+import type { RangeWritePlan } from "@/lib/factoryStatusLedger/rangeWrite";
+import { parseClipboardTable } from "@/lib/factoryStatusLedger/pasteRows";
 import { canInsertColumn } from "@/lib/factoryStatusLedger/columnManagement";
 import type { CellPosition } from "@/lib/factoryStatusLedger/cellNavigation";
 import { formatLedgerDate } from "@/lib/factoryStatusLedger/dates";
@@ -97,10 +100,16 @@ type DragState = {
   lastKey: string;
   moved: boolean;
 };
+/** View → 표 조작(F7-2 작업 5) */
+export interface LedgerTableHandle {
+  /** 표로 키보드 포커스(창·메뉴를 닫은 뒤 방향키가 바로 먹게) */
+  focus: () => void;
+  /** 선택 범위의 맨 아래 행 id — [Add rows] 새 행을 그 아래에 넣는다. 선택 없음 = null */
+  selectionBottomRowId: () => number | null;
+}
+
 const cellKey = (cell: CellIds) => `${cell.rowId}-${cell.columnId}`;
 
-// 범위 Delete·Ctrl+V 안내(F7-2 전까지)
-const RANGE_NOT_SUPPORTED = "Editing a range isn't supported yet. Select one cell.";
 
 /**
  * 장부 표(읽기 전용) — 2단 헤더, 헤더 고정, BAY#(+상태)까지 틀 고정, 행 전체 색.
@@ -117,7 +126,7 @@ const RANGE_NOT_SUPPORTED = "Editing a range isn't supported yet. Select one cel
  * 우클릭 = 범위가 걸친 행 수 기준(1행 = 행 하나 메뉴, 2행 이상 = 여러 행 메뉴) → onRowAction.
  * 범위에서 타이핑·Enter·F2·클릭 = 시작 셀 하나로 줄이고 그 셀만. 범위 Ctrl+C = TSV(엑셀에 붙음).
  * 셀 하나 단위: Ctrl+C = 보이는 값 복사(읽기 전용도), 쓰기 권한자 Delete = 비우기·Backspace = 비우고 편집·Ctrl+V = 값 하나 붙이기.
- * 여러 칸 붙여넣기 = 새 행 등록 창(F4). 범위에 Delete·Ctrl+V는 F7-2 — 지금은 안내만. Ctrl+Z는 View(저장 기록을 들고 있음).
+ * 범위 Delete·Backspace = 일괄 비우기, 여러 칸·범위 Ctrl+V = 덮어쓰기 미리보기(F7-2, 필수·상태 칸 건너뜀). Ctrl+Z는 View(저장 기록을 들고 있음).
  * 헤더 우클릭·칸 오른쪽 ▾ = 컬럼·그룹 메뉴(쓰기 권한자, F3) → onColumnAction.
  */
 export function FactoryStatusLedgerTable({
@@ -130,11 +139,13 @@ export function FactoryStatusLedgerTable({
   onCellCommit,
   onAddOption,
   onRowChanges,
+  onRangeChanges,
   onRowAction,
   onDuplicateRow,
   onColumnAction,
-  onPasteRows,
+  onPastePreview,
   addedRowIds,
+  handleRef,
 }: {
   columns: FactoryStatusColumn[];
   rows: FactoryStatusLedgerRow[];
@@ -148,16 +159,20 @@ export function FactoryStatusLedgerTable({
   onAddOption: (listId: number, label: string) => Promise<string | null>;
   /** 상태·문의 표시처럼 셀 입력이 아닌 변경 */
   onRowChanges: (rowId: number, changes: FactoryStatusRowChanges) => void;
+  /** 범위 쓰기(F7-2) — 행별 changes를 한 번에(일괄 PATCH, 전부 되거나 전부 안 됨) */
+  onRangeChanges: (byRow: Map<number, FactoryStatusRowChanges>) => void;
   /** 행 메뉴(복제 제외). rowIds = 행 하나 또는 선택한 여러 행. 확인 창은 받는 쪽 */
   onRowAction: (action: RowMenuAction, rowIds: number[]) => void;
   /** 행 복제 → 새 행 id(실패 = null). 새 행을 선택해 둔다 */
   onDuplicateRow: (rowId: number) => Promise<number | null>;
   /** 헤더 메뉴(F3). 입력 창·저장은 받는 쪽 */
   onColumnAction?: (action: ColumnMenuAction, target: ColumnMenuTarget) => void;
-  /** 여러 칸·여러 행 Ctrl+V = 새 행 등록 창(F4). afterRowId = 선택 행(저장 후 그 아래에 넣음, 없으면 null). 없으면(Picked up 탭) 안내만 */
-  onPasteRows?: (text: string, afterRowId: number | null) => void;
+  /** 덮어쓰기 붙여넣기(F7-2) — 여러 칸 클립보드 또는 값 하나를 범위에. 미리보기 창·저장은 받는 쪽 */
+  onPastePreview: (plan: RangeWritePlan) => void;
   /** 방금 [Add rows]로 만든 행 — 행 번호 칸 표시, 바뀌면 첫 행으로 스크롤·선택 */
   addedRowIds?: ReadonlySet<number>;
+  /** View가 표를 조작할 때(창 닫은 뒤 포커스 복귀, [Add rows] 넣을 자리) */
+  handleRef?: RefObject<LedgerTableHandle | null>;
 }) {
   const { pushToast } = useToast();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -236,6 +251,12 @@ export function FactoryStatusLedgerTable({
   const position: CellPosition | null = resolved?.anchor ?? null;
   const rect = resolved ? rangeRect(resolved) : null;
   const multiRect = rect && isMultiCellRect(rect) ? rect : null;
+  if (handleRef) {
+    handleRef.current = {
+      focus: () => scrollRef.current?.focus({ preventScroll: true }),
+      selectionBottomRowId: () => (rect ? rows[rect.bottom]?.rowId ?? null : null),
+    };
+  }
   const isFullRowRect = multiRect !== null && multiRect.left === 0 && multiRect.right === visible.length - 1;
 
   const cellIdsAt = (target: CellPosition): CellIds => ({
@@ -554,26 +575,45 @@ export function FactoryStatusLedgerTable({
     onCellCommit(row.rowId, column, null);
   };
 
-  // 여러 칸·여러 행 = 새 행 등록 창(F4 — 선택 칸에 덮어쓰지 않음, 선택 칸이 없어도 됨).
-  // 값 하나 = 선택 셀에 붙이기(편집 중이 아닐 때). 드롭다운 칸은 목록에 없는 값도 그대로 저장(목록에 추가하지 않음 — 경고 표시)
+  // 범위 Delete(F7-2) — 확인 없이 바로(Ctrl+Z 1번). JOB#·DETAILS·상태 칸은 건너뛰고 알림
+  const clearRange = (rect: RangeRect) => {
+    const plan = planRangeClear(rect, rows, visible);
+    if (plan.writes.length > 0) onRangeChanges(changesByRow(plan.writes));
+    if (plan.skipped > 0) {
+      pushToast({
+        title: `${plan.skipped} ${plan.skipped === 1 ? "cell" : "cells"} skipped`,
+        body: "JOB#, DETAILS and status can't be cleared.",
+        durationMs: 5000,
+      });
+    }
+  };
+
+  // 여러 칸 클립보드·값 하나를 범위에 = 범위 왼쪽 위부터 덮어쓰기 → 미리보기 창(F7-2, 새 행은 [Add rows] 버튼으로만).
+  // 값 하나를 셀 하나에 = 바로 붙이기(편집 중이 아닐 때). 드롭다운 칸은 목록에 없는 값도 그대로 저장(목록에 추가하지 않음 — 경고 표시)
   const onClipboardPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     e.preventDefault();
     scrollRef.current?.focus({ preventScroll: true });
     if (!canEdit) return;
-    // 범위에 붙여넣기(덮어쓰기)는 F7-2
-    if (multiRect) {
-      pushToast({ title: "Not pasted", body: RANGE_NOT_SUPPORTED, durationMs: 5000 });
+    if (!position || !rect) {
+      pushToast({ title: "Not pasted", body: "Select a cell to paste into.", durationMs: 5000 });
       return;
     }
     const raw = e.clipboardData.getData("text/plain");
     // 엑셀에서 셀 하나를 복사하면 끝에 줄바꿈이 붙는다
     const text = raw.replace(/\r?\n$/, "");
-    if (/[\t\r\n]/.test(text)) {
-      if (onPasteRows) onPasteRows(raw, position ? rows[position.row].rowId : null);
-      else pushToast({ title: "Not pasted", body: "Add new rows from the WIP tab.", durationMs: 5000 });
+    if (/[\t\r\n]/.test(text) || multiRect) {
+      const plan = planRangePaste(parseClipboardTable(raw, { keepBlankRows: true }), rect, rows, visible, optionLists);
+      if (plan.writes.length === 0 && plan.errors.length === 0) {
+        pushToast({
+          title: "Nothing to change",
+          body: plan.skipped > 0 ? `${plan.skipped} skipped (status, or empty JOB#/DETAILS).` : "The cells already have these values.",
+          durationMs: 5000,
+        });
+        return;
+      }
+      onPastePreview(plan);
       return;
     }
-    if (!position) return;
     const row = rows[position.row];
     const column = visible[position.col];
     const kind = cellEditorKind(column);
@@ -666,7 +706,6 @@ export function FactoryStatusLedgerTable({
     if (e.target !== e.currentTarget || e.altKey) return;
     const ctrlKey = e.ctrlKey || e.metaKey;
     // e.code(키 위치) — 한글 상태면 e.key가 "ㅍ"라서. preventDefault 하지 않음(브라우저 기본 붙여넣기를 써야 함).
-    // 빈 표에서도 여러 행 붙여넣기(새 행 등록)는 되도록 행 수 확인보다 먼저
     if (ctrlKey && !e.shiftKey && e.code === "KeyV") {
       if (!canEdit) {
         e.preventDefault();
@@ -718,9 +757,10 @@ export function FactoryStatusLedgerTable({
       return;
     }
 
-    if (canEdit && e.key === "Delete" && multiRect) {
+    // 범위면 Backspace도 지우기(구글 시트처럼, Mac의 delete 키). 셀 하나면 아래대로 비우고 편집
+    if (canEdit && (e.key === "Delete" || e.key === "Backspace") && multiRect) {
       e.preventDefault();
-      pushToast({ title: "Not cleared", body: RANGE_NOT_SUPPORTED, durationMs: 5000 });
+      clearRange(multiRect);
       return;
     }
 
@@ -1039,14 +1079,15 @@ export function FactoryStatusLedgerTable({
                 style={{ height: BODY_ROW_HEIGHT }}
               >
                 <td
-                  // 범위가 걸친 행은 엑셀 행 머리글처럼 진하게(행 전체 범위면 파랗게), 방금 [Add rows]로 만든 행은 초록
+                  // 방금 [Add rows]로 만든 행은 선택 여부와 무관하게 초록(선택 색과 섞이면 헷갈림, 2026-10-29),
+                  // 그 외 범위가 걸친 행은 엑셀 행 머리글처럼 진하게(행 전체 범위면 파랗게)
                   className={`${CELL_BORDER} ${frozenCount === 0 ? FROZEN_EDGE : ""} ${
-                    inRange && isFullRowRect
-                      ? "bg-[#0b57d0] text-white"
-                      : inRange
-                        ? "bg-slate-300 text-slate-900"
-                        : addedRowIds?.has(row.rowId)
-                          ? "bg-emerald-200 font-semibold text-emerald-900"
+                    addedRowIds?.has(row.rowId)
+                      ? "bg-emerald-200 font-semibold text-emerald-900"
+                      : inRange && isFullRowRect
+                        ? "bg-[#0b57d0] text-white"
+                        : inRange
+                          ? "bg-slate-300 text-slate-900"
                           : "bg-slate-100 text-slate-500"
                   } cursor-pointer select-none px-1 py-[5px] text-right align-top text-[11px] leading-4 tabular-nums`}
                   style={{ position: "sticky", left: 0, zIndex: 10 }}

@@ -21,6 +21,18 @@ import {
   resolveCellInput,
 } from "@/lib/factoryStatusLedger/cellEdit";
 import { nextCellPosition, scrollToReveal } from "@/lib/factoryStatusLedger/cellNavigation";
+import {
+  cellCopyText,
+  isInRect,
+  isMultiCellRect,
+  isRangeExtendKey,
+  rangeRect,
+  rangeToTsv,
+  resolveRange,
+  rowIdsInRect,
+  singleCellRange,
+} from "@/lib/factoryStatusLedger/cellRange";
+import type { CellIds, CellRangeIds } from "@/lib/factoryStatusLedger/cellRange";
 import { canInsertColumn } from "@/lib/factoryStatusLedger/columnManagement";
 import type { CellPosition } from "@/lib/factoryStatusLedger/cellNavigation";
 import { formatLedgerDate } from "@/lib/factoryStatusLedger/dates";
@@ -54,14 +66,13 @@ const BOTTOM_GAP = 16;
 const CELL_BORDER = "border-b border-r border-slate-300";
 // 틀 고정 경계선 — 엑셀의 고정선처럼 굵게
 const FROZEN_EDGE = "border-r-2 border-r-slate-500";
-// 선택 셀 표시 — 배경(행 색)을 덮지 않게 안쪽 굵은 테두리로
+// 선택 셀(범위 시작 셀) 표시 — 배경(행 색)을 덮지 않게 안쪽 굵은 테두리로
 const SELECTED_CELL_SHADOW = "inset 0 0 0 2px #0b57d0";
-// 행 번호 칸으로 고른 행 — 위·아래 파란 선(행 색은 그대로)
-const SELECTED_ROW_SHADOW = "inset 0 1px 0 #0b57d0, inset 0 -1px 0 #0b57d0";
+// 범위 표시 — 엑셀처럼 옅은 파란 덧칠(행 색 비침, 시작 셀 제외) + 범위 바깥 테두리
+const RANGE_TINT = "linear-gradient(rgba(11, 87, 208, 0.16), rgba(11, 87, 208, 0.16))";
+const RANGE_EDGE = "#0b57d0";
 
-// 선택은 화면 위치가 아니라 행·컬럼 id로 기억한다(필터·저장 응답으로 행 순서가 바뀌어도 같은 셀)
-type SelectedCell = { rowId: number; columnId: number };
-type EditingCell = SelectedCell & { initialText: string; mode: CellEditMode };
+type EditingCell = CellIds & { initialText: string; mode: CellEditMode };
 
 const MOVE_KEYS: Record<CellMove, string> = {
   up: "ArrowUp",
@@ -74,6 +85,23 @@ const MOVE_KEYS: Record<CellMove, string> = {
 const WARNING_MARK =
   "pointer-events-none absolute left-0 top-0 h-0 w-0 border-r-[7px] border-t-[7px] border-r-transparent border-t-orange-500";
 
+// 드래그가 표 가장자리 밖으로 나가면 자동 스크롤 — 벗어난 거리에 비례(프레임당 px)
+const autoScrollStep = (distance: number) => Math.min(40, Math.max(4, distance / 3));
+const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
+
+// 드래그 중 상태(window 이벤트에서 읽음). lastKey = 마지막으로 반영한 끝 셀, moved = 시작 셀 밖으로 나간 적 있음
+type DragState = {
+  mode: "cell" | "row";
+  anchor: CellIds;
+  pointer: { x: number; y: number } | null;
+  lastKey: string;
+  moved: boolean;
+};
+const cellKey = (cell: CellIds) => `${cell.rowId}-${cell.columnId}`;
+
+// 범위 Delete·Ctrl+V 안내(F7-2 전까지)
+const RANGE_NOT_SUPPORTED = "Editing a range isn't supported yet. Select one cell.";
+
 /**
  * 장부 표(읽기 전용) — 2단 헤더, 헤더 고정, BAY#(+상태)까지 틀 고정, 행 전체 색.
  * 날짜·상태 칸 외에는 엑셀 "텍스트 줄 바꿈"처럼 칸 안에서 줄바꿈 — 긴 값이 있는 행만 높아진다(모든 칸 위 정렬).
@@ -84,9 +112,12 @@ const WARNING_MARK =
  * 셀 선택·키보드 이동(엑셀식)은 읽기 전용 Office도. 값 편집은 쓰기 권한자(canEdit)만 — 편집 모드 토글 없음:
  * 바로 타이핑 = 덮어쓰기, Enter·F2·더블클릭 = 이어서 편집, 확정 = onCellCommit(저장 순서는 View의 큐).
  * 상태 칸은 클릭·Enter·F2·Space로 색 견본 드롭다운(상태 + Inquiry) → onRowChanges.
- * 행 번호 칸 클릭(Shift = 범위, Ctrl = 하나씩 추가)으로 여러 행 선택, 우클릭 = 행 메뉴 → onRowAction.
+ * 셀 범위(F7-1, 엑셀식): 드래그(가장자리 밖이면 자동 스크롤)·Shift+클릭·Shift+방향키·Ctrl+A,
+ * 행 번호 칸 클릭·드래그(Shift = 여러 행) = 행 전체. 읽기 전용도.
+ * 우클릭 = 범위가 걸친 행 수 기준(1행 = 행 하나 메뉴, 2행 이상 = 여러 행 메뉴) → onRowAction.
+ * 범위에서 타이핑·Enter·F2·클릭 = 시작 셀 하나로 줄이고 그 셀만. 범위 Ctrl+C = TSV(엑셀에 붙음).
  * 셀 하나 단위: Ctrl+C = 보이는 값 복사(읽기 전용도), 쓰기 권한자 Delete = 비우기·Backspace = 비우고 편집·Ctrl+V = 값 하나 붙이기.
- * 여러 칸·여러 행 붙여넣기는 F4(새 행 등록)·F7-2(범위) — 지금은 안내만. Ctrl+Z는 View(저장 기록을 들고 있음).
+ * 여러 칸 붙여넣기 = 새 행 등록 창(F4). 범위에 Delete·Ctrl+V는 F7-2 — 지금은 안내만. Ctrl+Z는 View(저장 기록을 들고 있음).
  * 헤더 우클릭·칸 오른쪽 ▾ = 컬럼·그룹 메뉴(쓰기 권한자, F3) → onColumnAction.
  */
 export function FactoryStatusLedgerTable({
@@ -131,11 +162,9 @@ export function FactoryStatusLedgerTable({
   const { pushToast } = useToast();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState<number | null>(null);
-  const [selected, setSelected] = useState<SelectedCell | null>(null);
+  // 선택 = 셀 범위(셀 하나도 범위). 화면 위치가 아니라 id로 기억한다(필터·저장 응답으로 순서가 바뀌어도 같은 셀)
+  const [range, setRange] = useState<CellRangeIds | null>(null);
   const [editing, setEditing] = useState<EditingCell | null>(null);
-  // 행 번호 칸으로 고른 행(화면 순서와 무관한 id 집합) + Shift 범위의 기준 행
-  const [selectedRowIds, setSelectedRowIds] = useState<ReadonlySet<number>>(() => new Set());
-  const [anchorRowId, setAnchorRowId] = useState<number | null>(null);
   // 우클릭 메뉴: rowIds = 대상, single = 행 하나 메뉴(null = 여러 행)
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; rowIds: number[]; single: number | null } | null>(
     null
@@ -156,8 +185,10 @@ export function FactoryStatusLedgerTable({
     return () => window.removeEventListener("resize", measure);
   }, []);
 
+  // 검색·필터가 바뀌면 맨 위로 + 범위는 시작 셀 하나로(F7-1 결정 3)
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    setRange((prev) => (prev ? singleCellRange(prev.anchor) : prev));
   }, [scrollResetKey]);
 
   const virtualizer = useVirtualizer({
@@ -194,13 +225,25 @@ export function FactoryStatusLedgerTable({
     index < frozenCount ? { position: "sticky", left: stickyLefts[index] } : undefined;
   const frozenEdge = (index: number) => (index === frozenCount - 1 ? FROZEN_EDGE : "");
 
-  // 선택 셀의 지금 화면 위치. 필터로 행이 빠졌거나 컬럼이 숨겨졌으면 null
-  const selectedRowIndex = selected ? rows.findIndex((r) => r.rowId === selected.rowId) : -1;
-  const selectedColIndex = selected ? visible.findIndex((c) => c.columnId === selected.columnId) : -1;
-  const position: CellPosition | null =
-    selectedRowIndex >= 0 && selectedColIndex >= 0
-      ? { row: selectedRowIndex, col: selectedColIndex }
-      : null;
+  // 범위의 지금 화면 위치. 시작 셀이 필터로 빠졌거나 컬럼이 숨겨졌으면 null, 반대쪽 끝만 빠지면 시작 셀 하나로
+  const rowIds = rows.map((r) => r.rowId);
+  const resolved = resolveRange(
+    range,
+    rowIds,
+    visible.map((c) => c.columnId)
+  );
+  // position = 시작 셀(편집·이동·붙여넣기 기준), rect = 범위 사각형
+  const position: CellPosition | null = resolved?.anchor ?? null;
+  const rect = resolved ? rangeRect(resolved) : null;
+  const multiRect = rect && isMultiCellRect(rect) ? rect : null;
+  const isFullRowRect = multiRect !== null && multiRect.left === 0 && multiRect.right === visible.length - 1;
+
+  const cellIdsAt = (target: CellPosition): CellIds => ({
+    rowId: rows[target.row].rowId,
+    columnId: visible[target.col].columnId,
+  });
+
+  const selectCell = (cell: CellIds) => setRange(singleCellRange(cell));
 
   // 선택한 셀이 헤더·틀 고정 영역에 가리거나 화면 밖이면 그만큼만 스크롤(엑셀처럼)
   const reveal = (target: CellPosition) => {
@@ -219,16 +262,113 @@ export function FactoryStatusLedgerTable({
   };
 
   const selectAt = (target: CellPosition) => {
-    setSelected({ rowId: rows[target.row].rowId, columnId: visible[target.col].columnId });
+    selectCell(cellIdsAt(target));
     reveal(target);
   };
+
+  // 범위 늘리기·줄이기 — 시작 셀은 그대로, 반대쪽 끝만 target으로(선택이 없으면 셀 하나)
+  const extendTo = (target: CellPosition) => {
+    const focus = cellIdsAt(target);
+    setRange(position ? { anchor: cellIdsAt(position), focus } : singleCellRange(focus));
+    reveal(target);
+  };
+
+  // 행 전체(행 번호 칸) — fromRowId 행부터 toRowId 행까지, 컬럼은 처음부터 끝까지
+  const selectRows = (fromRowId: number, toRowId: number) => {
+    if (visible.length === 0) return;
+    setRange({
+      anchor: { rowId: fromRowId, columnId: visible[0].columnId },
+      focus: { rowId: toRowId, columnId: visible[visible.length - 1].columnId },
+    });
+  };
+
+  /*
+   * 드래그 범위 선택(F7-1 작업 3). 시작 = 셀·행 번호 mousedown, 이동·끝 = window 이벤트.
+   * 끝 셀은 포인터 아래 칸(data-cell / data-row-id)으로 판정 — 가상 스크롤이라 index 대신 그려진 칸을 본다.
+   * 포인터가 표 본문 밖(헤더 위·아래·틀 고정 왼쪽·오른쪽)이면 매 프레임 자동 스크롤하고, 끝 셀은 가장자리 칸으로.
+   */
+  const dragRef = useRef<DragState | null>(null);
+  const [dragging, setDragging] = useState(false);
+  // window 이벤트에서 최신 컬럼 배치를 읽기 위한 사본
+  const layoutRef = useRef({ lastColumnId: 0, frozenRight: ROW_NUMBER_WIDTH });
+  layoutRef.current = {
+    lastColumnId: visible[visible.length - 1]?.columnId ?? 0,
+    frozenRight: ROW_NUMBER_WIDTH + widths.slice(0, frozenCount).reduce((sum, w) => sum + w, 0),
+  };
+
+  const startDrag = (mode: DragState["mode"], anchor: CellIds, focus: CellIds) => {
+    dragRef.current = { mode, anchor, pointer: null, lastKey: cellKey(focus), moved: false };
+    setDragging(true);
+  };
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!dragging || !el) return;
+    let frame = 0;
+
+    // 포인터 위치의 끝 셀. 본문 밖이면 가장자리 칸으로 당겨서 찾는다. 그려지지 않은 자리(spacer)면 null
+    const targetAt = (drag: DragState, x: number, y: number): CellIds | null => {
+      const box = el.getBoundingClientRect();
+      const cy = clamp(y, box.top + HEADER_ROW_HEIGHT * 2 + 1, box.top + el.clientHeight - 1);
+      if (drag.mode === "row") {
+        const hit = document.elementFromPoint(box.left + ROW_NUMBER_WIDTH / 2, cy)?.closest<HTMLElement>("[data-row-id]");
+        if (!hit || !el.contains(hit)) return null;
+        return { rowId: Number(hit.dataset.rowId), columnId: layoutRef.current.lastColumnId };
+      }
+      const cx = clamp(x, box.left + ROW_NUMBER_WIDTH + 1, box.left + el.clientWidth - 1);
+      const hit = document.elementFromPoint(cx, cy)?.closest<HTMLElement>("[data-cell]");
+      if (!hit || !el.contains(hit) || !hit.dataset.cell) return null;
+      const [rowId, columnId] = hit.dataset.cell.split("-").map(Number);
+      return { rowId, columnId };
+    };
+
+    const tick = () => {
+      const drag = dragRef.current;
+      if (drag?.pointer) {
+        const { x, y } = drag.pointer;
+        const box = el.getBoundingClientRect();
+        const bodyTop = box.top + HEADER_ROW_HEIGHT * 2;
+        const bottom = box.top + el.clientHeight;
+        if (y < bodyTop) el.scrollTop -= autoScrollStep(bodyTop - y);
+        else if (y > bottom) el.scrollTop += autoScrollStep(y - bottom);
+        if (drag.mode === "cell") {
+          const frozenRight = box.left + layoutRef.current.frozenRight;
+          const right = box.left + el.clientWidth;
+          if (x < frozenRight && el.scrollLeft > 0) el.scrollLeft -= autoScrollStep(frozenRight - x);
+          else if (x > right) el.scrollLeft += autoScrollStep(x - right);
+        }
+        const target = targetAt(drag, x, y);
+        if (target && cellKey(target) !== drag.lastKey) {
+          drag.lastKey = cellKey(target);
+          drag.moved = true;
+          setRange({ anchor: drag.anchor, focus: target });
+          window.getSelection()?.removeAllRanges();
+        }
+      }
+      frame = requestAnimationFrame(tick);
+    };
+
+    const onMove = (e: globalThis.MouseEvent) => {
+      if (dragRef.current) dragRef.current.pointer = { x: e.clientX, y: e.clientY };
+    };
+    const onUp = () => setDragging(false);
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onUp);
+    frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onUp);
+    };
+  }, [dragging]);
 
   // [Add rows] 저장 직후 — 새 행 덩어리의 첫 행을 선택하고 보이게
   useEffect(() => {
     if (!addedRowIds || addedRowIds.size === 0 || visible.length === 0) return;
     const first = rows.findIndex((r) => addedRowIds.has(r.rowId));
     if (first < 0) return;
-    clearRowSelection();
     selectAt({ row: first, col: 0 });
     scrollRef.current?.focus({ preventScroll: true });
     // 새 등록 때만(행·컬럼 변경마다 다시 선택하지 않음)
@@ -244,7 +384,8 @@ export function FactoryStatusLedgerTable({
     const target =
       cell ?? scrollRef.current?.querySelector<HTMLElement>(`[data-cell="${row.rowId}-${column.columnId}"]`);
     if (!target) return;
-    setSelected({ rowId: row.rowId, columnId: column.columnId });
+    // 범위가 잡혀 있어도 그 칸 하나로 — 여러 행 일괄 변경은 우클릭으로만
+    selectCell({ rowId: row.rowId, columnId: column.columnId });
     setStatusMenu({ rowId: row.rowId, cell: target });
   };
 
@@ -262,50 +403,38 @@ export function FactoryStatusLedgerTable({
     else if (choice.status !== row.status) onRowChanges(row.rowId, { status: choice.status });
   };
 
-  const clearRowSelection = () => {
-    setSelectedRowIds(new Set());
-    setAnchorRowId(null);
-  };
+  // 범위가 걸친 행인지(화면 위치 기준)
+  const rowInRect = (rowIndex: number) => rect !== null && rowIndex >= rect.top && rowIndex <= rect.bottom;
 
-  // 행 번호 칸: 클릭 = 그 행만, Ctrl+클릭 = 넣고 빼기, Shift+클릭 = 기준 행부터 화면 순서로 범위
-  const onRowNumberMouseDown = (row: FactoryStatusLedgerRow, e: MouseEvent) => {
-    if (e.button !== 0) return;
-    if (visible.length > 0) setSelected({ rowId: row.rowId, columnId: visible[0].columnId });
-    const anchorIndex = anchorRowId === null ? -1 : rows.findIndex((r) => r.rowId === anchorRowId);
-    if (e.shiftKey && anchorIndex >= 0) {
-      e.preventDefault(); // 글자 범위 선택 방지
-      const index = rows.findIndex((r) => r.rowId === row.rowId);
-      const [from, to] = anchorIndex <= index ? [anchorIndex, index] : [index, anchorIndex];
-      setSelectedRowIds(new Set(rows.slice(from, to + 1).map((r) => r.rowId)));
+  // 행 번호 칸: 클릭 = 그 행 전체, Shift+클릭 = 시작 셀의 행부터 그 행까지 행 전체, 드래그 = 행 여러 개.
+  // 우클릭은 범위가 걸친 행이면 범위 유지(메뉴용), 아니면 그 행 전체를 선택한 뒤 메뉴
+  const onRowNumberMouseDown = (row: FactoryStatusLedgerRow, rowIndex: number, e: MouseEvent) => {
+    if (e.button === 2) {
+      if (!rowInRect(rowIndex)) selectRows(row.rowId, row.rowId);
       return;
     }
-    if (e.ctrlKey || e.metaKey) {
-      setSelectedRowIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(row.rowId)) next.delete(row.rowId);
-        else next.add(row.rowId);
-        return next;
-      });
-    } else {
-      setSelectedRowIds(new Set([row.rowId]));
-    }
-    setAnchorRowId(row.rowId);
+    if (e.button !== 0 || visible.length === 0) return;
+    e.preventDefault(); // 글자 범위 선택 방지 — 대신 표로 포커스
+    scrollRef.current?.focus({ preventScroll: true });
+    const fromRowId = e.shiftKey && position ? rows[position.row].rowId : row.rowId;
+    selectRows(fromRowId, row.rowId);
+    startDrag(
+      "row",
+      { rowId: fromRowId, columnId: visible[0].columnId },
+      { rowId: row.rowId, columnId: visible[visible.length - 1].columnId }
+    );
   };
 
-  // 지금 화면에 있는 선택 행(탭 이동·필터로 빠진 행 제외), 화면 순서
-  const selectedRowsInView = rows.filter((r) => selectedRowIds.has(r.rowId));
-
-  // 우클릭: 선택한 여러 행 위면 여러 행 메뉴, 아니면 그 행 하나(선택은 그 셀로 옮김)
-  const openRowMenu = (row: FactoryStatusLedgerRow, column: FactoryStatusColumn | null, e: MouseEvent) => {
+  // 우클릭: 범위 안이고 범위가 2행 이상이면 여러 행 메뉴, 아니면 그 행 하나.
+  // 범위 밖이면 mousedown에서 선택을 그 셀로 옮겼다(이 렌더의 rect는 옮기기 전 범위라 밖으로 판정됨)
+  const openRowMenu = (row: FactoryStatusLedgerRow, rowIndex: number, e: MouseEvent) => {
     e.preventDefault();
     if (editing) return;
     setStatusMenu(null);
-    if (selectedRowIds.has(row.rowId) && selectedRowsInView.length > 1) {
-      setRowMenu({ x: e.clientX, y: e.clientY, rowIds: selectedRowsInView.map((r) => r.rowId), single: null });
+    if (rect && rowInRect(rowIndex) && rect.bottom > rect.top) {
+      setRowMenu({ x: e.clientX, y: e.clientY, rowIds: rowIdsInRect(rect, rowIds), single: null });
       return;
     }
-    if (!selectedRowIds.has(row.rowId)) clearRowSelection();
-    if (column) setSelected({ rowId: row.rowId, columnId: column.columnId });
     setRowMenu({ x: e.clientX, y: e.clientY, rowIds: [row.rowId], single: row.rowId });
   };
 
@@ -375,12 +504,9 @@ export function FactoryStatusLedgerTable({
     closeRowMenu(true);
     if (!menu) return;
     if (action.kind === "duplicate" && menu.single !== null) {
-      const columnId = selected?.columnId ?? visible[0]?.columnId;
+      const columnId = range?.anchor.columnId ?? visible[0]?.columnId;
       void onDuplicateRow(menu.single).then((newRowId) => {
-        if (newRowId !== null && columnId !== undefined) {
-          clearRowSelection();
-          setSelected({ rowId: newRowId, columnId });
-        }
+        if (newRowId !== null && columnId !== undefined) selectCell({ rowId: newRowId, columnId });
       });
       return;
     }
@@ -399,11 +525,11 @@ export function FactoryStatusLedgerTable({
     if (document.activeElement === clipboardRef.current) scrollRef.current?.focus({ preventScroll: true });
   };
 
-  // 엑셀처럼 보이는 모양 그대로(날짜 dd-MM-yy, 상태 라벨). 브라우저 기본 복사가 textarea 선택 글자를 가져간다
-  const copyCell = (row: FactoryStatusLedgerRow, column: FactoryStatusColumn) => {
+  // 셀 하나 = 보이는 값, 범위 = TSV(cellRange). 브라우저 기본 복사가 textarea 선택 글자를 가져간다
+  const copyText = (text: string) => {
     const clip = clipboardRef.current;
     if (!clip) return;
-    clip.value = column.systemField === "STATUS" ? LEDGER_STATUS_LABELS[row.status] : cellEditText(row, column);
+    clip.value = text;
     clip.focus({ preventScroll: true });
     clip.select();
     setTimeout(returnFocusToTable, 0);
@@ -434,6 +560,11 @@ export function FactoryStatusLedgerTable({
     e.preventDefault();
     scrollRef.current?.focus({ preventScroll: true });
     if (!canEdit) return;
+    // 범위에 붙여넣기(덮어쓰기)는 F7-2
+    if (multiRect) {
+      pushToast({ title: "Not pasted", body: RANGE_NOT_SUPPORTED, durationMs: 5000 });
+      return;
+    }
     const raw = e.clipboardData.getData("text/plain");
     // 엑셀에서 셀 하나를 복사하면 끝에 줄바꿈이 붙는다
     const text = raw.replace(/\r?\n$/, "");
@@ -465,9 +596,10 @@ export function FactoryStatusLedgerTable({
     onCellCommit(row.rowId, column, result.value);
   };
 
+  // 범위가 잡혀 있어도 그 셀 하나로 줄이고 편집(F7-1 결정 1)
   const startEdit = (row: FactoryStatusLedgerRow, column: FactoryStatusColumn, mode: CellEditMode, typed?: string) => {
     if (!canEdit || !cellEditorKind(column)) return;
-    setSelected({ rowId: row.rowId, columnId: column.columnId });
+    selectCell({ rowId: row.rowId, columnId: column.columnId });
     setEditing({
       rowId: row.rowId,
       columnId: column.columnId,
@@ -545,15 +677,50 @@ export function FactoryStatusLedgerTable({
       return;
     }
     if (rows.length === 0 || visible.length === 0) return;
-    if (e.key === "Escape" && selectedRowIds.size > 0) {
+    // Esc = 범위를 시작 셀 하나로
+    if (e.key === "Escape" && multiRect && range) {
       e.preventDefault();
-      clearRowSelection();
+      selectCell(range.anchor);
+      return;
+    }
+
+    // Ctrl+A = 표 전체(보이는 행·컬럼). 시작 셀은 맨 왼쪽 위, 스크롤은 그대로
+    if (ctrlKey && !e.shiftKey && e.code === "KeyA") {
+      e.preventDefault();
+      setRange({
+        anchor: cellIdsAt({ row: 0, col: 0 }),
+        focus: cellIdsAt({ row: rows.length - 1, col: visible.length - 1 }),
+      });
       return;
     }
 
     // Ctrl+C도 e.code(한글 상태면 e.key가 "ㅊ"), 브라우저 기본 복사를 쓰므로 preventDefault 하지 않음
     if (ctrlKey && !e.shiftKey && e.code === "KeyC" && position) {
-      copyCell(rows[position.row], visible[position.col]);
+      copyText(
+        multiRect
+          ? rangeToTsv(multiRect, rows, visible)
+          : cellCopyText(rows[position.row], visible[position.col])
+      );
+      return;
+    }
+
+    // Shift+방향키(Ctrl 포함)·Home/End·PageUp/Down = 범위의 반대쪽 끝을 옮김
+    if (e.shiftKey && isRangeExtendKey(e.key) && resolved) {
+      const next = nextCellPosition(
+        resolved.focus,
+        { key: e.key, shiftKey: false, ctrlKey },
+        { rowCount: rows.length, colCount: visible.length, pageRows: pageRows() }
+      );
+      if (next) {
+        e.preventDefault();
+        extendTo(next);
+      }
+      return;
+    }
+
+    if (canEdit && e.key === "Delete" && multiRect) {
+      e.preventDefault();
+      pushToast({ title: "Not cleared", body: RANGE_NOT_SUPPORTED, durationMs: 5000 });
       return;
     }
 
@@ -609,13 +776,26 @@ export function FactoryStatusLedgerTable({
     selectAt(position ? next : { row: 0, col: 0 });
   };
 
+  // 범위 표시: 시작 셀 = 굵은 테두리(덧칠 없음), 범위 안 = 덧칠, 범위 가장자리 칸 = 그쪽 변에 파란 선
+  const cellDecoration = (rowIndex: number, colIndex: number, background: string) => {
+    const isAnchor = position?.row === rowIndex && position.col === colIndex;
+    const shadows: string[] = isAnchor ? [SELECTED_CELL_SHADOW] : [];
+    if (multiRect && isInRect(multiRect, rowIndex, colIndex)) {
+      if (rowIndex === multiRect.top) shadows.push(`inset 0 2px 0 ${RANGE_EDGE}`);
+      if (rowIndex === multiRect.bottom) shadows.push(`inset 0 -2px 0 ${RANGE_EDGE}`);
+      if (colIndex === multiRect.left) shadows.push(`inset 2px 0 0 ${RANGE_EDGE}`);
+      if (colIndex === multiRect.right) shadows.push(`inset -2px 0 0 ${RANGE_EDGE}`);
+      if (!isAnchor) background = `${RANGE_TINT}, ${background}`;
+    }
+    return { background, boxShadow: shadows.length > 0 ? shadows.join(", ") : undefined };
+  };
+
   const renderCell = (
     row: FactoryStatusLedgerRow,
     column: FactoryStatusColumn,
     index: number,
-    background: string,
-    isSelected: boolean,
-    inRowSelection: boolean
+    rowIndex: number,
+    rowBackground: string
   ) => {
     const raw = cellRawValue(row, column);
     const isFrozen = index < frozenCount;
@@ -626,15 +806,23 @@ export function FactoryStatusLedgerTable({
     const singleLine = `${base} overflow-hidden whitespace-nowrap text-ellipsis`;
     // 날짜(길이 고정)·상태(라벨 고정)만 한 줄, 나머지는 칸 안 줄바꿈
     const wrapping = !isDateColumn(column) && column.systemField !== "STATUS";
-    const style: CSSProperties = { ...frozenStyle(index), background };
+    const style: CSSProperties = { ...frozenStyle(index), ...cellDecoration(rowIndex, index, rowBackground) };
     if (isFrozen) style.zIndex = 10;
-    if (isSelected) style.boxShadow = SELECTED_CELL_SHADOW;
-    else if (inRowSelection) style.boxShadow = SELECTED_ROW_SHADOW;
-    // 클릭한 셀 선택(행 선택은 풀림 — 선택한 행 위 우클릭은 메뉴용이라 유지). 포커스는 가장 가까운 focusable 조상(표 컨테이너)으로
+    // 클릭 = 그 셀 하나, Shift+클릭 = 시작 셀부터 범위, 이어서 드래그 = 범위, 범위 안 우클릭 = 범위 유지(메뉴용).
+    // 포커스는 가장 가까운 focusable 조상(표 컨테이너)으로
     const onMouseDown = (e: MouseEvent) => {
-      if (e.button === 2 && selectedRowIds.has(row.rowId)) return;
-      if (selectedRowIds.size > 0) clearRowSelection();
-      setSelected({ rowId: row.rowId, columnId: column.columnId });
+      if (e.button === 2 && multiRect && isInRect(multiRect, rowIndex, index)) return;
+      const cell = { rowId: row.rowId, columnId: column.columnId };
+      if (e.button === 0 && e.shiftKey && position) {
+        e.preventDefault(); // 글자 범위 선택 방지 — 대신 표로 포커스
+        scrollRef.current?.focus({ preventScroll: true });
+        const anchor = cellIdsAt(position);
+        setRange({ anchor, focus: cell });
+        startDrag("cell", anchor, cell);
+        return;
+      }
+      selectCell(cell);
+      if (e.button === 0) startDrag("cell", cell, cell);
     };
     const onDoubleClick = () => startEdit(row, column, "edit");
 
@@ -660,7 +848,13 @@ export function FactoryStatusLedgerTable({
     }
 
     const warning = canEdit ? cellValueWarning(row, column, optionLists) : null;
-    const handlers = { onMouseDown, onDoubleClick, onContextMenu: (e: MouseEvent) => openRowMenu(row, column, e) };
+    // data-cell = 드래그 끝 셀 판정·상태 메뉴 위치 찾기용
+    const handlers = {
+      "data-cell": `${row.rowId}-${column.columnId}`,
+      onMouseDown,
+      onDoubleClick,
+      onContextMenu: (e: MouseEvent) => openRowMenu(row, rowIndex, e),
+    };
 
     if (column.systemField === "STATUS") {
       return (
@@ -671,8 +865,10 @@ export function FactoryStatusLedgerTable({
           style={style}
           onMouseDown={onMouseDown}
           onContextMenu={handlers.onContextMenu}
-          // 쓰기 권한자는 클릭 한 번으로 색 드롭다운(엑셀 채우기 색 고르듯)
-          onClick={(e) => openStatusMenu(row, column, e.currentTarget)}
+          // 쓰기 권한자는 클릭 한 번으로 색 드롭다운(엑셀 채우기 색 고르듯). Shift+클릭·드래그(돌아와 놓아도)는 범위만
+          onClick={(e) => {
+            if (!e.shiftKey && !dragRef.current?.moved) openStatusMenu(row, column, e.currentTarget);
+          }}
         >
           {LEDGER_STATUS_LABELS[row.status]}
         </td>
@@ -729,7 +925,9 @@ export function FactoryStatusLedgerTable({
       ref={scrollRef}
       // relative z-0: sticky 헤더(z-index)가 표 밖 드롭다운(Client 필터 등) 위로 올라오지 않게 쌓임 맥락을 가둔다
       // tabIndex: 셀 클릭으로 포커스를 받아 방향키 이동
-      className="relative z-0 overflow-auto rounded-md border border-slate-300 bg-white outline-none"
+      className={`relative z-0 overflow-auto rounded-md border border-slate-300 bg-white outline-none ${
+        dragging ? "select-none" : ""
+      }`}
       style={{ height: height ?? undefined }}
       tabIndex={0}
       onKeyDown={onKeyDown}
@@ -832,8 +1030,7 @@ export function FactoryStatusLedgerTable({
             const rowIndex = virtualRow.index;
             // sticky 셀은 불투명해야 하므로 행이 아니라 셀마다 배경을 칠한다
             const background = ledgerRowColor(row.status, row.hasInquiry) ?? "#FFFFFF";
-            const isSelectedRow = position?.row === rowIndex;
-            const inRowSelection = selectedRowIds.has(row.rowId);
+            const inRange = rowInRect(rowIndex);
             return (
               <tr
                 key={virtualRow.key}
@@ -842,32 +1039,24 @@ export function FactoryStatusLedgerTable({
                 style={{ height: BODY_ROW_HEIGHT }}
               >
                 <td
-                  // 선택 셀이 있는 행은 엑셀 행 머리글처럼 진하게, 행 번호로 고른 행은 파랗게, 방금 [Add rows]로 만든 행은 초록
+                  // 범위가 걸친 행은 엑셀 행 머리글처럼 진하게(행 전체 범위면 파랗게), 방금 [Add rows]로 만든 행은 초록
                   className={`${CELL_BORDER} ${frozenCount === 0 ? FROZEN_EDGE : ""} ${
-                    inRowSelection
+                    inRange && isFullRowRect
                       ? "bg-[#0b57d0] text-white"
-                      : isSelectedRow
+                      : inRange
                         ? "bg-slate-300 text-slate-900"
                         : addedRowIds?.has(row.rowId)
                           ? "bg-emerald-200 font-semibold text-emerald-900"
                           : "bg-slate-100 text-slate-500"
                   } cursor-pointer select-none px-1 py-[5px] text-right align-top text-[11px] leading-4 tabular-nums`}
                   style={{ position: "sticky", left: 0, zIndex: 10 }}
-                  onMouseDown={(e) => onRowNumberMouseDown(row, e)}
-                  onContextMenu={(e) => openRowMenu(row, null, e)}
+                  data-row-id={row.rowId}
+                  onMouseDown={(e) => onRowNumberMouseDown(row, rowIndex, e)}
+                  onContextMenu={(e) => openRowMenu(row, rowIndex, e)}
                 >
                   {rowIndex + 1}
                 </td>
-                {visible.map((column, index) =>
-                  renderCell(
-                    row,
-                    column,
-                    index,
-                    background,
-                    isSelectedRow && position?.col === index,
-                    inRowSelection
-                  )
-                )}
+                {visible.map((column, index) => renderCell(row, column, index, rowIndex, background))}
               </tr>
             );
           })}

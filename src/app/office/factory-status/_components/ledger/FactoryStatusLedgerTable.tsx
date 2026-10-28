@@ -102,6 +102,8 @@ export function FactoryStatusLedgerTable({
   onRowAction,
   onDuplicateRow,
   onColumnAction,
+  onPasteRows,
+  addedRowIds,
 }: {
   columns: FactoryStatusColumn[];
   rows: FactoryStatusLedgerRow[];
@@ -121,6 +123,10 @@ export function FactoryStatusLedgerTable({
   onDuplicateRow: (rowId: number) => Promise<number | null>;
   /** 헤더 메뉴(F3). 입력 창·저장은 받는 쪽 */
   onColumnAction?: (action: ColumnMenuAction, target: ColumnMenuTarget) => void;
+  /** 여러 칸·여러 행 Ctrl+V = 새 행 등록 창(F4). afterRowId = 선택 행(저장 후 그 아래에 넣음, 없으면 null). 없으면(Picked up 탭) 안내만 */
+  onPasteRows?: (text: string, afterRowId: number | null) => void;
+  /** 방금 [Add rows]로 만든 행 — 행 번호 칸 표시, 바뀌면 첫 행으로 스크롤·선택 */
+  addedRowIds?: ReadonlySet<number>;
 }) {
   const { pushToast } = useToast();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -216,6 +222,17 @@ export function FactoryStatusLedgerTable({
     setSelected({ rowId: rows[target.row].rowId, columnId: visible[target.col].columnId });
     reveal(target);
   };
+
+  // [Add rows] 저장 직후 — 새 행 덩어리의 첫 행을 선택하고 보이게
+  useEffect(() => {
+    if (!addedRowIds || addedRowIds.size === 0 || visible.length === 0) return;
+    const first = rows.findIndex((r) => addedRowIds.has(r.rowId));
+    if (first < 0) return;
+    clearRowSelection();
+    selectAt({ row: first, col: 0 });
+    scrollRef.current?.focus({ preventScroll: true });
+    // 새 등록 때만(행·컬럼 변경마다 다시 선택하지 않음)
+  }, [addedRowIds]);
 
   const pageRows = () => {
     const el = scrollRef.current;
@@ -411,21 +428,21 @@ export function FactoryStatusLedgerTable({
     onCellCommit(row.rowId, column, null);
   };
 
-  // 선택 셀에 값 하나 붙이기(편집 중이 아닐 때). 드롭다운 칸은 목록에 없는 값도 그대로 저장(목록에 추가하지 않음 — 경고 표시)
+  // 여러 칸·여러 행 = 새 행 등록 창(F4 — 선택 칸에 덮어쓰지 않음, 선택 칸이 없어도 됨).
+  // 값 하나 = 선택 셀에 붙이기(편집 중이 아닐 때). 드롭다운 칸은 목록에 없는 값도 그대로 저장(목록에 추가하지 않음 — 경고 표시)
   const onClipboardPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     e.preventDefault();
     scrollRef.current?.focus({ preventScroll: true });
-    if (!canEdit || !position) return;
+    if (!canEdit) return;
+    const raw = e.clipboardData.getData("text/plain");
     // 엑셀에서 셀 하나를 복사하면 끝에 줄바꿈이 붙는다
-    const text = e.clipboardData.getData("text/plain").replace(/\r?\n$/, "");
+    const text = raw.replace(/\r?\n$/, "");
     if (/[\t\r\n]/.test(text)) {
-      pushToast({
-        title: "Paste one value at a time",
-        body: "Pasting several cells or rows is not available yet.",
-        durationMs: 5000,
-      });
+      if (onPasteRows) onPasteRows(raw, position ? rows[position.row].rowId : null);
+      else pushToast({ title: "Not pasted", body: "Add new rows from the WIP tab.", durationMs: 5000 });
       return;
     }
+    if (!position) return;
     const row = rows[position.row];
     const column = visible[position.col];
     const kind = cellEditorKind(column);
@@ -515,26 +532,28 @@ export function FactoryStatusLedgerTable({
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     // 표 컨테이너에 포커스가 있을 때만(셀 입력칸 안 키는 입력칸이 처리)
     if (e.target !== e.currentTarget || e.altKey) return;
-    if (rows.length === 0 || visible.length === 0) return;
     const ctrlKey = e.ctrlKey || e.metaKey;
-    if (e.key === "Escape" && selectedRowIds.size > 0) {
-      e.preventDefault();
-      clearRowSelection();
-      return;
-    }
-
-    // e.code(키 위치) — 한글 상태면 e.key가 "ㅊ"·"ㅍ"라서. preventDefault 하지 않음(브라우저 기본 복사·붙여넣기를 써야 함)
-    if (ctrlKey && !e.shiftKey && e.code === "KeyC" && position) {
-      copyCell(rows[position.row], visible[position.col]);
-      return;
-    }
-    if (ctrlKey && !e.shiftKey && e.code === "KeyV" && position) {
+    // e.code(키 위치) — 한글 상태면 e.key가 "ㅍ"라서. preventDefault 하지 않음(브라우저 기본 붙여넣기를 써야 함).
+    // 빈 표에서도 여러 행 붙여넣기(새 행 등록)는 되도록 행 수 확인보다 먼저
+    if (ctrlKey && !e.shiftKey && e.code === "KeyV") {
       if (!canEdit) {
         e.preventDefault();
         pushToast({ title: "Read only", body: "You don't have permission to edit.", durationMs: 3000 });
         return;
       }
       preparePaste();
+      return;
+    }
+    if (rows.length === 0 || visible.length === 0) return;
+    if (e.key === "Escape" && selectedRowIds.size > 0) {
+      e.preventDefault();
+      clearRowSelection();
+      return;
+    }
+
+    // Ctrl+C도 e.code(한글 상태면 e.key가 "ㅊ"), 브라우저 기본 복사를 쓰므로 preventDefault 하지 않음
+    if (ctrlKey && !e.shiftKey && e.code === "KeyC" && position) {
+      copyCell(rows[position.row], visible[position.col]);
       return;
     }
 
@@ -823,13 +842,15 @@ export function FactoryStatusLedgerTable({
                 style={{ height: BODY_ROW_HEIGHT }}
               >
                 <td
-                  // 선택 셀이 있는 행은 엑셀 행 머리글처럼 진하게, 행 번호로 고른 행은 파랗게
+                  // 선택 셀이 있는 행은 엑셀 행 머리글처럼 진하게, 행 번호로 고른 행은 파랗게, 방금 [Add rows]로 만든 행은 초록
                   className={`${CELL_BORDER} ${frozenCount === 0 ? FROZEN_EDGE : ""} ${
                     inRowSelection
                       ? "bg-[#0b57d0] text-white"
                       : isSelectedRow
                         ? "bg-slate-300 text-slate-900"
-                        : "bg-slate-100 text-slate-500"
+                        : addedRowIds?.has(row.rowId)
+                          ? "bg-emerald-200 font-semibold text-emerald-900"
+                          : "bg-slate-100 text-slate-500"
                   } cursor-pointer select-none px-1 py-[5px] text-right align-top text-[11px] leading-4 tabular-nums`}
                   style={{ position: "sticky", left: 0, zIndex: 10 }}
                   onMouseDown={(e) => onRowNumberMouseDown(row, e)}

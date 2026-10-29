@@ -1,5 +1,6 @@
 import { cellEditorKind, exactOption, resolveCellInput } from "./cellEdit";
 import { isMultiCellRect } from "./cellRange";
+import { isNoteLockedCell } from "./noteRows";
 import type { RangeRect } from "./cellRange";
 import { fieldKeyForColumn, rowFieldValue } from "./rowChanges";
 import type {
@@ -49,7 +50,7 @@ export interface RangeWritePlan {
   writes: CellWrite[];
   /** 이미 같은 값 */
   unchanged: number;
-  /** 상태 칸, 필수 칸(JOB#·DETAILS) 비우기 — 자리는 차지하고 건너뜀 */
+  /** 상태 칸, 필수 칸(JOB#·DETAILS) 비우기, 메모 행의 JOB# 외 칸 — 자리는 차지하고 건너뜀 */
   skipped: number;
   errors: CellWriteError[];
   /** 표 아래·오른쪽으로 넘쳐 버린 행·컬럼 수(붙여넣기만) */
@@ -110,7 +111,10 @@ function addCell(
   optionLists: readonly FactoryStatusOptionList[],
   today: Date
 ) {
-  const resolved = resolveWrite(column, text, optionLists, today);
+  // 메모 행은 JOB# 칸만 쓸 수 있다(BE가 다른 키를 값이 같아도 400 → 범위 전체 실패)
+  const resolved: ResolvedWrite = isNoteLockedCell(row, column)
+    ? { kind: "skip" }
+    : resolveWrite(column, text, optionLists, today);
   const key = fieldKeyForColumn(column);
   const current = rowFieldValue(row, key);
   const rowId = row.rowId;

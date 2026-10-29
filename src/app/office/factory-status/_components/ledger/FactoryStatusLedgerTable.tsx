@@ -40,6 +40,7 @@ import { canInsertColumn } from "@/lib/factoryStatusLedger/columnManagement";
 import type { CellPosition } from "@/lib/factoryStatusLedger/cellNavigation";
 import { formatLedgerDate } from "@/lib/factoryStatusLedger/dates";
 import { LEDGER_STATUS_LABELS, ledgerRowColor } from "@/lib/factoryStatusLedger/rowColor";
+import { isNoteLockedCell, NOTE_LOCKED_MESSAGE, startsClientGroup } from "@/lib/factoryStatusLedger/noteRows";
 import { useToast } from "@/lib/notifications/toast/useToast";
 import { FactoryStatusLedgerCellEditor } from "./FactoryStatusLedgerCellEditor";
 import { FactoryStatusLedgerColumnMenu } from "./FactoryStatusLedgerColumnMenu";
@@ -56,8 +57,9 @@ import type {
   FactoryStatusRowChanges,
 } from "@/types/factoryStatusLedger";
 
-const HEADER_ROW_HEIGHT = 28;
-const BODY_ROW_HEIGHT = 26;
+// 글자 15px(엑셀 Aptos Narrow 11pt ≈ 15px, 2026-10-29 12px에서 키움 — 보고 조정). 행 높이 = 줄 높이 20 + 위아래 4
+const HEADER_ROW_HEIGHT = 30;
+const BODY_ROW_HEIGHT = 28;
 // 맨 왼쪽 행 번호 칸(엑셀 행 머리글처럼 항상 고정). 화면 표시 순서 기준 1..N — 저장 값 아님
 const ROW_NUMBER_WIDTH = 44;
 // 화면 밖 위·아래로 미리 그려 둘 행 수(빠른 스크롤 때 빈 칸 방지)
@@ -66,9 +68,21 @@ const OVERSCAN_ROWS = 20;
 const BOTTOM_GAP = 16;
 
 // border-separate라야 sticky 셀에도 격자선이 남는다(collapse면 스크롤 중 선이 사라짐)
-const CELL_BORDER = "border-b border-r border-slate-300";
+// 칸 테두리 = 엑셀처럼 검정(thin), 그룹 경계·틀 고정 경계 = 2px(엑셀 medium)
+const CELL_BORDER = "border-b border-r border-black";
+// Client 경계 띠(엑셀 WIP의 노란 빈 행 대신) — 높이는 행 하나와 같게(2026-10-29), 행 번호·선택 계산을 건드리지 않게
+// 진짜 행이 아니라 그룹 첫 행 칸의 위쪽(padding)에 배경으로 칠한다(띠를 클릭하면 그 아래 행 칸이 선택됨).
+// 위 테두리로 그리면 세로 테두리와 모서리가 대각선으로 맞물려 띠 구간 세로선이 흐려지므로 배경 + 아래 검은 선 1px로.
+// 칸 세로선은 칸 테두리가 그대로 위까지 이어지고, 띠 위쪽 선은 윗 행의 아래 테두리.
+const CLIENT_BAND_COLOR = "#FFFF00";
+const CLIENT_BAND_LAYERS =
+  `linear-gradient(#000, #000) 0 ${BODY_ROW_HEIGHT - 1}px / 100% 1px no-repeat, ` +
+  `linear-gradient(${CLIENT_BAND_COLOR}, ${CLIENT_BAND_COLOR}) 0 0 / 100% ${BODY_ROW_HEIGHT - 1}px no-repeat`;
+// 띠 아래 칸 내용의 위 여백 = 띠 높이 + 기본 여백(py-[4px])
+const CLIENT_BAND_PADDING_TOP = BODY_ROW_HEIGHT + 4;
 // 틀 고정 경계선 — 엑셀의 고정선처럼 굵게
-const FROZEN_EDGE = "border-r-2 border-r-slate-500";
+const FROZEN_EDGE = "border-r-2 border-r-black";
+const GROUP_EDGE = "border-r-2 border-r-black";
 // 선택 셀(범위 시작 셀) 표시 — 배경(행 색)을 덮지 않게 안쪽 굵은 테두리로
 const SELECTED_CELL_SHADOW = "inset 0 0 0 2px #0b57d0";
 // 범위 표시 — 엑셀처럼 옅은 파란 덧칠(행 색 비침, 시작 셀 제외) + 범위 바깥 테두리
@@ -127,6 +141,7 @@ const cellKey = (cell: CellIds) => `${cell.rowId}-${cell.columnId}`;
  * 범위에서 타이핑·Enter·F2·클릭 = 시작 셀 하나로 줄이고 그 셀만. 범위 Ctrl+C = TSV(엑셀에 붙음).
  * 셀 하나 단위: Ctrl+C = 보이는 값 복사(읽기 전용도), 쓰기 권한자 Delete = 비우기·Backspace = 비우고 편집·Ctrl+V = 값 하나 붙이기.
  * 범위 Delete·Backspace = 일괄 비우기, 여러 칸·범위 Ctrl+V = 덮어쓰기 미리보기(F7-2, 필수·상태 칸 건너뜀). Ctrl+Z는 View(저장 기록을 들고 있음).
+ * 메모 행(F8)은 하늘색, JOB# 칸만 편집 — 나머지 칸 편집 시도(타이핑·Enter·F2·더블클릭·Delete·Backspace·값 붙이기·상태 메뉴)는 토스트.
  * 헤더 우클릭·칸 오른쪽 ▾ = 컬럼·그룹 메뉴(쓰기 권한자, F3) → onColumnAction.
  */
 export function FactoryStatusLedgerTable({
@@ -146,6 +161,11 @@ export function FactoryStatusLedgerTable({
   onPastePreview,
   addedRowIds,
   handleRef,
+  canAddNote = false,
+  clientBands = false,
+  draftNoteRowId,
+  onDraftNoteSubmit,
+  onDraftNoteCancel,
 }: {
   columns: FactoryStatusColumn[];
   rows: FactoryStatusLedgerRow[];
@@ -173,6 +193,16 @@ export function FactoryStatusLedgerTable({
   addedRowIds?: ReadonlySet<number>;
   /** View가 표를 조작할 때(창 닫은 뒤 포커스 복귀, [Add rows] 넣을 자리) */
   handleRef?: RefObject<LedgerTableHandle | null>;
+  /** 행 메뉴 "Add client note"(F8) — WIP 탭만 */
+  canAddNote?: boolean;
+  /** Client가 바뀌는 행 위에 노란 띠(F8) — WIP 탭만(Picked up은 픽업일 순이라 Client가 섞임) */
+  clientBands?: boolean;
+  /** 저장 전 빈 메모 행(F8, 음수 id) — 나타나면 그 JOB# 칸 입력을 바로 연다 */
+  draftNoteRowId?: number;
+  /** 빈 메모 행 글자 확정 → 저장 성공 여부(실패 = 입력칸 유지) */
+  onDraftNoteSubmit?: (text: string) => Promise<boolean>;
+  /** 빈 메모 행을 비운 채 나가기·Esc */
+  onDraftNoteCancel?: () => void;
 }) {
   const { pushToast } = useToast();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -238,7 +268,14 @@ export function FactoryStatusLedgerTable({
 
   const frozenStyle = (index: number): CSSProperties | undefined =>
     index < frozenCount ? { position: "sticky", left: stickyLefts[index] } : undefined;
-  const frozenEdge = (index: number) => (index === frozenCount - 1 ? FROZEN_EDGE : "");
+  const frozenEdge = (index: number) => (index === frozenCount - 1 ? FROZEN_EDGE : groupEdge(index));
+  // 엑셀 Job Update처럼 컬럼 그룹(FABRIC…·HEADBOX… 등) 앞뒤를 굵게 — 다음 컬럼과 그룹이 다르고 둘 중 하나라도 그룹이 있으면
+  const groupEdge = (index: number) => {
+    const next = visible[index + 1];
+    const current = visible[index];
+    if (!next || !current) return "";
+    return current.groupLabel !== next.groupLabel && (current.groupLabel !== null || next.groupLabel !== null) ? GROUP_EDGE : "";
+  };
 
   // 범위의 지금 화면 위치. 시작 셀이 필터로 빠졌거나 컬럼이 숨겨졌으면 null, 반대쪽 끝만 빠지면 시작 셀 하나로
   const rowIds = rows.map((r) => r.rowId);
@@ -385,6 +422,17 @@ export function FactoryStatusLedgerTable({
     };
   }, [dragging]);
 
+  // 빈 메모 행(F8)이 생기면 그 JOB# 칸을 선택·스크롤하고 바로 입력(엑셀에서 행을 끼우고 적듯)
+  useEffect(() => {
+    if (draftNoteRowId === undefined) return;
+    const row = rows.findIndex((r) => r.rowId === draftNoteRowId);
+    const col = visible.findIndex((c) => c.systemField === "ORDER_NO");
+    if (row < 0 || col < 0) return;
+    selectAt({ row, col });
+    setEditing({ rowId: draftNoteRowId, columnId: visible[col].columnId, mode: "replace", initialText: "" });
+    // 새 빈 행이 생길 때만
+  }, [draftNoteRowId]);
+
   // [Add rows] 저장 직후 — 새 행 덩어리의 첫 행을 선택하고 보이게
   useEffect(() => {
     if (!addedRowIds || addedRowIds.size === 0 || visible.length === 0) return;
@@ -400,8 +448,20 @@ export function FactoryStatusLedgerTable({
     return el ? Math.floor((el.clientHeight - HEADER_ROW_HEIGHT * 2) / BODY_ROW_HEIGHT) : 20;
   };
 
+  // 메모 행 JOB# 외 칸 편집 시도 = 알림(조용히 무시하면 고장처럼 보임). 연타로 토스트가 쌓이지 않게 2초에 한 번
+  const noteLockedToastAtRef = useRef(0);
+  const rejectNoteLocked = (row: FactoryStatusLedgerRow, column: FactoryStatusColumn): boolean => {
+    if (!isNoteLockedCell(row, column)) return false;
+    const now = Date.now();
+    if (now - noteLockedToastAtRef.current > 2000) {
+      noteLockedToastAtRef.current = now;
+      pushToast({ title: "Not editable", body: NOTE_LOCKED_MESSAGE, durationMs: 3000 });
+    }
+    return true;
+  };
+
   const openStatusMenu = (row: FactoryStatusLedgerRow, column: FactoryStatusColumn, cell?: HTMLElement | null) => {
-    if (!canEdit) return;
+    if (!canEdit || rejectNoteLocked(row, column)) return;
     const target =
       cell ?? scrollRef.current?.querySelector<HTMLElement>(`[data-cell="${row.rowId}-${column.columnId}"]`);
     if (!target) return;
@@ -567,6 +627,7 @@ export function FactoryStatusLedgerTable({
   };
 
   const clearCell = (row: FactoryStatusLedgerRow, column: FactoryStatusColumn) => {
+    if (rejectNoteLocked(row, column)) return;
     const result = resolveCellInput(column, "");
     if (result.ok === false) {
       pushToast({ title: "Not cleared", body: result.message, durationMs: 5000 });
@@ -616,6 +677,7 @@ export function FactoryStatusLedgerTable({
     }
     const row = rows[position.row];
     const column = visible[position.col];
+    if (rejectNoteLocked(row, column)) return;
     const kind = cellEditorKind(column);
     if (!kind) {
       pushToast({ title: "Not pasted", body: "Use the status menu to change the status.", durationMs: 5000 });
@@ -638,7 +700,7 @@ export function FactoryStatusLedgerTable({
 
   // 범위가 잡혀 있어도 그 셀 하나로 줄이고 편집(F7-1 결정 1)
   const startEdit = (row: FactoryStatusLedgerRow, column: FactoryStatusColumn, mode: CellEditMode, typed?: string) => {
-    if (!canEdit || !cellEditorKind(column)) return;
+    if (!canEdit || !cellEditorKind(column) || rejectNoteLocked(row, column)) return;
     selectCell({ rowId: row.rowId, columnId: column.columnId });
     setEditing({
       rowId: row.rowId,
@@ -661,6 +723,36 @@ export function FactoryStatusLedgerTable({
     if (next) selectAt(next);
   };
 
+  // 빈 메모 행 저장 중(Enter 뒤 blur가 한 번 더 저장하지 않게)·저장 끝난 빈 행 id
+  const draftSavingRef = useRef(false);
+  const draftDoneRef = useRef<number | null>(null);
+
+  /** 빈 메모 행(F8) 확정 — 비었으면 없던 일, 글자가 있으면 저장될 때까지 입력칸을 열어 둔다(실패 = 그대로 고치기) */
+  const commitDraftNote = (row: FactoryStatusLedgerRow, column: FactoryStatusColumn, text: string, fromBlur: boolean) => {
+    if (draftDoneRef.current === row.rowId || draftSavingRef.current) return false;
+    if (text.trim() === "") {
+      draftDoneRef.current = row.rowId;
+      setEditing(null);
+      if (!fromBlur) scrollRef.current?.focus({ preventScroll: true });
+      onDraftNoteCancel?.();
+      return true;
+    }
+    const result = resolveCellInput(column, text);
+    if (result.ok === false) {
+      pushToast({ title: "Not saved", body: result.message, durationMs: 5000 });
+      return false;
+    }
+    draftSavingRef.current = true;
+    void (onDraftNoteSubmit?.(result.value ?? "") ?? Promise.resolve(false)).then((ok) => {
+      draftSavingRef.current = false;
+      if (!ok) return;
+      draftDoneRef.current = row.rowId;
+      setEditing(null);
+      scrollRef.current?.focus({ preventScroll: true });
+    });
+    return false;
+  };
+
   /** 입력칸 글자 확정. false = 잘못된 값이라 입력칸을 열어 둠(포커스가 빠진 경우엔 취소) */
   const commitText = (
     row: FactoryStatusLedgerRow,
@@ -670,6 +762,7 @@ export function FactoryStatusLedgerTable({
     fromBlur: boolean,
     addOption = false
   ): boolean => {
+    if (row.rowId === draftNoteRowId) return commitDraftNote(row, column, text, fromBlur);
     if (cellEditorKind(column) === "select") {
       const list = optionLists.find((l) => l.listId === column.optionListId) ?? null;
       const label = text.trim();
@@ -835,18 +928,23 @@ export function FactoryStatusLedgerTable({
     column: FactoryStatusColumn,
     index: number,
     rowIndex: number,
-    rowBackground: string
+    rowBackground: string,
+    bandTop: boolean
   ) => {
     const raw = cellRawValue(row, column);
     const isFrozen = index < frozenCount;
     // td height는 최소 높이로 동작 — 줄바꿈된 DETAILS가 있으면 그 행만 높아진다
     // 데이터 칸은 전부 굵게(이사님 장부 기본 서식). 행 번호 칸은 엑셀 머리글처럼 보통 굵기
     // 틀 고정 칸은 sticky라 그대로 경고 삼각형의 기준이 되고, 나머지는 relative
-    const base = `${CELL_BORDER} ${frozenEdge(index)} ${isFrozen ? "" : "relative"} h-[26px] px-1.5 py-[5px] align-top font-bold leading-4`;
+    const base = `${CELL_BORDER} ${frozenEdge(index)} ${isFrozen ? "" : "relative"} h-[28px] px-1.5 py-[4px] align-top font-bold leading-5`;
     const singleLine = `${base} overflow-hidden whitespace-nowrap text-ellipsis`;
     // 날짜(길이 고정)·상태(라벨 고정)만 한 줄, 나머지는 칸 안 줄바꿈
     const wrapping = !isDateColumn(column) && column.systemField !== "STATUS";
     const style: CSSProperties = { ...frozenStyle(index), ...cellDecoration(rowIndex, index, rowBackground) };
+    if (bandTop) {
+      style.background = `${CLIENT_BAND_LAYERS}, ${style.background}`;
+      style.paddingTop = CLIENT_BAND_PADDING_TOP;
+    }
     if (isFrozen) style.zIndex = 10;
     // 클릭 = 그 셀 하나, Shift+클릭 = 시작 셀부터 범위, 이어서 드래그 = 범위, 범위 안 우클릭 = 범위 유지(메뉴용).
     // 포커스는 가장 가까운 focusable 조상(표 컨테이너)으로
@@ -877,7 +975,10 @@ export function FactoryStatusLedgerTable({
             optionList={optionLists.find((l) => l.listId === column.optionListId) ?? null}
             onSubmit={(text, move, addOption) => commitText(row, column, text, move, false, addOption)}
             onBlurCommit={(text) => commitText(row, column, text, null, true)}
-            onCancel={() => finishEdit(null, true)}
+            onCancel={() => {
+              finishEdit(null, true);
+              if (row.rowId === draftNoteRowId) onDraftNoteCancel?.();
+            }}
             onEditList={
               onColumnAction &&
               (() => onColumnAction({ kind: "edit-list" }, columnTarget(column, visible.indexOf(column))))
@@ -901,16 +1002,17 @@ export function FactoryStatusLedgerTable({
         <td
           key={column.columnId}
           data-cell={`${row.rowId}-${column.columnId}`}
-          className={`${singleLine} ${canEdit ? "cursor-pointer" : ""}`}
+          className={`${singleLine} ${canEdit && !row.note ? "cursor-pointer" : ""}`}
           style={style}
           onMouseDown={onMouseDown}
           onContextMenu={handlers.onContextMenu}
-          // 쓰기 권한자는 클릭 한 번으로 색 드롭다운(엑셀 채우기 색 고르듯). Shift+클릭·드래그(돌아와 놓아도)는 범위만
+          // 쓰기 권한자는 클릭 한 번으로 색 드롭다운(엑셀 채우기 색 고르듯). Shift+클릭·드래그(돌아와 놓아도)는 범위만.
+          // 메모 행은 상태가 없는 빈 칸으로 보이므로 클릭은 선택만(알림 X)
           onClick={(e) => {
-            if (!e.shiftKey && !dragRef.current?.moved) openStatusMenu(row, column, e.currentTarget);
+            if (!row.note && !e.shiftKey && !dragRef.current?.moved) openStatusMenu(row, column, e.currentTarget);
           }}
         >
-          {LEDGER_STATUS_LABELS[row.status]}
+          {row.note ? null : LEDGER_STATUS_LABELS[row.status]}
         </td>
       );
     }
@@ -981,7 +1083,7 @@ export function FactoryStatusLedgerTable({
         className="pointer-events-none fixed left-0 top-0 h-px w-px resize-none opacity-0"
       />
       <table
-        className="border-separate border-spacing-0 text-xs text-slate-900"
+        className="border-separate border-spacing-0 text-[15px] text-slate-900"
         style={{ tableLayout: "fixed", width: tableWidth }}
       >
         <colgroup>
@@ -1017,7 +1119,7 @@ export function FactoryStatusLedgerTable({
                   colSpan={group.span}
                   rowSpan={group.groupLabel === null ? 2 : 1}
                   {...headerMenuProps(headerTarget)}
-                  className={`${CELL_BORDER} ${frozenEdge(lastIndex)} group bg-slate-100 px-1.5 text-center font-semibold whitespace-nowrap`}
+                  className={`${CELL_BORDER} ${frozenEdge(lastIndex)} ${group.groupLabel === null ? "border-b-2" : ""} group bg-slate-100 px-1.5 text-center font-semibold whitespace-nowrap`}
                   style={{
                     position: "sticky",
                     top: 0,
@@ -1043,7 +1145,7 @@ export function FactoryStatusLedgerTable({
                     <th
                       key={column.columnId}
                       {...headerMenuProps(columnTarget(column, index))}
-                      className={`${CELL_BORDER} ${frozenEdge(index)} group bg-slate-100 px-1.5 text-center font-semibold whitespace-nowrap`}
+                      className={`${CELL_BORDER} ${frozenEdge(index)} border-b-2 group bg-slate-100 px-1.5 text-center font-semibold whitespace-nowrap`}
                       style={{
                         position: "sticky",
                         top: HEADER_ROW_HEIGHT,
@@ -1069,8 +1171,9 @@ export function FactoryStatusLedgerTable({
             const row = rows[virtualRow.index];
             const rowIndex = virtualRow.index;
             // sticky 셀은 불투명해야 하므로 행이 아니라 셀마다 배경을 칠한다
-            const background = ledgerRowColor(row.status, row.hasInquiry) ?? "#FFFFFF";
+            const background = ledgerRowColor(row.status, row.hasInquiry, row.note) ?? "#FFFFFF";
             const inRange = rowInRect(rowIndex);
+            const bandTop = clientBands && startsClientGroup(rows, rowIndex);
             return (
               <tr
                 key={virtualRow.key}
@@ -1089,15 +1192,27 @@ export function FactoryStatusLedgerTable({
                         : inRange
                           ? "bg-slate-300 text-slate-900"
                           : "bg-slate-100 text-slate-500"
-                  } cursor-pointer select-none px-1 py-[5px] text-right align-top text-[11px] leading-4 tabular-nums`}
-                  style={{ position: "sticky", left: 0, zIndex: 10 }}
+                  } cursor-pointer select-none px-1 py-[4px] text-right align-top text-[13px] leading-5 tabular-nums`}
+                  style={{
+                    position: "sticky",
+                    left: 0,
+                    zIndex: 10,
+                    // 행 번호 칸 배경색은 class라 배경 이미지만 덧칠
+                    ...(bandTop && {
+                      backgroundImage: `linear-gradient(#000, #000), linear-gradient(${CLIENT_BAND_COLOR}, ${CLIENT_BAND_COLOR})`,
+                      backgroundSize: `100% 1px, 100% ${BODY_ROW_HEIGHT - 1}px`,
+                      backgroundPosition: `0 ${BODY_ROW_HEIGHT - 1}px, 0 0`,
+                      backgroundRepeat: "no-repeat",
+                      paddingTop: CLIENT_BAND_PADDING_TOP,
+                    }),
+                  }}
                   data-row-id={row.rowId}
                   onMouseDown={(e) => onRowNumberMouseDown(row, rowIndex, e)}
                   onContextMenu={(e) => openRowMenu(row, rowIndex, e)}
                 >
                   {rowIndex + 1}
                 </td>
-                {visible.map((column, index) => renderCell(row, column, index, rowIndex, background))}
+                {visible.map((column, index) => renderCell(row, column, index, rowIndex, background, bandTop))}
               </tr>
             );
           })}
@@ -1124,6 +1239,7 @@ export function FactoryStatusLedgerTable({
           row={rowMenu.single === null ? null : rows.find((r) => r.rowId === rowMenu.single) ?? null}
           selectedCount={rowMenu.rowIds.length}
           canEdit={canEdit}
+          canAddNote={canAddNote}
           onAction={chooseRowAction}
           onClose={closeRowMenu}
         />

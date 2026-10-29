@@ -23,7 +23,7 @@ const ARROW_MOVES: Record<string, CellMove> = {
 
 // 칸 안에 그대로 들어가는 입력칸 — 셀 글자와 같은 크기·굵기로 보이게
 const INPUT_CLASS =
-  "block w-full resize-none border-0 bg-transparent p-0 font-bold leading-4 text-slate-900 outline-none placeholder:font-normal placeholder:text-slate-400";
+  "block w-full resize-none border-0 bg-transparent p-0 font-bold leading-5 text-slate-900 outline-none placeholder:font-normal placeholder:text-slate-400";
 
 /**
  * 장부 셀 입력기(#358 F2 작업 3). 셀 안에 그려지고, 값 확인·저장은 표(onSubmit)가 한다.

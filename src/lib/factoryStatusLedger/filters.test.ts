@@ -16,6 +16,7 @@ function row(overrides: Partial<FactoryStatusLedgerRow> = {}): FactoryStatusLedg
     status: "IN_PROGRESS",
     pickedUpDate: null,
     hasInquiry: false,
+    note: false,
     extraValues: {},
     version: 0,
     ...overrides,
@@ -52,6 +53,12 @@ describe("filterLedgerRows", () => {
       "2026-09-30",
     ]);
     expect(filterLedgerRows(rows, filters, false).length).toBe(4);
+  });
+
+  it("메모 행은 문의만 필터에 안 걸림(하늘색이어도 문의 아님), 검색은 JOB# 메모 글자로 걸림", () => {
+    const rows = [row({ note: true, orderNo: "PB-INV TONY WILL SEND", details: null, orderDate: null }), row({ hasInquiry: true })];
+    expect(filterLedgerRows(rows, { ...EMPTY_LEDGER_FILTERS, inquiryOnly: true }, true).map((r) => r.note)).toEqual([false]);
+    expect(filterLedgerRows(rows, { ...EMPTY_LEDGER_FILTERS, query: "tony" }, true).map((r) => r.note)).toEqual([true]);
   });
 
   it("미매칭만·문의만", () => {

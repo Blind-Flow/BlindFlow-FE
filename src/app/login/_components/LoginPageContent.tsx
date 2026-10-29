@@ -44,7 +44,8 @@ export function LoginPageContent() {
       persistAuthTokens(result);
       setExiting(true);
       window.setTimeout(() => {
-        router.push("/office/jobs");
+        // 장부(#358) 운영 기간 Office 첫 화면 = Factory Status(Jobs 메뉴 숨김, 2026-10-29)
+        router.push("/office/factory-status");
       }, EXIT_TRANSITION_MS);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sign-in failed.");

@@ -99,7 +99,9 @@ export function isRangeExtendKey(key: string): boolean {
 
 /** 복사할 때 셀 글자 = 화면에 보이는 모양(날짜 dd-MM-yy, 상태 라벨) */
 export function cellCopyText(row: FactoryStatusLedgerRow, column: FactoryStatusColumn): string {
-  return column.systemField === "STATUS" ? LEDGER_STATUS_LABELS[row.status] : cellEditText(row, column);
+  if (column.systemField !== "STATUS") return cellEditText(row, column);
+  // 메모 행(F8)은 상태가 없는 것으로 보인다(내부 값은 IN_PROGRESS)
+  return row.note ? "" : LEDGER_STATUS_LABELS[row.status];
 }
 
 /**

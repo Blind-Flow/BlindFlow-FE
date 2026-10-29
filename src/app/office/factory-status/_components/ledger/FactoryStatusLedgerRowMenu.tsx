@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, Copy, History, Trash2 } from "lucide-react";
+import { Check, Copy, History, StickyNote, Trash2 } from "lucide-react";
 
 import { LEDGER_ROW_COLORS, LEDGER_STATUS_LABELS, ledgerRowColor } from "@/lib/factoryStatusLedger/rowColor";
 import type { FactoryStatusLedgerRow, FactoryStatusRowStatus } from "@/types/factoryStatusLedger";
@@ -20,6 +20,7 @@ export type RowMenuAction =
   | { kind: "status"; status: FactoryStatusRowStatus }
   | { kind: "inquiry"; on: boolean }
   | { kind: "duplicate" }
+  | { kind: "add-note" }
   | { kind: "history" }
   | { kind: "delete" };
 
@@ -31,6 +32,9 @@ type MenuItem = {
   checked?: boolean;
   danger?: boolean;
   separatorBefore?: boolean;
+  /** 보이지만 누를 수 없음(이유는 hint) */
+  disabled?: boolean;
+  hint?: string;
 };
 
 const MENU_WIDTH = 208;
@@ -49,6 +53,8 @@ function Swatch({ color }: { color: string | null }) {
  * 행 우클릭 메뉴(#358 F2 작업 5).
  * - 행 하나: 상태(색 견본)·Inquiry·복제·이력·삭제. 읽기 전용은 이력만.
  * - 여러 행(행 번호 칸으로 선택): 상태·Inquiry 켜기/끄기만(삭제·같은 값 채우기는 제외 — 2026-10-27 결정).
+ * - 메모 행(F8): 상태·Inquiry·복제 없음. "Add client note"는 행 하나 메뉴에서만(WIP 탭, 그 행의 Client로) —
+ *   client_code 없는 행은 비활성(어느 Client 메모인지 알 수 없음).
  * x·y = 마우스 위치(화면 밖으로 나가지 않게 보정).
  */
 export function FactoryStatusLedgerRowMenu({
@@ -57,6 +63,7 @@ export function FactoryStatusLedgerRowMenu({
   row,
   selectedCount,
   canEdit,
+  canAddNote = false,
   onAction,
   onClose,
 }: {
@@ -65,6 +72,8 @@ export function FactoryStatusLedgerRowMenu({
   row: FactoryStatusLedgerRow | null; // null = 여러 행
   selectedCount: number;
   canEdit: boolean;
+  /** WIP 탭에서만 — 메모 행은 WIP 전용 */
+  canAddNote?: boolean;
   onAction: (action: RowMenuAction) => void;
   onClose: (refocus: boolean) => void;
 }) {
@@ -72,7 +81,8 @@ export function FactoryStatusLedgerRowMenu({
   const [position, setPosition] = useState({ top: y, left: x });
 
   const items: MenuItem[] = [];
-  if (canEdit) {
+  const isNote = row?.note ?? false;
+  if (canEdit && !isNote) {
     STATUS_ORDER.forEach((status) =>
       items.push({
         key: status,
@@ -110,13 +120,25 @@ export function FactoryStatusLedgerRowMenu({
     }
   }
   if (row) {
-    if (canEdit) {
+    if (canEdit && !isNote) {
       items.push({
         key: "duplicate",
         action: { kind: "duplicate" },
         label: "Duplicate row",
         icon: <Copy className="h-3.5 w-3.5 text-slate-500" />,
         separatorBefore: true,
+      });
+    }
+    if (canEdit && canAddNote) {
+      const noClient = row.clientCode === null;
+      items.push({
+        key: "add-note",
+        action: { kind: "add-note" },
+        label: "Add client note",
+        icon: <StickyNote className="h-3.5 w-3.5 text-slate-500" />,
+        separatorBefore: isNote,
+        disabled: noClient,
+        hint: noClient ? "This row has no client code." : `Note for ${row.clientCode}`,
       });
     }
     items.push({
@@ -171,7 +193,7 @@ export function FactoryStatusLedgerRowMenu({
       setHighlight(highlight < 0 ? (step > 0 ? 0 : items.length - 1) : (highlight + step + items.length) % items.length);
     } else if ((e.key === "Enter" || e.key === " ") && highlight >= 0) {
       e.preventDefault();
-      onAction(items[highlight].action);
+      if (!items[highlight].disabled) onAction(items[highlight].action);
     }
   };
 
@@ -200,18 +222,23 @@ export function FactoryStatusLedgerRowMenu({
           <div
             role="menuitem"
             aria-checked={item.checked}
+            aria-disabled={item.disabled}
+            title={item.hint}
             // 메뉴 포커스를 뺏지 않게 mousedown에서(blur로 먼저 닫히지 않게)
             onMouseDown={(e) => {
               e.preventDefault();
-              if (e.button === 0) onAction(item.action);
+              if (e.button === 0 && !item.disabled) onAction(item.action);
             }}
             onMouseEnter={() => setHighlight(index)}
-            className={`flex cursor-pointer items-center gap-2 px-2 py-1.5 ${
+            className={`flex items-center gap-2 px-2 py-1.5 ${item.disabled ? "cursor-default text-slate-400" : "cursor-pointer"} ${
               index === highlight ? "bg-slate-100" : ""
             } ${item.danger ? "text-red-700" : ""}`}
           >
             {item.icon}
-            <span className="flex-1 font-semibold">{item.label}</span>
+            <span className="flex-1 font-semibold">
+              {item.label}
+              {item.hint && <span className="block text-[11px] font-normal text-slate-500">{item.hint}</span>}
+            </span>
             {item.checked && <Check className="h-3.5 w-3.5 text-slate-600" aria-hidden />}
           </div>
         </div>

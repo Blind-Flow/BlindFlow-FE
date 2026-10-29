@@ -18,6 +18,7 @@ function row(overrides: Partial<FactoryStatusLedgerRow> = {}): FactoryStatusLedg
     status: "IN_PROGRESS",
     pickedUpDate: null,
     hasInquiry: false,
+    note: false,
     extraValues: {},
     version: 0,
     ...overrides,

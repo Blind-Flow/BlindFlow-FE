@@ -35,6 +35,7 @@ import {
 import { createRowPatchQueue } from "@/lib/factoryStatusLedger/rowPatchQueue";
 import { changesByRow } from "@/lib/factoryStatusLedger/rangeWrite";
 import type { RangeWritePlan } from "@/lib/factoryStatusLedger/rangeWrite";
+import { countJobRows, insertNoteRow } from "@/lib/factoryStatusLedger/noteRows";
 import { LEDGER_STATUS_LABELS } from "@/lib/factoryStatusLedger/rowColor";
 import { useToast } from "@/lib/notifications/toast/useToast";
 import { OfficeEquipmentForbiddenNotice } from "@/app/office/_components/OfficeEquipmentForbiddenNotice";
@@ -118,7 +119,14 @@ const UNDO_LIMIT = 50;
 type PendingConfirm =
   | { kind: "delete"; row: FactoryStatusLedgerRow }
   | { kind: "deleteMany"; rows: FactoryStatusLedgerRow[] }
-  | { kind: "bulk"; rowIds: number[]; changes: FactoryStatusRowChanges; label: string; skipped: number };
+  | {
+      kind: "bulk";
+      rowIds: number[];
+      changes: FactoryStatusRowChanges;
+      label: string;
+      skipped: number; // 이미 같은 값
+      notesSkipped: number; // 메모 행(F8) — 상태·문의가 없음
+    };
 
 /** WIP 탭 = PICKED_UP 외 전부, Picked up 탭 = PICKED_UP */
 function belongsToTab(row: FactoryStatusLedgerRow, tab: FactoryStatusLedgerTab): boolean {
@@ -166,7 +174,8 @@ function confirmMessage(confirm: PendingConfirm): string {
   }
   return (
     `Change ${confirm.label} for ${confirm.rowIds.length} rows?` +
-    (confirm.skipped > 0 ? `\n${confirm.skipped} selected rows already have it and are skipped.` : "")
+    (confirm.skipped > 0 ? `\n${confirm.skipped} selected rows already have it and are skipped.` : "") +
+    (confirm.notesSkipped > 0 ? `\n${plural(confirm.notesSkipped, "client note")} skipped (notes have no status or inquiry).` : "")
   );
 }
 
@@ -256,6 +265,11 @@ export function FactoryStatusLedgerView({
   } | null>(null);
   // 방금 [Add rows]로 만든 행 — 행 번호 칸 표시(탭·기간이 바뀌거나 다음 등록 때까지)
   const [addedRowIds, setAddedRowIds] = useState<ReadonlySet<number>>(() => new Set());
+  // 저장 전 빈 메모 행(F8) — 음수 rowId(만들 때마다 새 값이라 표가 매번 입력을 연다), sourceRowId = 우클릭한 행
+  const [draftNote, setDraftNote] = useState<{ sourceRowId: number; row: FactoryStatusLedgerRow } | null>(null);
+  const draftNoteRef = useRef(draftNote);
+  draftNoteRef.current = draftNote;
+  const draftNoteSeqRef = useRef(0);
   // 덮어쓰기 붙여넣기 미리보기(F7-2)
   const [pastePreview, setPastePreview] = useState<RangeWritePlan | null>(null);
   const [pasteBusy, setPasteBusy] = useState(false);
@@ -363,6 +377,7 @@ export function FactoryStatusLedgerView({
 
   useEffect(() => {
     setAddedRowIds(new Set());
+    setDraftNote(null);
   }, [apiTab, pickedUpFrom]);
 
   const isWip = activeTab === "wip";
@@ -373,6 +388,11 @@ export function FactoryStatusLedgerView({
     const matchedIds = new Set(matched.map((r) => r.rowId));
     return allRows.filter((r) => matchedIds.has(r.rowId) || keptRowIds.has(r.rowId));
   }, [allRows, filters, isWip, keptRowIds]);
+  // 저장 전 빈 메모 행(F8)을 그 Client 그룹 맨 위에 끼운 표 행
+  const tableRows = useMemo(
+    () => (draftNote && isWip ? insertNoteRow(filteredRows, draftNote.row, draftNote.sourceRowId) : filteredRows),
+    [draftNote, filteredRows, isWip]
+  );
 
   const undoStackRef = useRef<UndoEntry[]>([]);
   // 응답 안 온 범위 저장(F7-2) — 그동안의 셀 편집·Ctrl+Z는 이것 뒤에
@@ -439,7 +459,8 @@ export function FactoryStatusLedgerView({
 
   const removeRows = (rowIds: ReadonlySet<number>) => {
     const tab = ledgerRef.current?.tab;
-    const onScreen = ledgerRef.current?.rows.filter((r) => rowIds.has(r.rowId)).length ?? 0;
+    // 메모 행(F8)은 탭 건수에 없다
+    const onScreen = countJobRows(ledgerRef.current?.rows.filter((r) => rowIds.has(r.rowId)) ?? []);
     const update = (prev: FactoryStatusLedgerResponse | null) =>
       prev && { ...prev, rows: prev.rows.filter((r) => !rowIds.has(r.rowId)) };
     ledgerRef.current = update(ledgerRef.current);
@@ -752,22 +773,46 @@ export function FactoryStatusLedgerView({
       setConfirm(rows.length === 1 ? { kind: "delete", row: rows[0] } : { kind: "deleteMany", rows });
       return;
     }
+    if (action.kind === "add-note") {
+      if (rows.length === 1) addClientNote(rows[0]);
+      return;
+    }
     if (action.kind !== "status" && action.kind !== "inquiry") return;
     const changes: FactoryStatusRowChanges =
       action.kind === "status" ? { status: action.status } : { has_inquiry: String(action.on) };
+    // 메모 행(F8)은 상태·문의가 없다 — BE도 400이므로 빼고 건수만 알린다
+    const jobRows = rows.filter((r) => !r.note);
+    const notesSkipped = rows.length - jobRows.length;
+    const label =
+      action.kind === "status" ? `status to ${LEDGER_STATUS_LABELS[action.status]}` : `inquiry ${action.on ? "on" : "off"}`;
+    if (jobRows.length === 0) {
+      pushToast({ title: "Nothing to change", body: "Client notes have no status or inquiry.", durationMs: 5000 });
+      return;
+    }
     // 행 하나는 상태 칸 드롭다운과 같게 바로(틱마다 확인 X)
     if (rows.length === 1) {
       void commitChanges(rows[0].rowId, changes);
       return;
     }
-    const target = rows.filter((r) => Object.keys(effectiveChanges(r, changes)).length > 0);
-    const label =
-      action.kind === "status" ? `status to ${LEDGER_STATUS_LABELS[action.status]}` : `inquiry ${action.on ? "on" : "off"}`;
+    const target = jobRows.filter((r) => Object.keys(effectiveChanges(r, changes)).length > 0);
     if (target.length === 0) {
-      pushToast({ title: "Nothing to change", body: `All ${rows.length} rows already have ${label}.`, durationMs: 5000 });
+      pushToast({
+        title: "Nothing to change",
+        body:
+          `All ${plural(jobRows.length, "row")} already have ${label}.` +
+          (notesSkipped > 0 ? ` ${plural(notesSkipped, "client note")} skipped.` : ""),
+        durationMs: 5000,
+      });
       return;
     }
-    setConfirm({ kind: "bulk", rowIds: target.map((r) => r.rowId), changes, label, skipped: rows.length - target.length });
+    setConfirm({
+      kind: "bulk",
+      rowIds: target.map((r) => r.rowId),
+      changes,
+      label,
+      skipped: jobRows.length - target.length,
+      notesSkipped,
+    });
   };
 
   // 여러 행 = 행마다 PATCH(행끼리 독립 — 실패한 행만 큐가 토스트로 알림). 탭 이동은 모아서 토스트 하나
@@ -786,7 +831,7 @@ export function FactoryStatusLedgerView({
     const tab = ledgerRef.current?.tab;
     const remove = () => {
       setLedger((prev) => prev && { ...prev, rows: prev.rows.filter((r) => r.rowId !== row.rowId) });
-      if (tab) setCounts((prev) => prev && adjustCounts(prev, tab, -1, false));
+      if (tab && !row.note) setCounts((prev) => prev && adjustCounts(prev, tab, -1, false));
       if (historyRowId === row.rowId) setHistoryRowId(null);
     };
     try {
@@ -909,6 +954,67 @@ export function FactoryStatusLedgerView({
       });
       return null;
     }
+  };
+
+  /**
+   * 메모 행 추가(F8, 엑셀식 2026-10-29) — 우클릭한 행의 Client 그룹 맨 위(기존 메모 아래)에 빈 메모 행(저장 전, FE에만 있음)을
+   * 끼우고 표가 바로 JOB# 칸 입력을 연다. Enter·다른 곳 클릭 = 저장(POST), 비우고 나가기·Esc = 없던 일.
+   * 새로고침해도 BE 정렬(Client → 메모 먼저 → 주문일)이 같은 자리라 튀지 않는다. 메모는 건수에 없음. Ctrl+Z = 만든 메모 삭제.
+   */
+  const addClientNote = (source: FactoryStatusLedgerRow) => {
+    const clientCode = source.clientCode;
+    if (clientCode === null) return;
+    draftNoteSeqRef.current -= 1;
+    setDraftNote({
+      sourceRowId: source.rowId,
+      row: {
+        rowId: draftNoteSeqRef.current,
+        orderDate: null,
+        orderNo: "",
+        jobNo: null,
+        details: null,
+        bayNo: null,
+        clientCode,
+        clientName: source.clientName,
+        status: "IN_PROGRESS",
+        pickedUpDate: null,
+        hasInquiry: false,
+        extraValues: {},
+        version: 0,
+        note: true,
+      },
+    });
+  };
+
+  /** 빈 메모 행 저장 — 실패하면 false(입력칸 유지, 토스트) */
+  const submitDraftNote = async (text: string): Promise<boolean> => {
+    const draft = draftNoteRef.current;
+    if (!draft) return false;
+    let created: FactoryStatusLedgerRow | undefined;
+    try {
+      const res = await createFactoryStatusRows([
+        { orderDate: null, orderNo: text, jobNo: null, details: null, note: true, clientCode: draft.row.clientCode },
+      ]);
+      created = res.rows[0];
+    } catch (err) {
+      pushToast({
+        title: "Note not added",
+        body: err instanceof Error ? err.message : "Failed to add the note.",
+        durationMs: 8000,
+      });
+      return false;
+    }
+    if (!created) return false;
+    const note = created;
+    setDraftNote(null);
+    const tab = ledgerRef.current?.tab;
+    if (tab) {
+      setLedger((prev) => (prev && prev.tab === tab ? { ...prev, rows: insertNoteRow(prev.rows, note, draft.sourceRowId) } : prev));
+    }
+    pushUndo({ kind: "added", rows: [note] });
+    setKeptRowIds((prev) => new Set(prev).add(note.rowId));
+    setAddedRowIds(new Set([note.rowId]));
+    return true;
   };
 
   // 이력 패널의 행(탭 이동·삭제로 목록에서 빠지면 패널도 닫힌 것으로)
@@ -1147,8 +1253,9 @@ export function FactoryStatusLedgerView({
             onChange={updateFilters}
             onClear={() => setFilters(EMPTY_LEDGER_FILTERS)}
             panelCount={panelFilterCount(filters, isWip)}
-            shownCount={filteredRows.length}
-            totalCount={allRows.length}
+            // 메모 행(F8)은 Job 건수에서 뺀다(BE counts.wip과 같은 기준)
+            shownCount={countJobRows(filteredRows)}
+            totalCount={countJobRows(allRows)}
             period={period}
             customFrom={customFrom}
             onPeriodChange={setPeriod}
@@ -1198,7 +1305,7 @@ export function FactoryStatusLedgerView({
       ) : ledger ? (
         <FactoryStatusLedgerTable
           columns={ledger.columns}
-          rows={filteredRows}
+          rows={tableRows}
           // 필터가 바뀌면 맨 위로 — 결과가 줄었는데 스크롤이 아래에 남아 빈 화면이 되지 않게
           scrollResetKey={JSON.stringify(filters)}
           emptyMessage={allRows.length > 0 ? "No rows match the filters." : "No rows."}
@@ -1210,10 +1317,19 @@ export function FactoryStatusLedgerView({
           addedRowIds={addedRowIds}
           onAddOption={addOption}
           onRowChanges={(rowId, changes) => void commitChanges(rowId, changes)}
-          onRangeChanges={(byRow) => void saveRowChanges(byRow)}
+          onRangeChanges={(byRow) => {
+            // 저장 전 빈 메모 행은 서버에 없다
+            const saved = new Map([...byRow].filter(([rowId]) => rowId > 0));
+            if (saved.size > 0) void saveRowChanges(saved);
+          }}
           onRowAction={rowAction}
           onDuplicateRow={duplicateRow}
           onColumnAction={columnAction}
+          canAddNote={isWip}
+          clientBands={isWip}
+          draftNoteRowId={draftNote?.row.rowId}
+          onDraftNoteSubmit={submitDraftNote}
+          onDraftNoteCancel={() => setDraftNote(null)}
         />
       ) : null}
 

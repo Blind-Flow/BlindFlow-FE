@@ -17,21 +17,23 @@ export function visibleColumns(columns: FactoryStatusColumn[]): FactoryStatusCol
 }
 
 // BE에 폭 정보가 없어 FE 기본값으로 고정(틀 고정 sticky left 계산용). 폭 조절은 후순위.
-// JOB#·#·DETAILS는 가장 많이 읽는 칸이라 넓게, 동적 컬럼은 줄이지 않고 가로 스크롤로 본다.
+// JOB#·#·DETAILS는 가장 많이 읽는 칸이라 넓게, 동적 컬럼은 가로 스크롤로 본다.
+// 2026-10-29 글자 15px로 키우면서 JOB# 넓힘. 날짜 칸(dd-MM-yy 15px 굵게)이 80~88에서 잘려 날짜 칸 전부 104,
+// 동적 컬럼도 각각 넓힘(오른쪽 스크롤이 늘어도 잘리지 않는 쪽, 사용자).
 const SYSTEM_FIELD_WIDTHS: Record<FactoryStatusSystemField, number> = {
-  ORDER_DATE: 88,
-  ORDER_NO: 240, // 샘플 실측 95%가 28자 이하. 더 긴 JOB#(메모가 붙은 행)은 줄바꿈
+  ORDER_DATE: 104,
+  ORDER_NO: 300, // 샘플 실측 95%가 28자 이하(15px 굵게 ≈ 280px). 더 긴 JOB#(메모가 붙은 행)은 줄바꿈
   JOB_NO: 92,
   DETAILS: 600,
   BAY_NO: 72,
   STATUS: 112,
-  PICKED_UP_DATE: 88,
+  PICKED_UP_DATE: 104,
 };
 
 const VALUE_TYPE_WIDTHS: Record<FactoryStatusValueType, number> = {
-  DATE: 88,
-  SELECT: 88,
-  TEXT: 112,
+  DATE: 104,
+  SELECT: 104,
+  TEXT: 128,
 };
 
 export function columnWidth(column: FactoryStatusColumn): number {

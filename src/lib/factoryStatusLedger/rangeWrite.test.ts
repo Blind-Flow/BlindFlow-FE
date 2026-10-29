@@ -31,6 +31,7 @@ function row(rowId: number, overrides: Partial<FactoryStatusLedgerRow> = {}): Fa
     status: "IN_PROGRESS",
     pickedUpDate: null,
     hasInquiry: false,
+    note: false,
     extraValues: { "10": "KIM" },
     version: 0,
     ...overrides,
@@ -117,6 +118,33 @@ describe("planRangePaste", () => {
     const plan = planRangePaste([["x".repeat(51)]], { top: 0, bottom: 0, left: 2, right: 2 }, rows, columns, lists, today);
     expect(plan.errors[0].message).toBe("Too long (max 50 characters).");
     expect(plan.writes).toEqual([]);
+  });
+});
+
+describe("메모 행(F8)", () => {
+  // 메모 행: JOB# 글자 하나, 나머지 비어 있음
+  const note = row(400, {
+    orderDate: null, orderNo: "cash", jobNo: null, details: null, bayNo: null, extraValues: {}, note: true,
+  });
+  const withNote = [row(100), note, row(300)];
+
+  it("범위 지우기·채우기는 메모 행의 JOB# 외 칸을 건너뜀(BE가 값이 같아도 400)", () => {
+    const clear = planRangeClear({ top: 0, bottom: 2, left: 2, right: 2 }, withNote, columns);
+    expect(clear.writes.map((w) => w.rowId)).toEqual([100, 300]);
+    expect(clear.skipped).toBe(1);
+    expect(clear.unchanged).toBe(0); // 메모 행 빈 BAY#도 '같음'이 아니라 건너뜀
+
+    const fill = planRangePaste([["Kim"]], { top: 0, bottom: 2, left: 5, right: 5 }, withNote, columns, lists, today);
+    expect(fill.writes.map((w) => w.rowId)).toEqual([100, 300]);
+    expect(fill.cells[1]).toMatchObject({ rowId: 400, kind: "skip" });
+  });
+
+  it("메모 행 JOB# 칸은 붙여넣기로 바꿀 수 있음", () => {
+    const plan = planRangePaste([["PB-cash"], ["W08-2"]], { top: 1, bottom: 1, left: 0, right: 0 }, withNote, columns, lists, today);
+    expect(plan.writes.map((w) => [w.rowId, w.key, w.after])).toEqual([
+      [400, "order_no", "PB-cash"],
+      [300, "order_no", "W08-2"],
+    ]);
   });
 });
 

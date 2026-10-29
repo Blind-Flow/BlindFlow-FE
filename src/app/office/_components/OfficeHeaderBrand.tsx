@@ -8,7 +8,7 @@ export function OfficeHeaderBrand() {
 
   return (
     <Link
-      href="/office/jobs"
+      href="/office/factory-status"
       className="flex items-center gap-3 text-lg font-semibold tracking-tight text-slate-900 hover:text-[#0070ba]"
     >
       <div className="flex h-9 w-9 shrink-0 overflow-hidden rounded-lg bg-slate-200 ring-1 ring-slate-200/80">

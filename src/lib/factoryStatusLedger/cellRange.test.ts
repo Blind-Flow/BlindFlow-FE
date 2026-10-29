@@ -40,6 +40,7 @@ function row(rowId: number, overrides: Partial<FactoryStatusLedgerRow> = {}): Fa
     status: "IN_PROGRESS",
     pickedUpDate: null,
     hasInquiry: false,
+    note: false,
     extraValues: {},
     version: 0,
     ...overrides,

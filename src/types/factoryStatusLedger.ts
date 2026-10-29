@@ -58,13 +58,14 @@ export interface FactoryStatusLedgerRow {
   jobNo: string | null; // #
   details: string | null;
   bayNo: string | null;
-  clientCode: string | null; // JOB# 첫 '-' 앞 토큰, '-'가 없으면 null
+  clientCode: string | null; // 일반 행 = JOB# 첫 '-' 앞 토큰('-'가 없으면 null), 메모 행 = 만들 때 정한 Client
   clientName: string | null; // null = 미매칭(경고 배지)
   status: FactoryStatusRowStatus;
   pickedUpDate: string | null; // ISO date
   hasInquiry: boolean; // 문의 표시(행 색 계산용)
   extraValues: Record<string, string>; // 키 = columnId(문자열)
   version: number; // PATCH에 그대로 보냄
+  note: boolean; // 메모 행(Client note, BE #369) — JOB# 글자 하나, 하늘색 고정, Client 화면·건수 제외
 }
 
 export interface FactoryStatusLedgerTabCounts {
@@ -154,17 +155,20 @@ export interface FactoryStatusRowFieldError {
 }
 
 // POST /office/factory-status/rows 한 행. 붙여넣기 = DATE·JOB#·#·DETAILS만, 복제 = 원본 값 전체 + sourceRowId
+// 메모 행 = orderNo(메모 글자) + note: true + clientCode만(나머지 null·생략 — 값이 있으면 BE 400 4017)
 export interface FactoryStatusRowCreateItem {
   orderDate: string | null;
   orderNo: string;
   jobNo: string | null;
-  details: string;
+  details: string | null; // 일반 행은 필수
   bayNo?: string | null;
   status?: FactoryStatusRowStatus; // 생략 = IN_PROGRESS
   pickedUpDate?: string | null;
   hasInquiry?: boolean; // 생략 = false
   extraValues?: Record<string, string>;
   sourceRowId?: number | null;
+  note?: boolean; // 생략 = 일반 행
+  clientCode?: string | null; // 메모 행 전용 — 우클릭한 행의 clientCode(JOB#와 무관하게 고정)
 }
 
 export interface FactoryStatusRowCreateResponse {

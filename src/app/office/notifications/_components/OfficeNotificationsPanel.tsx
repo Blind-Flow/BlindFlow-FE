@@ -104,11 +104,11 @@ export function OfficeNotificationsPanel() {
     <div className="animate-fade-in mx-auto max-w-3xl">
       <div className="mb-6">
         <Link
-          href="/office/jobs"
+          href="/office/factory-status"
           className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-[#0070ba] hover:underline"
         >
           <ChevronLeft className="h-4 w-4" aria-hidden />
-          Back to jobs
+          Back to Factory Status
         </Link>
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>

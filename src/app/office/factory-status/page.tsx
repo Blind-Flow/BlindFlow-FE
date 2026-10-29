@@ -10,14 +10,14 @@ import { FactoryStatusSnapshotView } from "./_components/FactoryStatusSnapshotVi
 type FactoryStatusViewKey = "ledger" | "upload";
 
 const VIEW_OPTIONS: { key: FactoryStatusViewKey; label: string }[] = [
-  { key: "ledger", label: "Ledger" },
   { key: "upload", label: "Excel upload" },
+  { key: "ledger", label: "Ledger" },
 ];
 
 /**
  * 장부(#358) 컷오버 전까지 두 화면으로 나눈다.
- * - 쓰기 권한자(Master·can_edit_factory_status): 장부 화면. Client는 아직 snapshot을 보므로
- *   연습 기간에도 엑셀 업로드를 계속 해야 해서 [Excel upload] 전환을 둔다.
+ * - 쓰기 권한자(Master·can_edit_factory_status): Client는 아직 snapshot을 보므로 연습 기간에도
+ *   엑셀 업로드가 주 업무 → 업로드 화면이 기본, [Ledger] 전환(?view=ledger)으로 장부.
  * - 그 외 Office: 기존 snapshot 화면 그대로.
  * 컷오버 때 분기·전환·snapshot 화면을 함께 걷어낸다.
  */
@@ -28,7 +28,7 @@ function FactoryStatusPageContent() {
   const { loading, canEditFactoryStatus } = useOfficeMe();
 
   const view: FactoryStatusViewKey =
-    searchParams.get("view") === "upload" ? "upload" : "ledger";
+    searchParams.get("view") === "ledger" ? "ledger" : "upload";
 
   if (loading) {
     return <p className="text-sm text-slate-500">Loading…</p>;
@@ -42,7 +42,7 @@ function FactoryStatusPageContent() {
   const selectView = (key: FactoryStatusViewKey) => {
     if (key === view) return;
     // 보기를 바꾸면 장부 탭 등 다른 파라미터는 버린다(장부로 돌아오면 WIP부터)
-    router.replace(key === "upload" ? `${pathname}?view=upload` : pathname);
+    router.replace(key === "ledger" ? `${pathname}?view=ledger` : pathname);
   };
 
   const viewSwitch = (

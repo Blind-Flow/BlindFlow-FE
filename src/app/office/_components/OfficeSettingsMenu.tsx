@@ -3,20 +3,17 @@
 import Link from "next/link";
 import { ChevronDown } from "lucide-react";
 
-import { useOfficeCategoryModal } from "./OfficeCategoryModalContext";
-import { useOfficeFabricModal } from "./OfficeFabricModalContext";
 import { OfficeNavMenuButton } from "./OfficeNavItem";
-import {
-  officeNavMenuButtonClass,
-  officeNavMenuLinkClass,
-  officeNavMenuPanelClass,
-} from "./officeNavStyles";
+import { officeNavMenuLinkClass, officeNavMenuPanelClass } from "./officeNavStyles";
 import { useOfficeNavDropdown } from "./useOfficeNavDropdown";
 
+/**
+ * Settings 드롭다운. 장부(#358) 운영 기간에는 Clients·Staff만 둔다(2026-10-29, 전원 같음).
+ * Templates·Equipment·Manage categories·Manage fabrics는 Jobs·Kiosk용이라 메뉴에서만 뺐다 — 페이지·모달은 그대로라
+ * URL로는 들어갈 수 있고, 되살릴 때는 git 이력(이 커밋 이전)의 항목을 다시 넣으면 된다.
+ */
 export function OfficeSettingsMenu({ active }: { active?: boolean }) {
   const { open, rootRef, toggle, close } = useOfficeNavDropdown();
-  const { openManageCategories } = useOfficeCategoryModal();
-  const { openManageFabrics } = useOfficeFabricModal();
 
   return (
     <div className="relative" ref={rootRef}>
@@ -30,12 +27,12 @@ export function OfficeSettingsMenu({ active }: { active?: boolean }) {
       {open ? (
         <div className={officeNavMenuPanelClass} role="menu">
           <Link
-            href="/office/templates"
+            href="/office/clients"
             role="menuitem"
             className={officeNavMenuLinkClass}
             onClick={close}
           >
-            Templates
+            Clients
           </Link>
           <Link
             href="/office/users"
@@ -45,53 +42,6 @@ export function OfficeSettingsMenu({ active }: { active?: boolean }) {
           >
             Staff
           </Link>
-          <Link
-            href="/office/clients"
-            role="menuitem"
-            className={officeNavMenuLinkClass}
-            onClick={close}
-          >
-            Clients
-          </Link>
-          <Link
-            href="/office/equipment"
-            role="menuitem"
-            className={officeNavMenuLinkClass}
-            onClick={close}
-          >
-            Equipment
-          </Link>
-          <Link
-            href="/office/factory-status"
-            role="menuitem"
-            className={officeNavMenuLinkClass}
-            onClick={close}
-          >
-            Factory Status
-          </Link>
-          <div className="my-1 border-t border-slate-100" role="separator" />
-          <button
-            type="button"
-            role="menuitem"
-            className={officeNavMenuButtonClass}
-            onClick={() => {
-              close();
-              openManageCategories();
-            }}
-          >
-            Manage categories
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className={officeNavMenuButtonClass}
-            onClick={() => {
-              close();
-              openManageFabrics();
-            }}
-          >
-            Manage fabrics
-          </button>
         </div>
       ) : null}
     </div>

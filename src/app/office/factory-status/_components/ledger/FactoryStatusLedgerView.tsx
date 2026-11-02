@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { AlertTriangle, Plus } from "lucide-react";
+import { AlertTriangle, Download, Loader2, Plus } from "lucide-react";
 
 import { OfficeApiError, isOfficeForbiddenError } from "@/lib/api/office";
 import {
@@ -11,7 +11,9 @@ import {
   createFactoryStatusRows,
   deleteFactoryStatusRow,
   deleteFactoryStatusRows,
+  exportFactoryStatusLedger,
   getFactoryStatusLedger,
+  importFactoryStatusLedger,
   updateFactoryStatusRow,
   updateFactoryStatusRows,
 } from "@/lib/api/officeFactoryStatusLedger";
@@ -38,6 +40,11 @@ import type { RangeWritePlan } from "@/lib/factoryStatusLedger/rangeWrite";
 import { countJobRows, insertNoteRow } from "@/lib/factoryStatusLedger/noteRows";
 import { LEDGER_STATUS_LABELS } from "@/lib/factoryStatusLedger/rowColor";
 import { useToast } from "@/lib/notifications/toast/useToast";
+import { saveBlob } from "@/lib/download";
+import { importErrorMessage } from "@/lib/factoryStatusLedger/importResult";
+import { FactoryStatusLedgerImportPanel } from "./FactoryStatusLedgerImportPanel";
+import { FactoryStatusLedgerImportResultModal } from "./FactoryStatusLedgerImportResultModal";
+import { FactoryStatusLedgerPickupDocketModal } from "./FactoryStatusLedgerPickupDocketModal";
 import { OfficeEquipmentForbiddenNotice } from "@/app/office/_components/OfficeEquipmentForbiddenNotice";
 import { FactoryStatusLedgerAddRowsModal } from "./FactoryStatusLedgerAddRowsModal";
 import { FactoryStatusLedgerColumnDialog } from "./FactoryStatusLedgerColumnDialog";
@@ -67,6 +74,7 @@ import type {
   FactoryStatusRowBulkUpdateItem,
   FactoryStatusRowCreateItem,
   FactoryStatusRowFieldError,
+  FactoryStatusImportResponse,
 } from "@/types/factoryStatusLedger";
 
 type LedgerTabKey = "wip" | "picked-up" | "history";
@@ -273,6 +281,14 @@ export function FactoryStatusLedgerView({
   // 덮어쓰기 붙여넣기 미리보기(F7-2)
   const [pastePreview, setPastePreview] = useState<RangeWritePlan | null>(null);
   const [pasteBusy, setPasteBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  // 빈 장부 가져오기(F5) — 결과 창을 닫거나 409면 reloadKey로 장부를 다시 읽는다
+  const [importing, setImporting] = useState<{ fileName: string } | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importResult, setImportResult] = useState<FactoryStatusImportResponse | null>(null);
+  // Pickup docket(F6) 창 — 우클릭한 행들(장부 순서, 메모 행 포함 — 창에서 뺀다)
+  const [docketRows, setDocketRows] = useState<FactoryStatusLedgerRow[] | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const { pushToast } = useToast();
   const columnActions = useLedgerColumnActions(setLedger, pushToast);
 
@@ -353,7 +369,7 @@ export function FactoryStatusLedgerView({
     return () => {
       cancelled = true;
     };
-  }, [apiTab, pickedUpFrom]);
+  }, [apiTab, pickedUpFrom, reloadKey]);
 
   // 가상 스크롤이라 브라우저 Ctrl+F는 화면 밖 행을 못 찾는다 → 검색창으로 보낸다(History는 서버 페이지라 같은 이유)
   // 장부 탭·History 탭 검색창이 같은 ref를 쓴다(한 번에 하나만 그려짐)
@@ -595,7 +611,9 @@ export function FactoryStatusLedgerView({
     columnDialog !== null ||
     optionListDialogId !== null ||
     addRows !== null ||
-    pastePreview !== null;
+    pastePreview !== null ||
+    importResult !== null ||
+    docketRows !== null;
   const undoEnabled = canEdit && activeTab !== "history" && !dialogOpen;
 
   // 창을 닫으면 표로 포커스를 돌려준다(방향키·Ctrl+Z가 바로 먹게, F7-2 작업 5). 장부 탭에서만
@@ -765,6 +783,14 @@ export function FactoryStatusLedgerView({
   const rowAction = (action: RowMenuAction, rowIds: number[]) => {
     const rows = (ledgerRef.current?.rows ?? []).filter((r) => rowIds.includes(r.rowId));
     if (rows.length === 0) return;
+    if (action.kind === "pickup-docket") {
+      if (rows.every((r) => r.note)) {
+        pushToast({ title: "Nothing to print", body: "Client notes are not printed on a docket.", durationMs: 5000 });
+        return;
+      }
+      setDocketRows(rows);
+      return;
+    }
     if (action.kind === "history") {
       setHistoryRowId(rows[0].rowId);
       return;
@@ -1197,6 +1223,50 @@ export function FactoryStatusLedgerView({
     router.replace(`${pathname}?${next.toString()}`);
   };
 
+  /** 엑셀 내보내기(F5, BE-5 #373) — 탭·필터와 무관하게 장부 전체(WIP·Picked up 두 시트). 이름은 BE가 정함 */
+  const exportExcel = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const { blob, filename } = await exportFactoryStatusLedger();
+      saveBlob(blob, filename ?? "NEW_JOB UPDATE List.xlsx");
+    } catch (err) {
+      pushToast({
+        title: "Export failed",
+        body: err instanceof Error ? err.message : "Could not export the ledger.",
+        durationMs: 8000,
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  /**
+   * 장부가 비었는지(가져오기 안내를 띄울지) — 쓰기 권한자·WIP 탭에서 WIP 행(메모 포함)이 없고 Picked up 건수도 0.
+   * Picked up 건수는 선택된 기간 기준이라 기간 밖에 행이 있으면 BE가 409 → 토스트 후 다시 읽는다.
+   */
+  const ledgerEmpty = canEdit && isWip && ledger !== null && ledger.rows.length === 0 && (counts?.pickedUp ?? 0) === 0;
+
+  /** 빈 장부 가져오기(F5, BE-6 #367) — 파일 전체 한 트랜잭션, 실패하면 아무것도 저장 안 됨 */
+  const importExcel = async (file: File) => {
+    if (importing) return;
+    setImporting({ fileName: file.name });
+    setImportError(null);
+    try {
+      setImportResult(await importFactoryStatusLedger(file));
+    } catch (err) {
+      if (err instanceof OfficeApiError && err.httpStatus === 409) {
+        pushToast({ title: "Ledger is not empty", body: err.message, durationMs: 8000 });
+        setReloadKey((k) => k + 1);
+        return;
+      }
+      const message = err instanceof Error ? err.message : "Could not import the file.";
+      setImportError(importErrorMessage(message, err instanceof OfficeApiError ? err.result : null));
+    } finally {
+      setImporting(null);
+    }
+  };
+
   const countLabel = (tabKey: LedgerTabKey): string | null => {
     if (tabKey === "history" || !counts) return null;
     const n = tabKey === "wip" ? counts.wip : counts.pickedUp;
@@ -1263,7 +1333,7 @@ export function FactoryStatusLedgerView({
             searchInputRef={searchInputRef}
           />
         )}
-        {/* 오른쪽 액션: 내보내기/가져오기(F5)·docket(F6)은 이 줄에 붙는다 */}
+        {/* 오른쪽 액션: Add rows·숨긴 컬럼·Export(F5) — docket(F6)도 이 줄에 붙는다 */}
         <div className="ml-auto flex items-center gap-2">
           {canEdit && isWip && ledger && (
             <button
@@ -1284,6 +1354,22 @@ export function FactoryStatusLedgerView({
           {canEdit && activeTab !== "history" && ledger && (
             <FactoryStatusLedgerHiddenColumnsPopover columns={ledger.columns} onShow={showColumn} />
           )}
+          {/* 모든 탭·읽기 전용 Office도(장부 전체를 내보냄). 화면 전환 바로 왼쪽 고정 — 탭·권한에 따라 바뀌는 버튼들의 오른쪽 */}
+          <button
+            type="button"
+            onClick={() => void exportExcel()}
+            disabled={exporting}
+            aria-busy={exporting}
+            title="Download the whole ledger as the Job Update Excel (WIP and Picked up sheets)"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60"
+          >
+            {exporting ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+            ) : (
+              <Download className="h-4 w-4" aria-hidden />
+            )}
+            {exporting ? "Exporting…" : "Export"}
+          </button>
           {viewSwitch}
         </div>
       </div>
@@ -1302,6 +1388,13 @@ export function FactoryStatusLedgerView({
         <FactoryStatusLedgerHistoryPanel history={history} />
       ) : loading ? (
         <p className="text-sm text-slate-500">Loading ledger…</p>
+      ) : ledgerEmpty ? (
+        <FactoryStatusLedgerImportPanel
+          importing={importing !== null}
+          fileName={importing?.fileName ?? null}
+          error={importError}
+          onSelectFile={(file) => void importExcel(file)}
+        />
       ) : ledger ? (
         <FactoryStatusLedgerTable
           columns={ledger.columns}
@@ -1332,6 +1425,21 @@ export function FactoryStatusLedgerView({
           onDraftNoteCancel={() => setDraftNote(null)}
         />
       ) : null}
+
+      {docketRows && (
+        <FactoryStatusLedgerPickupDocketModal rows={docketRows} onClose={() => setDocketRows(null)} />
+      )}
+
+      {importResult && (
+        <FactoryStatusLedgerImportResultModal
+          result={importResult}
+          onClose={() => {
+            setImportResult(null);
+            setImportError(null);
+            setReloadKey((k) => k + 1);
+          }}
+        />
+      )}
 
       {historyRowId !== null && historyRow && (
         <FactoryStatusLedgerRowHistoryPanel row={historyRow} onClose={closeHistory} />

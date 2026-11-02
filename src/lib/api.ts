@@ -108,6 +108,44 @@ export const fetcher = async (
   return body;
 };
 
+/**
+ * 파일 다운로드용 — 인증·재발급은 {@link fetcher}와 같고, 본문을 JSON으로 읽지 않고 Response 그대로 돌려준다.
+ * 오류 응답(JSON BaseResponse)이면 재발급 판단·비활성 계정 처리만 하고, 본문 해석은 호출부 몫(예: officeDownload).
+ */
+export async function fetchResponseWithAuth(
+  endpoint: string,
+  options?: RequestInit,
+  isAfterRefresh = false
+): Promise<Response> {
+  if (!API_URL) {
+    throw new Error('NEXT_PUBLIC_API_URL is not set');
+  }
+  const token = getAccessToken();
+  const headers = new Headers(options?.headers);
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  const response = await fetch(`${API_URL}${endpoint}`, { ...options, headers });
+
+  const isJson = response.headers.get('Content-Type')?.includes('application/json') ?? false;
+  let body: unknown;
+  if (isJson) {
+    try {
+      body = await response.clone().json();
+    } catch {
+      body = undefined;
+    }
+  }
+  if (shouldAttemptRefresh(endpoint, response, isAfterRefresh, body)) {
+    await refreshSessionSingleFlight();
+    return fetchResponseWithAuth(endpoint, options, true);
+  }
+  if (body !== undefined) {
+    handleOfficeDeactivatedSession(endpoint, body);
+  }
+  return response;
+}
+
 /** Same auth/refresh as {@link fetcher}, but includes HTTP status (for office BaseResponse errors). */
 export async function fetchWithHttpStatus(
   endpoint: string,

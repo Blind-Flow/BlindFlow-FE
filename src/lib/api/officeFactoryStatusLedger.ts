@@ -3,12 +3,13 @@
 // 쓰기 API: 행·항목 추가 = F2, 컬럼·목록 관리 = F3, 일괄 수정·삭제 = F7-2
 // =============================================================================
 
-import { officeFetcher } from './office';
+import { officeDownload, officeFetcher } from './office';
 import type {
   FactoryStatusColumn,
   FactoryStatusColumnCreateRequest,
   FactoryStatusColumnOrderRequest,
   FactoryStatusColumnUpdateRequest,
+  FactoryStatusImportResponse,
   FactoryStatusLedgerResponse,
   FactoryStatusLedgerRow,
   FactoryStatusLedgerTab,
@@ -216,4 +217,22 @@ export function updateFactoryStatusOption(
     headers: JSON_HEADERS,
     body: JSON.stringify(changes),
   });
+}
+
+/**
+ * 장부 엑셀 내보내기(BE-5 #373) — 기존 Job Update 형식 xlsx(WIP·Picked up 두 시트, 탭·필터와 무관하게 장부 전체).
+ * 읽기 전용 Office도 가능. 파일 이름은 BE가 정한다(예: NEW_JOB UPDATE List ON 02 NOV 2026.xlsx).
+ */
+export function exportFactoryStatusLedger(): Promise<{ blob: Blob; filename: string | null }> {
+  return officeDownload(`${BASE}/export`);
+}
+
+/**
+ * 기존 Job Update 엑셀 → 장부 가져오기(BE-6 #367). 컷오버 1회용 — 장부가 비어 있을 때만(아니면 409 4095).
+ * 파일 전체가 한 트랜잭션: 실패하면 아무것도 저장 안 됨(400 4014/4015, result = 셀 위치 예: "WIP!D12"). 쓰기 권한자만.
+ */
+export function importFactoryStatusLedger(file: File): Promise<FactoryStatusImportResponse> {
+  const formData = new FormData();
+  formData.append('file', file);
+  return officeFetcher<FactoryStatusImportResponse>(`${BASE}/import`, { method: 'POST', body: formData });
 }

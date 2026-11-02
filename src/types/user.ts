@@ -18,6 +18,8 @@ export interface UserListResponse {
   address?: string;
   /** CLIENT that has not set a password via OTP yet (pending activation). Always false for OFFICE/WORKER. */
   activationPending: boolean;
+  /** Factory Status 장부 쓰기 플래그 저장값(#360) — Master는 이 값과 무관하게 항상 쓰기 가능 */
+  canEditFactoryStatus: boolean;
 }
 
 export interface RegisterUserRequest {
@@ -42,6 +44,8 @@ export interface UserUpdateRequest {
   clientId?: number;
   isMaster: boolean;
   address?: string;
+  /** Factory Status 장부 쓰기 플래그(#360). 생략 = 변경 없음 */
+  canEditFactoryStatus?: boolean;
 }
 
 export interface RegisterUserResponse {

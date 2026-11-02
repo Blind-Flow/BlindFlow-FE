@@ -355,6 +355,9 @@ export default function UsersListPage() {
                   <th className="px-4 py-3 font-medium text-slate-700">Phone</th>
                   <SortableTh field="role" label="Role" />
                   <th className="px-4 py-3 font-medium text-slate-700">Master</th>
+                  <th className="px-4 py-3 font-medium text-slate-700" title="Can edit the Factory Status ledger">
+                    Ledger
+                  </th>
                   <th className="px-4 py-3 font-medium text-slate-700">Status</th>
                   <th className="w-0 px-4 py-3" aria-label="Actions" />
                 </tr>
@@ -379,6 +382,19 @@ export default function UsersListPage() {
                     <td className="px-4 py-3">
                       {u.isMaster ? (
                         <span className="text-xs font-medium text-amber-700">Y</span>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
+                    {/* Factory Status 장부 쓰기(F5, #360): Master는 항상, 그 외 Office는 플래그 */}
+                    <td className="px-4 py-3">
+                      {u.role === "OFFICE" && (u.isMaster || u.canEditFactoryStatus) ? (
+                        <span
+                          className="text-xs font-medium text-emerald-700"
+                          title={u.isMaster ? "Master offices can always edit" : undefined}
+                        >
+                          {u.isMaster ? "Y (Master)" : "Y"}
+                        </span>
                       ) : (
                         <span className="text-slate-400">—</span>
                       )}

@@ -26,6 +26,8 @@ export default function EditUserPage() {
   const [fullName, setFullName] = useState("");
   const [role, setRole] = useState<Extract<Role, "OFFICE" | "WORKER">>("OFFICE");
   const [isMaster, setIsMaster] = useState(false);
+  // Factory Status 장부 쓰기 권한(F5, #360) — Office만. Master는 항상 쓰기 가능이라 저장값과 무관
+  const [canEditFactoryStatus, setCanEditFactoryStatus] = useState(false);
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
   const [loading, setLoading] = useState(true);
@@ -53,6 +55,7 @@ export default function EditUserPage() {
         setFullName(user.fullName);
         setRole(user.role);
         setIsMaster(user.isMaster);
+        setCanEditFactoryStatus(user.canEditFactoryStatus);
         setPhone(user.phone ?? "");
         setAddress(user.address ?? "");
       })
@@ -86,6 +89,8 @@ export default function EditUserPage() {
         clientId: WORLD_BLINDS_CLIENT_ID,
         role,
         isMaster: masterOfficeAllowed ? isMaster : false,
+        // Worker로 바꾸면 끈다(장부는 Office 화면)
+        canEditFactoryStatus: masterOfficeAllowed ? canEditFactoryStatus : false,
         phone: phone.trim() || undefined,
         address: address.trim() || undefined,
       };
@@ -105,7 +110,7 @@ export default function EditUserPage() {
         })
         .finally(() => setSubmitting(false));
     },
-    [userId, email, fullName, role, isMaster, masterOfficeAllowed, phone, address, router]
+    [userId, email, fullName, role, isMaster, canEditFactoryStatus, masterOfficeAllowed, phone, address, router]
   );
 
   if (loading || redirectClientId != null) {
@@ -218,6 +223,31 @@ export default function EditUserPage() {
                   />
                   <span className="text-sm text-slate-700">Master office</span>
                 </label>
+              </div>
+            ) : null}
+            {masterOfficeAllowed ? (
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:gap-3">
+                <span className="text-sm text-slate-600 sm:w-28 sm:pt-0.5">Factory Status</span>
+                <div>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      // Master는 항상 쓰기 가능 — 켜진 채로 잠가 보여 준다(저장값은 그대로 보냄)
+                      checked={isMaster || canEditFactoryStatus}
+                      disabled={isMaster}
+                      onChange={(e) => setCanEditFactoryStatus(e.target.checked)}
+                      className="rounded border-slate-300 text-[#0070ba] focus:ring-[#0070ba] disabled:opacity-60"
+                    />
+                    <span className={`text-sm ${isMaster ? "text-slate-500" : "text-slate-700"}`}>
+                      Can edit the ledger
+                    </span>
+                  </label>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {isMaster
+                      ? "Master offices can always edit."
+                      : "Without this, the ledger is read-only (view and export only)."}
+                  </p>
+                </div>
               </div>
             ) : null}
             <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">

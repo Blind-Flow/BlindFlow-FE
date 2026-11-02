@@ -204,3 +204,28 @@ export interface FactoryStatusColumnOrderRequest {
   columnIds: number[]; // 새 순서의 전체 id(숨김 포함)
   moved?: { columnId: number; groupLabel: string | null }; // 옮긴 컬럼의 이동 후 그룹
 }
+
+// POST /office/factory-status/import (BE-6 #367) — 컷오버 1회용, 장부가 비어 있을 때만. 행 자체는 담지 않음(GET /ledger로)
+export interface FactoryStatusImportSheetResult {
+  imported: number; // 가져온 행(메모 행 제외)
+  byStatus: Partial<Record<FactoryStatusRowStatus, number>>;
+  notes: number; // 메모 행으로 가져온 수(WIP만)
+  skippedRows: number[]; // 건너뛴 엑셀 행 번호(DETAILS 빈 행 등, 구분용 빈 행 제외)
+}
+
+export interface FactoryStatusImportReviewRow {
+  sheet: 'WIP' | 'PICKED_UP';
+  excelRowNumber: number;
+  orderNo: string;
+  jobNo: string | null;
+  status: FactoryStatusRowStatus; // 가져온 상태
+  rawColorHex: string | null; // A~D 셀 색(쉼표 구분), null = 무색
+}
+
+export interface FactoryStatusImportResponse {
+  wip: FactoryStatusImportSheetResult;
+  pickedUp: FactoryStatusImportSheetResult;
+  needsReview: FactoryStatusImportReviewRow[]; // 색으로 상태를 확정하지 못한 행
+  unmatchedClientCodes: string[];
+  notesWithoutClient: { excelRowNumber: number; text: string }[]; // JOB#에 Client 코드가 없는 메모(예: cash)
+}

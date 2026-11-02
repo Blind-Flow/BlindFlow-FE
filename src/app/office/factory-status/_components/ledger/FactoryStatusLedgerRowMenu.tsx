@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, Copy, History, StickyNote, Trash2 } from "lucide-react";
+import { Check, Copy, FileText, History, StickyNote, Trash2 } from "lucide-react";
 
 import { LEDGER_ROW_COLORS, LEDGER_STATUS_LABELS, ledgerRowColor } from "@/lib/factoryStatusLedger/rowColor";
 import type { FactoryStatusLedgerRow, FactoryStatusRowStatus } from "@/types/factoryStatusLedger";
@@ -22,6 +22,7 @@ export type RowMenuAction =
   | { kind: "duplicate" }
   | { kind: "add-note" }
   | { kind: "history" }
+  | { kind: "pickup-docket" }
   | { kind: "delete" };
 
 type MenuItem = {
@@ -51,8 +52,9 @@ function Swatch({ color }: { color: string | null }) {
 
 /**
  * 행 우클릭 메뉴(#358 F2 작업 5).
- * - 행 하나: 상태(색 견본)·Inquiry·복제·이력·삭제. 읽기 전용은 이력만.
- * - 여러 행(행 번호 칸으로 선택): 상태·Inquiry 켜기/끄기만(삭제·같은 값 채우기는 제외 — 2026-10-27 결정).
+ * - 행 하나: 상태(색 견본)·Inquiry·복제·Pickup docket·이력·삭제. 읽기 전용은 Pickup docket·이력만.
+ * - 여러 행: 상태·Inquiry 켜기/끄기·Pickup docket·삭제(F7-2). 읽기 전용은 Pickup docket만.
+ * - Pickup docket(F6): 메모 행 하나에서는 비활성, 여러 행에 섞인 메모 행은 docket 창에서 빠진다.
  * - 메모 행(F8): 상태·Inquiry·복제 없음. "Add client note"는 행 하나 메뉴에서만(WIP 탭, 그 행의 Client로) —
  *   client_code 없는 행은 비활성(어느 Client 메모인지 알 수 없음).
  * x·y = 마우스 위치(화면 밖으로 나가지 않게 보정).
@@ -141,6 +143,16 @@ export function FactoryStatusLedgerRowMenu({
         hint: noClient ? "This row has no client code." : `Note for ${row.clientCode}`,
       });
     }
+    // Pickup docket(F6) — 데이터를 바꾸지 않으니 읽기 전용도. 메모 행만 고르면 뽑을 Job이 없음
+    items.push({
+      key: "pickup-docket",
+      action: { kind: "pickup-docket" },
+      label: "Pickup docket",
+      icon: <FileText className="h-3.5 w-3.5 text-slate-500" />,
+      separatorBefore: canEdit,
+      disabled: isNote,
+      hint: isNote ? "Client notes are not printed." : undefined,
+    });
     items.push({
       key: "history",
       action: { kind: "history" },
@@ -157,7 +169,17 @@ export function FactoryStatusLedgerRowMenu({
         separatorBefore: true,
       });
     }
-  } else if (canEdit) {
+  } else {
+    // 여러 행 docket(F6) — Client마다 한 장씩 한 PDF. 읽기 전용도
+    items.push({
+      key: "pickup-docket",
+      action: { kind: "pickup-docket" },
+      label: "Pickup docket",
+      icon: <FileText className="h-3.5 w-3.5 text-slate-500" />,
+      separatorBefore: canEdit,
+    });
+  }
+  if (!row && canEdit) {
     // 여러 행 삭제(F7-2) — 확인 창 → 일괄 DELETE 1번
     items.push({
       key: "delete",

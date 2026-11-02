@@ -2,7 +2,8 @@
 // Office API fetcher — BaseResponse unwrap, code check
 // =============================================================================
 
-import { fetchWithHttpStatus } from '../api';
+import { fetchResponseWithAuth, fetchWithHttpStatus } from '../api';
+import { filenameFromContentDisposition } from '../download';
 import type { BaseResponse } from '@/types/api';
 
 /** Office job 도메인은 `COMMON200` 대신 `JOB200`/`JOB201` 등을 쓰는 엔드포인트가 있음 */
@@ -97,5 +98,33 @@ export async function officeFetcherWithMessage<T>(
   return {
     result: data.result as T,
     message: data.message?.trim() ?? '',
+  };
+}
+
+/**
+ * Office 파일 다운로드(엑셀 내보내기 등). 성공 = 본문 Blob + `Content-Disposition` 파일 이름(BE CORS 노출 헤더, 없으면 null).
+ * 실패 응답(JSON BaseResponse)은 {@link officeFetcher}와 같은 {@link OfficeApiError}로 던진다.
+ */
+export async function officeDownload(
+  endpoint: string,
+  options?: RequestInit
+): Promise<{ blob: Blob; filename: string | null }> {
+  const response = await fetchResponseWithAuth(endpoint, options);
+  const isJson = response.headers.get('Content-Type')?.includes('application/json') ?? false;
+  if (!response.ok || isJson) {
+    let data: Partial<BaseResponse<unknown>> = {};
+    try {
+      data = (await response.json()) as BaseResponse<unknown>;
+    } catch {
+      // 본문 없는 오류(프록시 502 등)
+    }
+    throw new OfficeApiError(data.code ?? `HTTP${response.status}`, data.message ?? `Download failed (HTTP ${response.status}).`, {
+      httpStatus: response.status,
+      result: data.result ?? null,
+    });
+  }
+  return {
+    blob: await response.blob(),
+    filename: filenameFromContentDisposition(response.headers.get('Content-Disposition')),
   };
 }

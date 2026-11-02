@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@react-pdf/renderer": "^4.9.0",
     "@stomp/stompjs": "^7.3.0",
     "@tanstack/react-virtual": "^3.13.12",
     "dompurify": "^3.4.1",

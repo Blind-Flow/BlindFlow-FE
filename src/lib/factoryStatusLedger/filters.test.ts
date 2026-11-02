@@ -40,6 +40,24 @@ describe("filterLedgerRows", () => {
     expect(find("  ")).toBe(4);
   });
 
+  it("검색 범위: BAY#는 정확히 일치(앞뒤 공백·대소문자 무시), 나머지 컬럼은 그 컬럼만 부분 일치", () => {
+    const rows = [
+      row({ orderNo: "W09-385", jobNo: "C10-38", details: "38 PCS", bayNo: "38" }),
+      row({ orderNo: "ABC-1", jobNo: "W09-385", bayNo: "138" }),
+      row({ orderNo: "ABC-2", details: "BAY 38", bayNo: " back-c " }),
+      row({ orderNo: "ABC-3", bayNo: null }),
+    ];
+    const find = (query: string, searchIn: (typeof EMPTY_LEDGER_FILTERS)["searchIn"]) =>
+      filterLedgerRows(rows, { ...EMPTY_LEDGER_FILTERS, query, searchIn }, true).map((r) => r.orderNo);
+    expect(find("38", "all")).toEqual(["W09-385", "ABC-1", "ABC-2"]);
+    expect(find("38", "bayNo")).toEqual(["W09-385"]);
+    expect(find(" BACK-C ", "bayNo")).toEqual(["ABC-2"]);
+    expect(find("385", "orderNo")).toEqual(["W09-385"]);
+    expect(find("385", "jobNo")).toEqual(["ABC-1"]);
+    expect(find("bay", "details")).toEqual(["ABC-2"]);
+    expect(find("", "bayNo")).toHaveLength(4); // 검색어 없으면 범위와 무관하게 전부
+  });
+
   it("주문일 범위는 WIP에서만, 양 끝 포함, 주문일 없는 행 제외", () => {
     const rows = [
       row({ orderDate: "2026-09-01" }),

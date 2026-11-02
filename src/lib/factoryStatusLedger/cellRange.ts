@@ -83,6 +83,81 @@ export function rowIdsInRect(rect: RangeRect, rowIds: readonly number[]): number
   return rowIds.slice(rect.top, rect.bottom + 1);
 }
 
+// -----------------------------------------------------------------------------
+// 떨어진 다중 선택 (#358 F7-3) — Ctrl+클릭/드래그로 범위 여러 개. 목록 마지막 = 현재 범위
+// -----------------------------------------------------------------------------
+
+/** 범위 여러 개 → 지금 화면 사각형. 시작 셀이 화면에서 빠진 범위는 버린다(resolveRange 규칙) */
+export function resolveRects(
+  ranges: readonly CellRangeIds[],
+  rowIds: readonly number[],
+  columnIds: readonly number[]
+): RangeRect[] {
+  const rects: RangeRect[] = [];
+  for (const range of ranges) {
+    const resolved = resolveRange(range, rowIds, columnIds);
+    if (resolved) rects.push(rangeRect(resolved));
+  }
+  return rects;
+}
+
+export function isInAnyRect(rects: readonly RangeRect[], row: number, col: number): boolean {
+  return rects.some((rect) => isInRect(rect, row, col));
+}
+
+/** 범위들이 걸친 행 id 합집합(화면 순서, 중복 없음) — 떨어진 선택의 우클릭 메뉴 대상 */
+export function rowIdsInRects(rects: readonly RangeRect[], rowIds: readonly number[]): number[] {
+  return rowIds.filter((_, index) => rects.some((rect) => index >= rect.top && index <= rect.bottom));
+}
+
+/** 그 행이 어느 범위에든 걸쳐 있는지(행 번호 Ctrl+클릭 = 해제 판정) */
+export function isRowInRects(rects: readonly RangeRect[], rowIndex: number): boolean {
+  return rects.some((rect) => rowIndex >= rect.top && rowIndex <= rect.bottom);
+}
+
+/**
+ * 행 번호 Ctrl+클릭 해제 — 모든 범위에서 그 행만 뺀다. 행이 범위 가운데면 위·아래 두 범위로 나눈다.
+ * 나뉜 조각의 시작 셀·반대쪽 끝 = 원래 시작 셀·끝 행을 조각 안으로 당긴 자리(컬럼은 그대로) —
+ * 시작 셀이 든 조각은 시작 셀이 그대로 남는다. 원래 범위 자리에 두 조각, 시작 셀이 든 조각이 뒤
+ * (목록 마지막 = 현재 범위라서 — 현재 범위가 나뉘어도 시작 셀 쪽이 현재 범위로 남음).
+ * 시작 셀이 화면에 없는 범위는 손대지 않는다(그릴 때 어차피 버려짐). 결과가 빈 배열일 수 있음 — 호출부가 셀 하나로.
+ */
+export function removeRowFromRanges(
+  ranges: readonly CellRangeIds[],
+  rowId: number,
+  rowIds: readonly number[],
+  columnIds: readonly number[]
+): CellRangeIds[] {
+  const target = rowIds.indexOf(rowId);
+  if (target < 0) return [...ranges];
+  const result: CellRangeIds[] = [];
+  for (const range of ranges) {
+    const resolved = resolveRange(range, rowIds, columnIds);
+    if (!resolved) {
+      result.push(range);
+      continue;
+    }
+    const rect = rangeRect(resolved);
+    if (target < rect.top || target > rect.bottom) {
+      result.push(range);
+      continue;
+    }
+    const above: [number, number] = [rect.top, target - 1];
+    const below: [number, number] = [target + 1, rect.bottom];
+    // 시작 셀이 든 조각을 뒤에 — 현재 범위가 나뉘면 시작 셀 쪽이 계속 현재 범위
+    const pieces = resolved.anchor.row < target ? [below, above] : [above, below];
+    for (const [top, bottom] of pieces) {
+      if (top > bottom) continue;
+      const clampRow = (r: number) => Math.min(Math.max(r, top), bottom);
+      result.push({
+        anchor: { rowId: rowIds[clampRow(resolved.anchor.row)], columnId: columnIds[resolved.anchor.col] },
+        focus: { rowId: rowIds[clampRow(resolved.focus.row)], columnId: columnIds[resolved.focus.col] },
+      });
+    }
+  }
+  return result;
+}
+
 /** Shift와 함께 누르면 범위를 늘리는 키(Shift+Tab은 왼쪽 이동이라 제외) */
 export function isRangeExtendKey(key: string): boolean {
   return (

@@ -5,7 +5,8 @@ import { Search } from "lucide-react";
 
 import { FactoryStatusLedgerFiltersPopover } from "./FactoryStatusLedgerFiltersPopover";
 
-import type { LedgerFilters } from "@/lib/factoryStatusLedger/filters";
+import { LEDGER_SEARCH_FIELD_LABELS } from "@/lib/factoryStatusLedger/filters";
+import type { LedgerFilters, LedgerSearchField } from "@/lib/factoryStatusLedger/filters";
 import type { PickedUpPeriod } from "@/lib/factoryStatusLedger/dates";
 import { PICKED_UP_PERIOD_LABELS } from "@/lib/factoryStatusLedger/dates";
 
@@ -48,21 +49,56 @@ export function FactoryStatusLedgerFilterBar({
 
   return (
     <>
-      <div className="relative">
-        <Search
-          className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-          aria-hidden
-        />
-        <input
-          ref={searchInputRef}
-          type="search"
-          placeholder="Search (Ctrl+F)"
-          value={filters.query}
-          onChange={(e) => onChange({ query: e.target.value })}
-          aria-label="Search by JOB#, #, details or bay#"
-          title="Searches JOB#, #, details and bay#"
-          className="w-64 rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
-        />
+      {/* 검색 범위 + 검색창(2026-11-02) — BAY#는 정확히 일치("38"만), 나머지는 그 컬럼 부분 일치 */}
+      <div className="flex items-stretch">
+        <select
+          value={filters.searchIn}
+          onChange={(e) => {
+            onChange({ searchIn: e.target.value as LedgerSearchField });
+            searchInputRef.current?.focus();
+          }}
+          aria-label="Search in"
+          title="Search in"
+          className="rounded-l-lg border border-r-0 border-slate-300 bg-slate-50 py-1.5 pl-2 pr-6 text-sm text-slate-700 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+        >
+          {(Object.keys(LEDGER_SEARCH_FIELD_LABELS) as LedgerSearchField[]).map((field) => (
+            <option key={field} value={field}>
+              {LEDGER_SEARCH_FIELD_LABELS[field]}
+            </option>
+          ))}
+        </select>
+        <div className="relative">
+          <Search
+            className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+            aria-hidden
+          />
+          <input
+            ref={searchInputRef}
+            type="search"
+            placeholder={
+              filters.searchIn === "bayNo"
+                ? "Bay number, exact (Ctrl+F)"
+                : filters.searchIn === "all"
+                  ? "Search (Ctrl+F)"
+                  : `Search ${LEDGER_SEARCH_FIELD_LABELS[filters.searchIn]} (Ctrl+F)`
+            }
+            value={filters.query}
+            onChange={(e) => onChange({ query: e.target.value })}
+            aria-label={
+              filters.searchIn === "all"
+                ? "Search by JOB#, #, details or bay#"
+                : `Search ${LEDGER_SEARCH_FIELD_LABELS[filters.searchIn]}`
+            }
+            title={
+              filters.searchIn === "all"
+                ? "Searches JOB#, #, details and bay#"
+                : filters.searchIn === "bayNo"
+                  ? "Finds rows whose BAY# is exactly this value"
+                  : `Searches ${LEDGER_SEARCH_FIELD_LABELS[filters.searchIn]} only`
+            }
+            className="w-56 rounded-r-lg border border-slate-300 bg-white py-1.5 pl-8 pr-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba]"
+          />
+        </div>
       </div>
 
       <FactoryStatusLedgerFiltersPopover activeCount={panelCount}>

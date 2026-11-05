@@ -102,11 +102,25 @@ function validateJobCreatePayload(payload: JobCreateRequest): string | null {
   return null;
 }
 
+const CLIENT_SEARCH_SIZE = 25;
+const CLIENT_SEARCH_DEBOUNCE_MS = 300;
+
+function formatClientLabel(c: ClientResponse): string {
+  return c.name?.trim() && c.code?.trim()
+    ? `${c.code} — ${c.name}`
+    : (c.code || c.name || "—").trim();
+}
+
 export default function JobNewPage() {
   const router = useRouter();
   const { openManageCategories } = useOfficeCategoryModal();
   const [categories, setCategories] = useState<CategoryResponse[]>([]);
-  const [clients, setClients] = useState<ClientResponse[]>([]);
+  // Client 선택: 서버 검색(keyword) 결과 + 선택된 레코드는 따로 보관(검색어가 바뀌어도 라벨·remarks 유지)
+  const [clientQuery, setClientQuery] = useState("");
+  const [clientResults, setClientResults] = useState<ClientResponse[]>([]);
+  const [clientSearchLoading, setClientSearchLoading] = useState(false);
+  const [selectedClientRecord, setSelectedClientRecord] =
+    useState<ClientResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [jobFabricSaveError, setJobFabricSaveError] =
@@ -203,19 +217,11 @@ export default function JobNewPage() {
 
   const clientSelectOptions = useMemo(
     () =>
-      clients.map((c) => ({
+      clientResults.map((c) => ({
         value: c.clientId,
-        label:
-          c.name?.trim() && c.code?.trim()
-            ? `${c.code} — ${c.name}`
-            : (c.code || c.name || "—").trim(),
+        label: formatClientLabel(c),
       })),
-    [clients]
-  );
-
-  const selectedClientRecord = useMemo(
-    () => clients.find((c) => c.clientId === jobForm.clientId) ?? null,
-    [clients, jobForm.clientId]
+    [clientResults]
   );
 
   const loadCategories = useCallback(async () => {
@@ -232,22 +238,37 @@ export default function JobNewPage() {
     }
   }, []);
 
-  const loadClients = useCallback(async () => {
-    try {
-      const res = await getClients({ page: 0, size: 100 });
-      setClients(res.content ?? []);
-    } catch {
-      setClients([]);
-    }
-  }, []);
+  // 입력 debounce 후 서버 keyword 검색 (활성 Client만). 응답 역전 방지용 cancelled 플래그.
+  useEffect(() => {
+    let cancelled = false;
+    const t = setTimeout(() => {
+      const q = clientQuery.trim();
+      setClientSearchLoading(true);
+      getClients({
+        page: 0,
+        size: CLIENT_SEARCH_SIZE,
+        isActive: true,
+        ...(q ? { keyword: q } : {}),
+      })
+        .then((res) => {
+          if (!cancelled) setClientResults(res.content ?? []);
+        })
+        .catch(() => {
+          if (!cancelled) setClientResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setClientSearchLoading(false);
+        });
+    }, CLIENT_SEARCH_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [clientQuery]);
 
   useEffect(() => {
     loadCategories();
   }, [loadCategories]);
-
-  useEffect(() => {
-    loadClients();
-  }, [loadClients]);
 
   useEffect(() => {
     getTemplateList({ page: 0, size: 500 })
@@ -344,15 +365,6 @@ export default function JobNewPage() {
       }));
     }
   }, [activeCategories, jobForm.categoryId]);
-
-  useEffect(() => {
-    if (clients.length > 0 && jobForm.clientId === 0) {
-      setJobForm((prev) => ({
-        ...prev,
-        clientId: clients[0].clientId,
-      }));
-    }
-  }, [clients, jobForm.clientId]);
 
   // --- 섹션(그리드) 핸들러 ---
   const createEmptyRow = useCallback(
@@ -1033,10 +1045,21 @@ export default function JobNewPage() {
                       aria-labelledby="orderinfo-client-caption"
                       options={clientSelectOptions}
                       value={jobForm.clientId}
-                      onChange={(clientId) =>
-                        setJobForm((prev) => ({ ...prev, clientId }))
+                      onChange={(clientId) => {
+                        setJobForm((prev) => ({ ...prev, clientId }));
+                        setSelectedClientRecord(
+                          clientResults.find((c) => c.clientId === clientId) ??
+                            null
+                        );
+                      }}
+                      onQueryChange={setClientQuery}
+                      selectedLabel={
+                        selectedClientRecord
+                          ? formatClientLabel(selectedClientRecord)
+                          : undefined
                       }
-                      searchPlaceholder="Search client…"
+                      loading={clientSearchLoading}
+                      searchPlaceholder="Search client code or name…"
                       emptyMessage="No clients match"
                     />
                   </div>

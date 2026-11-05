@@ -2,9 +2,17 @@
 
 import { usePathname } from "next/navigation";
 
+import { OfficeJobsMenu } from "./OfficeJobsMenu";
 import { OfficeNavDivider, OfficeNavLink } from "./OfficeNavItem";
 import { OfficeNotificationBell } from "./OfficeNotificationBell";
 import { OfficeSettingsMenu } from "./OfficeSettingsMenu";
+
+function isJobsNavActive(pathname: string) {
+  return (
+    pathname.startsWith("/office/jobs") ||
+    pathname.startsWith("/office/job-bay-assignments")
+  );
+}
 
 function isSettingsNavActive(pathname: string) {
   return (
@@ -17,22 +25,26 @@ function isSettingsNavActive(pathname: string) {
   );
 }
 
-/**
- * Office 상단 메뉴. 장부(#358) 운영 기간에는 Notices · Factory Status · Settings · 알림만 둔다(2026-10-29, 전원 같음).
- * Jobs(OfficeJobsMenu)·Issues는 메뉴에서만 뺐다 — 페이지는 그대로라 URL·알림 클릭으로는 열린다.
- * 되살릴 때는 git 이력(이 커밋 이전)의 Jobs 메뉴·Issues 링크를 다시 넣는다(OfficeJobsMenu 컴포넌트는 남겨 둠).
- */
 export function OfficeHeaderNav() {
   const pathname = usePathname();
 
   return (
     <nav className="flex items-center gap-0.5 text-sm">
+      <OfficeJobsMenu active={isJobsNavActive(pathname)} />
+      <OfficeNavDivider />
+      <OfficeNavLink
+        href="/office/issues"
+        active={pathname.startsWith("/office/issues")}
+      >
+        Issues
+      </OfficeNavLink>
       <OfficeNavLink
         href="/office/notices"
         active={pathname.startsWith("/office/notices")}
       >
         Notices
       </OfficeNavLink>
+      {/* 장부화(#358)로 매일 쓰는 작업 화면이 되어 Settings에서 상단으로 올림 */}
       <OfficeNavLink
         href="/office/factory-status"
         active={pathname.startsWith("/office/factory-status")}

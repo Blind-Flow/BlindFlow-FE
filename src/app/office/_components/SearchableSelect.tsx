@@ -26,6 +26,15 @@ type SearchableSelectProps = {
   /** Optional visible caption element id (e.g. Order info `<p>` label). */
   "aria-labelledby"?: string;
   "aria-invalid"?: boolean;
+  /**
+   * 서버 검색 모드: 지정 시 options를 로컬에서 거르지 않고, 검색어 변경을 부모에 위임한다.
+   * (options = 서버가 돌려준 검색 결과)
+   */
+  onQueryChange?: (query: string) => void;
+  /** 서버 검색 모드에서 선택값이 현재 options에 없을 때 트리거에 표시할 라벨 */
+  selectedLabel?: string;
+  /** 서버 검색 중 표시 */
+  loading?: boolean;
 };
 
 export function SearchableSelect({
@@ -37,6 +46,9 @@ export function SearchableSelect({
   emptyMessage = "No matches",
   "aria-labelledby": ariaLabelledBy,
   "aria-invalid": ariaInvalid,
+  onQueryChange,
+  selectedLabel,
+  loading = false,
 }: SearchableSelectProps) {
   const listboxId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -50,11 +62,18 @@ export function SearchableSelect({
     [options, value]
   );
 
+  const serverMode = onQueryChange != null;
+  const triggerLabel = selected?.label ?? (value ? selectedLabel : undefined);
+
+  useEffect(() => {
+    onQueryChange?.(query);
+  }, [query, onQueryChange]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return options;
+    if (!q || serverMode) return options;
     return options.filter((o) => o.label.toLowerCase().includes(q));
-  }, [options, query]);
+  }, [options, query, serverMode]);
 
   useEffect(() => {
     if (!open) return;
@@ -139,8 +158,8 @@ export function SearchableSelect({
         }}
         className={`w-full ${ORDER_INFO_CLIENT_TRIGGER_CLASS}`}
       >
-        <span className={selected ? "" : "text-slate-400"}>
-          {selected?.label ?? "Select client"}
+        <span className={triggerLabel ? "" : "text-slate-400"}>
+          {triggerLabel ?? "Select client"}
         </span>
         <ChevronDown
           className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${open ? "rotate-180" : ""}`}
@@ -173,7 +192,9 @@ export function SearchableSelect({
             aria-label="Options"
             className="max-h-48 overflow-y-auto py-1"
           >
-            {filtered.length === 0 ? (
+            {loading && filtered.length === 0 ? (
+              <li className="px-2.5 py-2 text-sm text-slate-500">Searching…</li>
+            ) : filtered.length === 0 ? (
               <li className="px-2.5 py-2 text-sm text-slate-500">
                 {emptyMessage}
               </li>

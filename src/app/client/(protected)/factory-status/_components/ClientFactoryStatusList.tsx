@@ -4,9 +4,16 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { MessageCircle, PackageSearch, Search } from "lucide-react";
 
+import { FactoryStatusSortToggle } from "@/components/factoryStatus/FactoryStatusSortToggle";
 import { CONVERSATION_ENABLED } from "@/constants/conversation";
 import { getMyFactoryStatus } from "@/lib/api/clientFactoryStatus";
 import { isClientPortalForbiddenError } from "@/lib/api/clientFetcher";
+import {
+  canSortByPickedUp,
+  effectiveSortKey,
+  sortFactoryStatusItems,
+  type FactoryStatusSortKey,
+} from "@/lib/factoryStatus/sort";
 import type {
   FactoryJobStatus,
   FactoryStatusItemResponse,
@@ -68,6 +75,8 @@ export function ClientFactoryStatusList() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  // 기본은 주문일순. All·Picked up 칩에서만 바꿀 수 있다 (Office 화면과 같은 규칙, lib/factoryStatus/sort)
+  const [sortKey, setSortKey] = useState<FactoryStatusSortKey>("ORDERED");
   const [page, setPage] = useState(0);
 
   useEffect(() => {
@@ -122,14 +131,18 @@ export function ClientFactoryStatusList() {
     return counts;
   }, [visibleItems]);
 
+  const sortable = canSortByPickedUp(statusFilter);
+  const activeSortKey = effectiveSortKey(statusFilter, sortKey);
+
   const filteredItems = useMemo(() => {
     const keyword = searchQuery.trim().toLowerCase();
-    return visibleItems.filter((item) => {
+    const matched = visibleItems.filter((item) => {
       if (statusFilter !== "ALL" && item.status !== statusFilter) return false;
       if (keyword && !item.orderNo.toLowerCase().includes(keyword)) return false;
       return true;
     });
-  }, [visibleItems, statusFilter, searchQuery]);
+    return sortFactoryStatusItems(matched, activeSortKey);
+  }, [visibleItems, statusFilter, searchQuery, activeSortKey]);
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages - 1);
@@ -145,6 +158,11 @@ export function ClientFactoryStatusList() {
 
   function handleStatusFilterChange(next: StatusFilter) {
     setStatusFilter(next);
+    setPage(0);
+  }
+
+  function handleSortChange(next: FactoryStatusSortKey) {
+    setSortKey(next);
     setPage(0);
   }
 
@@ -223,6 +241,12 @@ export function ClientFactoryStatusList() {
               />
             ))}
           </div>
+
+          {sortable ? (
+            <div className="-mt-3 mb-3 flex justify-end">
+              <FactoryStatusSortToggle value={sortKey} onChange={handleSortChange} />
+            </div>
+          ) : null}
 
           {/* 보관 기간은 엑셀 운영에 맡기므로 실제로 남아 있는 범위를 알려준다 (시트 전체 기준, #351) */}
           {statusFilter === "PICKED_UP" && pickedUpFrom && pickedUpTo ? (

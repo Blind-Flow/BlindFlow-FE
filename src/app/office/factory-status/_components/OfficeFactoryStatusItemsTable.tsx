@@ -1,10 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { PackageSearch, Search } from "lucide-react";
+import { ChevronDown, PackageSearch, Search } from "lucide-react";
 
 import { getFactoryStatusItems } from "@/lib/api/officeFactoryStatus";
 import { isOfficeForbiddenError } from "@/lib/api/office";
+import {
+  canSortByPickedUp,
+  effectiveSortKey,
+  sortFactoryStatusItems,
+  type FactoryStatusSortKey,
+} from "@/lib/factoryStatus/sort";
 import { FactoryStatusClientFilter } from "./FactoryStatusClientFilter";
 import type {
   FactoryJobStatus,
@@ -69,6 +75,8 @@ export function OfficeFactoryStatusItemsTable({
   const [clientFilter, setClientFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  // 기본은 주문일순. All·Picked up 칩에서만 바꿀 수 있다 (Client 화면과 같은 규칙, lib/factoryStatus/sort)
+  const [sortKey, setSortKey] = useState<FactoryStatusSortKey>("ORDERED");
   const [page, setPage] = useState(0);
 
   useEffect(() => {
@@ -147,9 +155,12 @@ export function OfficeFactoryStatusItemsTable({
     return counts;
   }, [clientScopedItems]);
 
+  const sortable = canSortByPickedUp(statusFilter);
+  const activeSortKey = effectiveSortKey(statusFilter, sortKey);
+
   const filteredItems = useMemo(() => {
     const keyword = searchQuery.trim().toLowerCase();
-    return clientScopedItems.filter((item) => {
+    const matched = clientScopedItems.filter((item) => {
       if (statusFilter !== "ALL" && item.status !== statusFilter) return false;
       if (
         keyword &&
@@ -160,7 +171,8 @@ export function OfficeFactoryStatusItemsTable({
       }
       return true;
     });
-  }, [clientScopedItems, statusFilter, searchQuery]);
+    return sortFactoryStatusItems(matched, activeSortKey);
+  }, [clientScopedItems, statusFilter, searchQuery, activeSortKey]);
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages - 1);
@@ -181,6 +193,11 @@ export function OfficeFactoryStatusItemsTable({
 
   function handleStatusFilterChange(next: StatusFilter) {
     setStatusFilter(next);
+    setPage(0);
+  }
+
+  function handleSortChange(next: FactoryStatusSortKey) {
+    setSortKey(next);
     setPage(0);
   }
 
@@ -290,8 +307,20 @@ export function OfficeFactoryStatusItemsTable({
                       <th className="px-4 py-3 font-medium text-slate-700">Job #</th>
                       <th className="px-4 py-3 font-medium text-slate-700">Details</th>
                       <th className="px-4 py-3 font-medium text-slate-700">Status</th>
-                      <th className="px-4 py-3 font-medium text-slate-700">Ordered</th>
-                      <th className="px-4 py-3 font-medium text-slate-700">Picked up</th>
+                      <SortableHeader
+                        label="Ordered"
+                        sortKey="ORDERED"
+                        sortable={sortable}
+                        activeSortKey={activeSortKey}
+                        onSort={handleSortChange}
+                      />
+                      <SortableHeader
+                        label="Picked up"
+                        sortKey="PICKED_UP"
+                        sortable={sortable}
+                        activeSortKey={activeSortKey}
+                        onSort={handleSortChange}
+                      />
                     </tr>
                   </thead>
                   <tbody>
@@ -368,6 +397,50 @@ export function OfficeFactoryStatusItemsTable({
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * Ordered / Picked up 헤더 — All·Picked up 칩에서는 클릭으로 정렬을 바꾸고, 적용 중인 쪽에 ▼ (Client 화면의 정렬 버튼과 같은 규칙).
+ * 다른 칩에서는 정렬을 바꿀 수 없으므로 일반 헤더로 둔다.
+ */
+function SortableHeader({
+  label,
+  sortKey,
+  sortable,
+  activeSortKey,
+  onSort,
+}: {
+  label: string;
+  sortKey: FactoryStatusSortKey;
+  sortable: boolean;
+  activeSortKey: FactoryStatusSortKey;
+  onSort: (next: FactoryStatusSortKey) => void;
+}) {
+  if (!sortable) {
+    return <th className="px-4 py-3 font-medium text-slate-700">{label}</th>;
+  }
+  const active = activeSortKey === sortKey;
+  return (
+    <th
+      className="px-4 py-3 font-medium text-slate-700"
+      aria-sort={active ? "descending" : "none"}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className={`-mx-1 inline-flex items-center gap-1 rounded px-1 hover:bg-slate-200/60 ${
+          active ? "text-slate-900" : "text-slate-700"
+        }`}
+        title={`Sort by ${label.toLowerCase()} (newest first)`}
+      >
+        {label}
+        <ChevronDown
+          className={`h-3.5 w-3.5 ${active ? "text-[#0070ba]" : "text-slate-300"}`}
+          aria-hidden
+        />
+      </button>
+    </th>
   );
 }
 

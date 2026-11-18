@@ -157,6 +157,11 @@ import {
   JOB409_TERMINAL_MESSAGE,
 } from "@/constants/officeJobList";
 import { validateInvoiceUploadFiles } from "@/lib/office/invoiceDocumentLimits";
+import { handleFieldNavKeyDown } from "@/lib/keyboardNav/fieldNavigation";
+import {
+  formatDeleteTargetLabel,
+  resolveDeleteTargetRows,
+} from "@/lib/jobGrid/deleteTargetRows";
 
 type JobEditDetailView = "section" | "steps" | "history" | "cutting-plan" | "issues";
 
@@ -328,11 +333,13 @@ export default function JobEditPage() {
   }, []);
   const {
     getCellHandlers,
+    getCellInputProps,
     getRangeRect,
     isCellInRange,
     isRangeDragging,
     clearRange: clearGridRange,
     containerProps: gridContainerProps,
+    rangeKeepProps: gridRangeKeepProps,
     handleGridKeyDown,
     focusContainerOf,
   } = useGridRangeSelection<number>({
@@ -984,10 +991,29 @@ export default function JobEditPage() {
     [sectionRowSelections]
   );
 
+  /** Delete selected 대상 행 index: 행 번호로 고른 행 → 드래그 셀 범위의 행 → 마지막 커서 칸의 행 */
+  const getSectionDeleteTargetRows = useCallback(
+    (sectionId: number, items: ItemDetailDto[]): number[] => {
+      const activeIndex =
+        activeCell && activeCell.sectionId === sectionId
+          ? items.findIndex((it) => it.itemId === activeCell.itemId)
+          : -1;
+      return resolveDeleteTargetRows({
+        selectedRows: sectionRowSelections[sectionId] ?? [],
+        rangeRect: getRangeRect(sectionId),
+        activeRow: activeIndex >= 0 ? activeIndex : null,
+        rowCount: items.length,
+      });
+    },
+    [activeCell, sectionRowSelections, getRangeRect]
+  );
+
   const handleDeleteSelectedRows = useCallback(
     (sectionId: number, allItems: ItemDetailDto[]) => {
       const selectedIds = new Set(
-        getSectionSelectedRowItemIds(sectionId, allItems)
+        getSectionDeleteTargetRows(sectionId, allItems).map(
+          (idx) => allItems[idx].itemId
+        )
       );
       if (selectedIds.size === 0) return;
       rangeClearUndoRef.current = null;
@@ -1023,8 +1049,11 @@ export default function JobEditPage() {
       });
 
       clearSectionSelection(sectionId);
+      setActiveCell((prev) =>
+        prev && prev.sectionId === sectionId ? null : prev
+      );
     },
-    [getSectionSelectedRowItemIds, clearSectionSelection, clearGridRange]
+    [getSectionDeleteTargetRows, clearSectionSelection, clearGridRange]
   );
 
   /** 지정한 행들의 [left..right] 칸 값을 비움 (행은 유지). 되돌리기 스냅샷 저장 */
@@ -2102,7 +2131,10 @@ export default function JobEditPage() {
               Order info
             </h2>
             <OrderInfoGroupList framed>
-              <div className="grid min-h-0 grid-cols-1 items-stretch gap-1.5 md:grid-cols-2 xl:grid-cols-4">
+              <div
+                className="grid min-h-0 grid-cols-1 items-stretch gap-1.5 md:grid-cols-2 xl:grid-cols-4"
+                onKeyDown={handleFieldNavKeyDown}
+              >
               <OrderInfoSubsection title="Identification">
                 <div className="flex min-h-0 flex-1 flex-col gap-1.5">
                   <div className="flex min-h-0 flex-1 flex-col gap-1.5">
@@ -2643,6 +2675,9 @@ export default function JobEditPage() {
                     section.sectionId,
                     sectionAllItems
                   );
+                  const deleteTargetLabel = formatDeleteTargetLabel(
+                    getSectionDeleteTargetRows(section.sectionId, sectionAllItems)
+                  );
 
                   return (
                     <div
@@ -2774,6 +2809,7 @@ export default function JobEditPage() {
                                       {...getCellHandlers(section.sectionId, index, colIndex)}
                                     >
                                       <input
+                                        {...getCellInputProps(index, colIndex)}
                                         className={`w-full rounded border px-1 py-0.5 text-[11px] text-slate-900 focus:border-[#0070ba] focus:outline-none focus:ring-1 focus:ring-[#0070ba] ${
                                           highlightField
                                             ? "border-red-500 ring-2 ring-red-400 bg-white"
@@ -2849,20 +2885,17 @@ export default function JobEditPage() {
                         </button>
                         <button
                           type="button"
+                          {...gridRangeKeepProps}
                           className="inline-flex items-center gap-1 rounded border border-red-300 px-3 py-1 text-[11px] text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
                           onClick={() =>
                             handleDeleteSelectedRows(section.sectionId, sectionAllItems)
                           }
-                          disabled={
-                            selectedItemIds.length === 0
-                          }
+                          disabled={deleteTargetLabel == null}
                           title="Delete selected rows"
                           aria-label="Delete selected rows"
                         >
                           Delete selected
-                          {selectedItemIds.length > 0
-                            ? ` (${selectedItemIds.length})`
-                            : null}
+                          {deleteTargetLabel ? ` (${deleteTargetLabel})` : null}
                         </button>
                       </div>
 

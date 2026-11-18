@@ -114,13 +114,12 @@ export function JobFilesPanel(props: JobFilesPanelProps) {
           className={`absolute top-full z-20 mt-1 ${alignClass} ${PANEL_MIN_WIDTH} overflow-hidden rounded-lg border-2 border-slate-200 bg-white shadow-lg`}
         >
           <div className="max-h-[min(22rem,70vh)] overflow-y-auto p-2">
-            <p className="mb-1.5 text-xs font-medium text-slate-600">Original (PDF)</p>
+            <p className="mb-1.5 text-xs font-medium text-slate-600">Original</p>
             {isEdit ? (
               <div className="mb-2 flex min-w-0 flex-wrap items-center gap-2">
                 <input
                   ref={props.originalFileInputRef}
                   type="file"
-                  accept="application/pdf"
                   className="hidden"
                   onChange={(e) => {
                     const file = e.target.files?.[0] ?? null;

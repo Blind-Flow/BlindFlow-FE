@@ -50,6 +50,15 @@ import { useOfficeCategoryModal } from "@/app/office/_components/OfficeCategoryM
 import { formatJobSectionFieldHeaderLabel } from "@/app/office/jobs/[jobId]/_components/jobDetailShared";
 import { JobFabricSaveErrorNotice } from "@/app/office/jobs/_components/JobFabricSaveErrorNotice";
 import { JobUnregisteredFabricDialog } from "@/app/office/jobs/_components/JobUnregisteredFabricDialog";
+import { handleFieldNavKeyDown } from "@/lib/keyboardNav/fieldNavigation";
+import {
+  formatDeleteTargetLabel,
+  resolveDeleteTargetRows,
+} from "@/lib/jobGrid/deleteTargetRows";
+import {
+  clientCodeFromOrderNo,
+  findUniqueClientByCode,
+} from "@/lib/clients/clientCodeFromOrderNo";
 import {
   resolveJobSaveError,
   type JobFabricSaveError,
@@ -121,6 +130,11 @@ export default function JobNewPage() {
   const [clientSearchLoading, setClientSearchLoading] = useState(false);
   const [selectedClientRecord, setSelectedClientRecord] =
     useState<ClientResponse | null>(null);
+  /** Order number 앞부분(Client 코드)으로 찾은 Client가 이미 고른 Client와 다를 때 안내 */
+  const [orderNoClientHint, setOrderNoClientHint] =
+    useState<ClientResponse | null>(null);
+  const orderNoLookupSeqRef = useRef(0);
+  const selectedClientIdRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [jobFabricSaveError, setJobFabricSaveError] =
@@ -186,11 +200,13 @@ export default function JobNewPage() {
   }, []);
   const {
     getCellHandlers,
+    getCellInputProps,
     getRangeRect,
     isCellInRange,
     isRangeDragging,
     clearRange: clearGridRange,
     containerProps: gridContainerProps,
+    rangeKeepProps: gridRangeKeepProps,
     handleGridKeyDown,
     focusContainerOf,
   } = useGridRangeSelection<number>({
@@ -223,6 +239,42 @@ export default function JobNewPage() {
       })),
     [clientResults]
   );
+
+  useEffect(() => {
+    selectedClientIdRef.current = jobForm.clientId;
+  }, [jobForm.clientId]);
+
+  /**
+   * Order number 칸을 벗어날 때: 첫 '-' 앞(장부와 같은 규칙)을 Client 코드로 보고,
+   * 코드가 정확히 같은(대소문자 무시) 활성 Client가 하나면 Client 칸이 비었을 때만 채운다.
+   * 이미 다른 Client가 골라져 있으면 덮어쓰지 않고 안내만.
+   */
+  const suggestClientFromOrderNo = useCallback(async (orderNo: string) => {
+    const seq = ++orderNoLookupSeqRef.current;
+    setOrderNoClientHint(null);
+    const code = clientCodeFromOrderNo(orderNo);
+    if (!code) return;
+    try {
+      const res = await getClients({
+        page: 0,
+        size: CLIENT_SEARCH_SIZE,
+        isActive: true,
+        code,
+      });
+      if (seq !== orderNoLookupSeqRef.current) return;
+      const match = findUniqueClientByCode(res.content ?? [], code);
+      if (!match) return;
+      const currentClientId = selectedClientIdRef.current;
+      if (currentClientId > 0) {
+        if (currentClientId !== match.clientId) setOrderNoClientHint(match);
+        return;
+      }
+      setJobForm((prev) => ({ ...prev, clientId: match.clientId }));
+      setSelectedClientRecord(match);
+    } catch {
+      // 제안 기능이라 실패해도 조용히 넘어간다
+    }
+  }, []);
 
   const loadCategories = useCallback(async () => {
     setError(null);
@@ -593,19 +645,31 @@ export default function JobNewPage() {
     [sectionRowSelections]
   );
 
+  /** Delete selected 대상: 행 번호로 고른 행 → 드래그 셀 범위의 행 → 마지막 커서 칸의 행 */
+  const getSectionDeleteTargetRows = useCallback(
+    (sectionIndex: number): number[] =>
+      resolveDeleteTargetRows({
+        selectedRows: sectionRowSelections[sectionIndex] ?? [],
+        rangeRect: getRangeRect(sectionIndex),
+        activeRow:
+          activeCell && activeCell.sectionIndex === sectionIndex
+            ? activeCell.rowIndex
+            : null,
+        rowCount: sections[sectionIndex]?.items.length ?? 0,
+      }),
+    [sectionRowSelections, getRangeRect, activeCell, sections]
+  );
+
   const handleDeleteSelectedRows = useCallback(
     (sectionIndex: number) => {
+      const targets = getSectionDeleteTargetRows(sectionIndex);
+      if (targets.length === 0) return;
       rangeClearUndoRef.current = null;
       clearGridRange();
       setSections((prev) =>
         prev.map((s, i) => {
           if (i !== sectionIndex) return s;
-          const selected = new Set(
-            (sectionRowSelections[sectionIndex] ?? []).filter(
-              (idx) => idx >= 0 && idx < s.items.length
-            )
-          );
-          if (selected.size === 0) return s;
+          const selected = new Set(targets);
           const remaining = s.items.filter((_, idx) => !selected.has(idx));
           if (remaining.length === 0) {
             return {
@@ -617,8 +681,17 @@ export default function JobNewPage() {
         })
       );
       clearSectionSelection(sectionIndex);
+      // 행이 지워지면 index가 밀리므로 마지막 칸 기억도 비운다
+      setActiveCell((prev) =>
+        prev && prev.sectionIndex === sectionIndex ? null : prev
+      );
     },
-    [sectionRowSelections, clearSectionSelection, createEmptyRow, clearGridRange]
+    [
+      getSectionDeleteTargetRows,
+      clearSectionSelection,
+      createEmptyRow,
+      clearGridRange,
+    ]
   );
 
   /** 지정한 행들의 [left..right] 칸 값을 비움 (행은 유지). 되돌리기 스냅샷 저장 */
@@ -956,7 +1029,10 @@ export default function JobNewPage() {
               Order info
             </h2>
             <OrderInfoGroupList framed>
-              <div className="grid min-h-0 grid-cols-1 items-stretch gap-1.5 md:grid-cols-2 xl:grid-cols-4">
+              <div
+                className="grid min-h-0 grid-cols-1 items-stretch gap-1.5 md:grid-cols-2 xl:grid-cols-4"
+                onKeyDown={handleFieldNavKeyDown}
+              >
               <OrderInfoSubsection title="Identification">
                 <div className="flex min-h-0 flex-1 flex-col gap-1.5">
                   <div className="flex min-h-0 flex-1 flex-col gap-1.5">
@@ -1019,6 +1095,7 @@ export default function JobNewPage() {
                       onChange={(e) =>
                         setJobForm((prev) => ({ ...prev, orderNo: e.target.value }))
                       }
+                      onBlur={(e) => void suggestClientFromOrderNo(e.target.value)}
                       placeholder="e.g. ORD-12345"
                       maxLength={50}
                       className={`w-full ${ORDER_FIELD_CLASS}`}
@@ -1046,6 +1123,7 @@ export default function JobNewPage() {
                       options={clientSelectOptions}
                       value={jobForm.clientId}
                       onChange={(clientId) => {
+                        setOrderNoClientHint(null);
                         setJobForm((prev) => ({ ...prev, clientId }));
                         setSelectedClientRecord(
                           clientResults.find((c) => c.clientId === clientId) ??
@@ -1062,6 +1140,14 @@ export default function JobNewPage() {
                       searchPlaceholder="Search client code or name…"
                       emptyMessage="No clients match"
                     />
+                    {orderNoClientHint ? (
+                      <p className="text-xs text-amber-700" role="status">
+                        Order number matches{" "}
+                        <span className="font-medium">
+                          {formatClientLabel(orderNoClientHint)}
+                        </span>
+                      </p>
+                    ) : null}
                   </div>
                   </div>
                   <div className="mt-auto flex shrink-0 flex-col gap-0.5">
@@ -1276,14 +1362,13 @@ export default function JobNewPage() {
                 </div>
                 <div className="mt-auto grid min-w-0 shrink-0 grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <p className="text-xs text-slate-600">Original document (PDF)</p>
+                    <p className="text-xs text-slate-600">Original document</p>
                     <div
                       className={`${ORDER_INFO_READONLY_BOX_CLASS} flex min-w-0 flex-nowrap items-center gap-2`}
                     >
                       <input
                         id="job-originalFile"
                         type="file"
-                        accept="application/pdf"
                         className="hidden"
                         onChange={(e) => {
                           const file = e.target.files?.[0] ?? null;
@@ -1583,6 +1668,7 @@ export default function JobNewPage() {
                                   >
                                     <input
                                       type="text"
+                                      {...getCellInputProps(rowIndex, colIndex)}
                                       value={String(row[f.field_id] ?? "")}
                                       onChange={(e) =>
                                         updateSectionItemCell(
@@ -1641,17 +1727,21 @@ export default function JobNewPage() {
                       </button>
                       <button
                         type="button"
+                        {...gridRangeKeepProps}
                         onClick={() => handleDeleteSelectedRows(sectionIndex)}
-                        disabled={getSectionSelectedRows(sectionIndex).length === 0}
+                        disabled={getSectionDeleteTargetRows(sectionIndex).length === 0}
                         className="inline-flex items-center gap-1 rounded-lg border-2 border-red-200 bg-white px-2 py-1 text-xs text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
                         title="Delete selected rows"
                         aria-label="Delete selected rows"
                       >
                         <Trash2 className="h-3 w-3" />
                         Delete selected
-                        {getSectionSelectedRows(sectionIndex).length > 0
-                          ? ` (${getSectionSelectedRows(sectionIndex).length})`
-                          : null}
+                        {(() => {
+                          const label = formatDeleteTargetLabel(
+                            getSectionDeleteTargetRows(sectionIndex)
+                          );
+                          return label ? ` (${label})` : null;
+                        })()}
                       </button>
                     </div>
 

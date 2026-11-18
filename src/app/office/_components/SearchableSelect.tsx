@@ -10,6 +10,7 @@ import {
 } from "react";
 import { ChevronDown } from "lucide-react";
 import { ORDER_INFO_CLIENT_TRIGGER_CLASS } from "@/app/office/_components/orderInfoAppearance";
+import { NAV_SKIP_ATTR } from "@/lib/keyboardNav/fieldNavigation";
 
 export type SearchableSelectOption = {
   value: number;
@@ -52,6 +53,7 @@ export function SearchableSelect({
 }: SearchableSelectProps) {
   const listboxId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -100,11 +102,13 @@ export function SearchableSelect({
     return () => document.removeEventListener("mousedown", onDoc);
   }, [open]);
 
+  // 키보드로 고르거나 닫으면 트리거로 포커스를 돌려 다음 칸 이동을 이어갈 수 있게
   const choose = useCallback(
     (v: number) => {
       onChange(v);
       setOpen(false);
       setQuery("");
+      triggerRef.current?.focus();
     },
     [onChange]
   );
@@ -116,6 +120,7 @@ export function SearchableSelect({
         e.preventDefault();
         setOpen(false);
         setQuery("");
+        triggerRef.current?.focus();
         return;
       }
       if (e.key === "ArrowDown") {
@@ -142,6 +147,7 @@ export function SearchableSelect({
   return (
     <div ref={containerRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         id={id}
         aria-labelledby={ariaLabelledBy}
@@ -151,7 +157,8 @@ export function SearchableSelect({
         aria-invalid={ariaInvalid}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => {
-          if (!open && (e.key === "ArrowDown" || e.key === "Enter")) {
+          // 닫힌 상태의 방향키는 칸 이동(handleFieldNavKeyDown)에 쓰므로 Enter만 목록 열기. Space는 버튼 클릭으로 열림
+          if (!open && e.key === "Enter") {
             e.preventDefault();
             setOpen(true);
           }
@@ -169,7 +176,7 @@ export function SearchableSelect({
 
       {open && (
         <div className="absolute left-0 right-0 z-50 mt-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
-          <div className="border-b border-slate-100 p-1.5">
+          <div className="border-b border-slate-100 p-1.5" {...{ [NAV_SKIP_ATTR]: "" }}>
             <input
               ref={searchInputRef}
               type="search"

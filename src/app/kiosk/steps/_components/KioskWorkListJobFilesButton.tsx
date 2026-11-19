@@ -7,12 +7,9 @@ import {
   getKioskJobFilePresignErrorMessage,
   getKioskJobFilesErrorMessage,
   loadKioskJobFiles,
-  openKioskJobFileInNewTab,
+  openKioskJobFile,
 } from "@/lib/kiosk/kioskJobFileActions";
 import type { KioskJobFileListItem } from "@/types/kioskJobFiles";
-
-const POPUP_BLOCKED_MESSAGE =
-  "The browser blocked the download window. Allow popups for this page or try again.";
 
 export function KioskWorkListJobFilesButton({ jobId }: { jobId: number }) {
   const [files, setFiles] = useState<KioskJobFileListItem[] | null>(null);
@@ -74,9 +71,8 @@ export function KioskWorkListJobFilesButton({ jobId }: { jobId: number }) {
     setActionError(null);
     setOpeningId(file.fileId);
     try {
-      const opened = await openKioskJobFileInNewTab(jobId, file.fileId);
-      if (!opened) setActionError(POPUP_BLOCKED_MESSAGE);
-      else setMenuOpen(false);
+      await openKioskJobFile(jobId, file.fileId);
+      setMenuOpen(false);
     } catch (e) {
       setActionError(getKioskJobFilePresignErrorMessage(e));
     } finally {

@@ -299,12 +299,13 @@ export function OfficeFactoryStatusItemsTable({
           ) : (
             <div className="overflow-hidden rounded-xl border border-slate-300 bg-white shadow-sm">
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[820px] text-left text-sm">
+                <table className="w-full min-w-[900px] text-left text-sm">
                   <thead className="bg-slate-50/80">
                     <tr className="border-b border-slate-300">
                       <th className="px-4 py-3 font-medium text-slate-700">Client</th>
                       <th className="px-4 py-3 font-medium text-slate-700">Order No</th>
                       <th className="px-4 py-3 font-medium text-slate-700">Job #</th>
+                      <th className="px-4 py-3 font-medium text-slate-700">Bay</th>
                       <th className="px-4 py-3 font-medium text-slate-700">Details</th>
                       <th className="px-4 py-3 font-medium text-slate-700">Status</th>
                       <SortableHeader
@@ -341,6 +342,9 @@ export function OfficeFactoryStatusItemsTable({
                         </td>
                         <td className="whitespace-nowrap px-4 py-2.5 align-top text-slate-600">
                           {item.jobNo ?? "—"}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 align-top text-slate-600">
+                          {item.bayNo?.trim() || "—"}
                         </td>
                         <td className="px-4 py-2.5 align-top text-xs text-slate-500">
                           <p className="line-clamp-2 max-w-[18rem]">{item.details}</p>

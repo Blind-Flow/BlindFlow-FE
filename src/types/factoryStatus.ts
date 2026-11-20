@@ -55,6 +55,9 @@ export interface ClientFactoryStatusResponse {
 export interface OfficeFactoryStatusItemResponse extends FactoryStatusItemResponse {
   clientCode: string; // 이 행이 노출되는 Client의 code (clients.code)
   clientName: string;
+  // 엑셀 E열 BAY#, 비었으면 null (#378). Office 전용 — Client 응답에는 없으므로 FactoryStatusItemResponse에 넣지 말 것.
+  // optional: BE 배포 전 응답에는 필드 자체가 없을 수 있음
+  bayNo?: string | null;
 }
 
 // GET /office/factory-status/items (#356)

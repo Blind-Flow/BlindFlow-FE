@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { Layers, Scissors } from "lucide-react";
+import { Scissors } from "lucide-react";
 import { getKioskCuttingPlan } from "@/lib/api/cuttingPlan";
 import {
   cuttingPlanErrorMessage,
@@ -15,7 +15,11 @@ import { KioskCuttingPlanSectionSummaryModal } from "@/components/cutting-plan/K
 import { buildSectionItemDisplayIndex } from "@/lib/cuttingPlan/cuttingPlanItemLabel";
 import type { ItemDetailDto } from "@/types/job";
 
-export function KioskCuttingMapEntry({
+/**
+ * Cutting map(전체 화면) + Cutting plan 요약 모달 상태/로딩을 묶은 hook.
+ * 진입 버튼은 호출하는 쪽(Job info 모달)이 그리고, `modals`는 항상 마운트해 둔다.
+ */
+export function useKioskCuttingMap({
   sectionId,
   sectionName,
   sectionItems,
@@ -74,51 +78,14 @@ export function KioskCuttingMapEntry({
     }
   }, [sectionId]);
 
-  const closeModal = useCallback(() => {
-    setModalOpen(false);
-  }, []);
+  const openSummary = useCallback(() => setSummaryOpen(true), []);
 
-  return (
+  const modals = (
     <>
-      <section
-        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/80 px-4 py-3 md:px-5 md:py-3.5"
-        aria-labelledby="kiosk-cutting-map-heading"
-      >
-        <div className="min-w-0">
-          <h2
-            id="kiosk-cutting-map-heading"
-            className="text-base font-semibold text-slate-800 md:text-lg"
-          >
-            Cutting map
-          </h2>
-          <p className="text-sm text-slate-500">{sectionLabel}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void openMap()}
-            disabled={loading}
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 shadow-sm hover:border-slate-400 hover:bg-slate-50 disabled:opacity-50 md:min-h-12 md:px-5 md:text-base"
-          >
-            <Layers className="size-4 shrink-0 text-slate-500 md:size-5" aria-hidden />
-            {loading ? "Loading…" : "Open map"}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSummaryOpen(true)}
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 shadow-sm hover:border-slate-400 hover:bg-slate-50 md:min-h-12 md:min-w-12"
-            aria-label="Open cutting plan summary"
-            title="Cutting plan summary"
-          >
-            <Scissors className="size-4 md:size-5" aria-hidden />
-          </button>
-        </div>
-      </section>
-
       <CuttingMapFullscreenModal
         open={modalOpen}
         title={`Cutting map · ${sectionLabel}`}
-        onClose={closeModal}
+        onClose={() => setModalOpen(false)}
         loading={loading}
         error={error}
         emptyMessage={emptyMessage}
@@ -147,4 +114,6 @@ export function KioskCuttingMapEntry({
       />
     </>
   );
+
+  return { openMap, openSummary, loading, sectionLabel, modals };
 }

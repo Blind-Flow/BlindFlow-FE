@@ -11,8 +11,14 @@ import {
 } from "@/lib/kiosk/kioskJobFileActions";
 import type { KioskJobFileListItem } from "@/types/kioskJobFiles";
 
-export function KioskStepJobFilesSection({ jobId }: { jobId: number }) {
-  const [open, setOpen] = useState(false);
+export function KioskStepJobFilesSection({
+  jobId,
+  defaultOpen = false,
+}: {
+  jobId: number;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
   const [files, setFiles] = useState<KioskJobFileListItem[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<number | null>(null);

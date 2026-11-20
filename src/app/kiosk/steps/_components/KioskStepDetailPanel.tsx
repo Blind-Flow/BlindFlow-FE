@@ -27,8 +27,7 @@ import { KioskStepStatusBadge } from "@/app/kiosk/_components/KioskStepStatusBad
 import { kioskItemTableSticky } from "@/app/kiosk/steps/_constants/kioskItemTableSticky";
 import { KioskOpenIssueBadge } from "@/app/kiosk/_components/KioskOpenIssueBadge";
 import { KioskStepIssuesSection } from "./KioskStepIssuesSection";
-import { KioskStepJobFilesSection } from "./KioskStepJobFilesSection";
-import { KioskCuttingMapEntry } from "./KioskCuttingMapEntry";
+import { KioskJobInfoButton } from "./KioskJobInfoButton";
 import { KioskWorkListModal } from "./KioskWorkListModal";
 import { KioskItemSpecWithVersions } from "./KioskItemSpecWithVersions";
 import { JOB_SECTION_STEP_STATUS } from "@/constants/jobSectionStepOffice";
@@ -108,21 +107,6 @@ function isKioskApiError(e: unknown): e is KioskApiError {
 function isStepNotFoundError(e: KioskApiError): boolean {
   if (e.httpStatus === 404) return true;
   return e.code.toUpperCase().includes("NOT_FOUND");
-}
-
-function formatDash(value: string | null | undefined): string {
-  if (value == null || String(value).trim() === "") return "—";
-  return String(value);
-}
-
-function formatDateTime(value: string | null): string {
-  if (value == null || value.trim() === "") return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString("en-US", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
 }
 
 function formatItemDataValue(value: unknown): string {
@@ -344,7 +328,6 @@ export function KioskStepDetailPanel({
   const cuttingPlanLoadedSectionRef = useRef<number | null>(null);
   /** Set by CUTTING_PLAN_UPDATED: the next successful refetch is a fresh plan → drop the stale banner. */
   const clearStaleOnPlanRefetchRef = useRef(false);
-  const [summaryOpen, setSummaryOpen] = useState(false);
   const [itemSpecificationsOpen, setItemSpecificationsOpen] = useState(false);
   const [specDiff, setSpecDiff] = useState<SectionVersionDiffResponse | null>(
     null
@@ -1337,18 +1320,6 @@ export function KioskStepDetailPanel({
     ]
   );
 
-  const summaryPreview = useMemo(() => {
-    if (!detail) return "";
-    const parts: string[] = [];
-    const orderNo = detail.orderNo?.trim();
-    if (orderNo) parts.push(`Order ${formatDash(detail.orderNo)}`);
-    if (detail.remarks?.trim()) {
-      parts.push("Remarks");
-    }
-    parts.push("Job files");
-    return parts.join(" · ");
-  }, [detail]);
-
   const itemSpecificationsPreview = useMemo(() => {
     const parts: string[] = [];
     if (progressTotalCount > 0) {
@@ -1530,11 +1501,28 @@ export function KioskStepDetailPanel({
               <span className="text-xl font-semibold text-slate-900 md:text-2xl">
                 {detail.jobNo}
               </span>
+              <span className="text-sm text-slate-500 md:text-base">
+                {[detail.stepName, detail.sectionName?.trim()]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
               <KioskJobStatusBadge status={detail.jobStatus} />
               <KioskStepStatusBadge status={detail.stepStatus} />
               <KioskOpenIssueBadge
                 count={detail.openIssueCount}
                 onClick={scrollToIssues}
+              />
+              <KioskJobInfoButton
+                jobId={detail.jobId}
+                jobNo={detail.jobNo}
+                orderNo={detail.orderNo}
+                startedAt={detail.startedAt}
+                completedAt={detail.completedAt}
+                remarks={detail.remarks}
+                showCuttingMap={hasCuttingPlan && cuttingPlanFetchSettled}
+                sectionId={detail.sectionId}
+                sectionName={detail.sectionName}
+                sectionItems={detail.items ?? []}
               />
 
               <div className="ml-auto flex flex-wrap items-center justify-end gap-3 md:gap-4">
@@ -1565,20 +1553,16 @@ export function KioskStepDetailPanel({
             </div>
           </div>
 
-          <header className="flex flex-col gap-2">
-            <p className="text-xl text-slate-800 md:text-2xl">{detail.stepName}</p>
-            {detail.sectionName?.trim() ? (
-              <p className="text-base text-slate-600 md:text-lg">
-                {detail.sectionName.trim()}
-              </p>
-            ) : null}
-            {actionError ? (
-              <p className="text-sm text-red-700 md:text-base">{actionError}</p>
-            ) : null}
-            {actionSuccess ? (
-              <p className="text-sm text-emerald-700 md:text-base">{actionSuccess}</p>
-            ) : null}
-          </header>
+          {actionError || actionSuccess ? (
+            <div className="flex flex-col gap-2">
+              {actionError ? (
+                <p className="text-sm text-red-700 md:text-base">{actionError}</p>
+              ) : null}
+              {actionSuccess ? (
+                <p className="text-sm text-emerald-700 md:text-base">{actionSuccess}</p>
+              ) : null}
+            </div>
+          ) : null}
 
           {hasOpenIssues ? issuesSection : null}
 
@@ -1933,81 +1917,6 @@ export function KioskStepDetailPanel({
             onToggleItemDone={toggleItemDone}
             actionError={actionError}
           />
-
-          <div className="flex flex-col gap-3">
-            {hasCuttingPlan && cuttingPlanFetchSettled ? (
-              <KioskCuttingMapEntry
-                sectionId={detail.sectionId}
-                sectionName={detail.sectionName}
-                sectionItems={detail.items ?? []}
-              />
-            ) : null}
-
-            <section
-              className="rounded-lg border border-slate-200 bg-slate-50/80"
-              aria-labelledby="kiosk-step-summary-heading"
-            >
-              <button
-                type="button"
-                onClick={() => setSummaryOpen((open) => !open)}
-                className="flex w-full min-h-12 items-center justify-between gap-3 px-4 py-3 text-left md:min-h-14 md:px-5"
-                aria-expanded={summaryOpen}
-              >
-                <div className="min-w-0">
-                  <span
-                    id="kiosk-step-summary-heading"
-                    className="text-base font-semibold text-slate-800 md:text-lg"
-                  >
-                    Job details
-                  </span>
-                  {!summaryOpen ? (
-                    <p className="mt-0.5 truncate text-sm text-slate-600 md:text-base">
-                      {summaryPreview}
-                    </p>
-                  ) : null}
-                </div>
-                <ChevronDown
-                  className={`size-5 shrink-0 text-slate-500 transition-transform md:size-6 ${
-                    summaryOpen ? "rotate-180" : ""
-                  }`}
-                  aria-hidden
-                />
-              </button>
-
-              {summaryOpen ? (
-                <div className="border-t border-slate-200 px-4 pb-5 pt-4 md:px-5">
-                  <dl className="grid gap-4 text-base md:grid-cols-2 md:gap-x-6 md:text-lg">
-                    <div>
-                      <dt className="font-medium text-slate-500">Order number</dt>
-                      <dd className="mt-1 text-slate-900">
-                        {formatDash(detail.orderNo)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="font-medium text-slate-500">Started</dt>
-                      <dd className="mt-1 text-slate-900">
-                        {formatDateTime(detail.startedAt)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="font-medium text-slate-500">Completed</dt>
-                      <dd className="mt-1 text-slate-900">
-                        {formatDateTime(detail.completedAt)}
-                      </dd>
-                    </div>
-                    <div className="md:col-span-2">
-                      <dt className="font-medium text-slate-500">Remarks</dt>
-                      <dd className="mt-1 whitespace-pre-wrap text-slate-900">
-                        {formatDash(detail.remarks)}
-                      </dd>
-                    </div>
-                  </dl>
-
-                  <KioskStepJobFilesSection key={detail.jobId} jobId={detail.jobId} />
-                </div>
-              ) : null}
-            </section>
-          </div>
 
           {!hasOpenIssues ? issuesSection : null}
 

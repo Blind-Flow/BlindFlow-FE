@@ -53,7 +53,8 @@ export function KioskCuttingWorkModePanel({
   widthFilter: string;
   onToggleCutDone: (cutKey: string) => void;
 }) {
-  const [summaryOpen, setSummaryOpen] = useState(true);
+  // Cut summary는 매번 접힌 상태로 시작한다 (Kiosk 공용 기기라 동작을 항상 같게).
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [summaryWidthPx, setSummaryWidthPx] = useState(CUT_SUMMARY_WIDTH_DEFAULT_PX);
   const [hasHydratedSummaryWidth, setHasHydratedSummaryWidth] = useState(false);
   const [selectedCutKey, setSelectedCutKey] = useState<string | null>(null);
@@ -188,7 +189,10 @@ export function KioskCuttingWorkModePanel({
   }, [open, stepId]);
 
   useEffect(() => {
-    if (!open) setHasHydratedSummaryWidth(false);
+    if (!open) {
+      setHasHydratedSummaryWidth(false);
+      setSummaryOpen(false);
+    }
   }, [open]);
 
   useEffect(() => {

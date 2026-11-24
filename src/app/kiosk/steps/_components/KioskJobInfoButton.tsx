@@ -32,6 +32,7 @@ function formatDateTime(value: string | null): string {
 export function KioskJobInfoButton({
   jobId,
   jobNo,
+  stepName,
   orderNo,
   startedAt,
   completedAt,
@@ -43,6 +44,7 @@ export function KioskJobInfoButton({
 }: {
   jobId: number;
   jobNo: string;
+  stepName?: string | null;
   orderNo: string | null | undefined;
   startedAt: string | null;
   completedAt: string | null;
@@ -163,6 +165,17 @@ export function KioskJobInfoButton({
                   <dt className="font-medium text-slate-500">Completed</dt>
                   <dd className="mt-1 text-slate-900">
                     {formatDateTime(completedAt)}
+                  </dd>
+                </div>
+                {/* 헤더에서 뺀 Step · Section 이름 (헤더 번잡함 정리) */}
+                <div>
+                  <dt className="font-medium text-slate-500">Step</dt>
+                  <dd className="mt-1 text-slate-900">{formatDash(stepName)}</dd>
+                </div>
+                <div>
+                  <dt className="font-medium text-slate-500">Section</dt>
+                  <dd className="mt-1 text-slate-900">
+                    {formatDash(sectionName?.trim())}
                   </dd>
                 </div>
               </dl>

@@ -1501,11 +1501,6 @@ export function KioskStepDetailPanel({
               <span className="text-xl font-semibold text-slate-900 md:text-2xl">
                 {detail.jobNo}
               </span>
-              <span className="text-sm text-slate-500 md:text-base">
-                {[detail.stepName, detail.sectionName?.trim()]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
               <KioskJobStatusBadge status={detail.jobStatus} />
               <KioskStepStatusBadge status={detail.stepStatus} />
               <KioskOpenIssueBadge
@@ -1515,6 +1510,7 @@ export function KioskStepDetailPanel({
               <KioskJobInfoButton
                 jobId={detail.jobId}
                 jobNo={detail.jobNo}
+                stepName={detail.stepName}
                 orderNo={detail.orderNo}
                 startedAt={detail.startedAt}
                 completedAt={detail.completedAt}

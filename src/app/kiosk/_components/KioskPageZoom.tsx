@@ -7,7 +7,7 @@ import { useLayoutEffect } from "react";
  * Fully Kiosk에는 페이지 배율 설정이 없어서 코드에서 맞춘다.
  * 모달들이 document.body로 portal되므로 레이아웃 div가 아니라 <html>에 건다.
  */
-export const KIOSK_PAGE_ZOOM = 0.9;
+export const KIOSK_PAGE_ZOOM = 0.85;
 
 /**
  * zoom이 걸리면 최신 Chrome에선 dvh도 같이 줄어 레이아웃(min-h-dvh)이 화면 90%만 채운다.

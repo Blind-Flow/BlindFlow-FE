@@ -325,24 +325,27 @@ export function KioskCuttingWorkModePanel({
               </div>
             )}
 
-            <div className="min-h-0 min-w-0 flex-1 space-y-6 overflow-y-auto pl-4">
-              {allFilteredDone ? (
-                <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-6 py-4 text-lg font-medium text-emerald-900">
-                  All cuts in this width filter are completed.
-                </p>
-              ) : null}
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col pl-4">
+              <div className="min-h-0 flex-1 space-y-6 overflow-y-auto">
+                {allFilteredDone ? (
+                  <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-6 py-4 text-lg font-medium text-emerald-900">
+                    All cuts in this width filter are completed.
+                  </p>
+                ) : null}
 
-              <div className="aspect-[4/3] w-full max-h-[min(55dvh,34rem)] min-h-[16rem] shrink-0 overflow-visible">
-                <CuttingMapCutCanvas
-                  cut={displayEntry.cut}
-                  items={displayEntry.items}
-                  compact
-                  display="kiosk"
-                  sectionDisplayIndexByItemId={sectionDisplayIndexByItemId}
-                />
+                <div className="aspect-[4/3] w-full max-h-[min(55dvh,34rem)] min-h-[16rem] shrink-0 overflow-visible">
+                  <CuttingMapCutCanvas
+                    cut={displayEntry.cut}
+                    items={displayEntry.items}
+                    compact
+                    display="kiosk"
+                    sectionDisplayIndexByItemId={sectionDisplayIndexByItemId}
+                  />
+                </div>
               </div>
 
-              <div className="flex justify-center pb-1">
+              {/* Pinned below the scroll area so the button is never clipped on short kiosk screens. */}
+              <div className="flex shrink-0 justify-center pt-3">
                 <button
                   type="button"
                   onClick={() => {

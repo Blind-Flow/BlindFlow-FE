@@ -3,10 +3,17 @@ import JobHistoryTablePanel from "../_components/JobHistoryTablePanel";
 
 export default async function JobHistoryJobPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ jobNo: string }>;
+  searchParams: Promise<{ jobId?: string | string[] }>;
 }) {
   const { jobNo: jobNoParam } = await params;
+  // #106 — 같은 번호가 두 연도에 있을 수 있어 ?jobId= 가 있으면 그 Job으로 조회 (없으면 번호로)
+  const { jobId: jobIdParam } = await searchParams;
+  const jobIdRaw = Array.isArray(jobIdParam) ? jobIdParam[0] : jobIdParam;
+  const jobIdNum = jobIdRaw != null ? Number(jobIdRaw) : NaN;
+  const jobId = Number.isInteger(jobIdNum) && jobIdNum > 0 ? jobIdNum : undefined;
   const raw = jobNoParam?.trim() ?? "";
   let decoded = raw;
   try {
@@ -53,6 +60,7 @@ export default async function JobHistoryJobPage({
 
       <JobHistoryTablePanel
         jobNo={jobNo}
+        jobId={jobId}
         showChangedByFilter={false}
         enableItemNavigation={false}
         pageSize={20}

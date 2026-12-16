@@ -20,10 +20,12 @@ type JobHistoryJobPick = {
 type Props = {
   /** 특정 주문만 조회할 때 — GET `jobNo` 쿼리 */
   jobNo?: string;
+  /** #106 — 특정 Job만 조회할 때. 있으면 jobNo보다 우선 (같은 번호가 두 연도에 있을 수 있음) */
+  jobId?: number;
   showChangedByFilter?: boolean;
   /** 전체 페이지에서 주문번호(Job No) 검색 필터 */
   showJobNoFilter?: boolean;
-  /** row 클릭 시 `/office/jobs/history/{jobNo}` 로 이동 */
+  /** row 클릭 시 `/office/jobs/history/{jobNo}?jobId={jobId}` 로 이동 */
   enableItemNavigation?: boolean;
   pageSize?: number;
   showPagination?: boolean;
@@ -95,6 +97,7 @@ function getChangedFromTo(item: JobHistoryTimelineItemDto): { from: string; to: 
 
 export default function JobHistoryTablePanel({
   jobNo: fixedJobNo,
+  jobId: fixedJobId,
   showChangedByFilter = false,
   showJobNoFilter = false,
   enableItemNavigation = false,
@@ -186,17 +189,20 @@ export default function JobHistoryTablePanel({
   const fixedJobNoTrim = fixedJobNo?.trim() ?? "";
 
   const query = useMemo<JobHistoryTimelineQueryDto>(() => {
+    // #106 — 번호는 연도마다 겹칠 수 있어 jobId를 우선 보낸다 (고정 jobId → 필터에서 고른 Job)
+    const effectiveJobId = fixedJobId ?? jobPick?.jobId;
     const picked = jobPick?.jobNo.trim();
     const effectiveJobNo =
       fixedJobNoTrim !== "" ? fixedJobNoTrim : picked ? picked : undefined;
     return {
+      jobId: effectiveJobId,
       jobNo: effectiveJobNo,
       changedBy: changedByApplied,
       page,
       size: pageSize,
       sort: `changedAt,${changedAtSortDir}`,
     };
-  }, [changedAtSortDir, changedByApplied, fixedJobNoTrim, jobPick, page, pageSize]);
+  }, [changedAtSortDir, changedByApplied, fixedJobId, fixedJobNoTrim, jobPick, page, pageSize]);
 
   useEffect(() => {
     let cancelled = false;
@@ -239,7 +245,7 @@ export default function JobHistoryTablePanel({
   const onRowClick = (item: JobHistoryTimelineItemDto) => {
     if (enableItemNavigation) {
       const path = item.jobNo?.trim()
-        ? `/office/jobs/history/${encodeURIComponent(item.jobNo.trim())}`
+        ? `/office/jobs/history/${encodeURIComponent(item.jobNo.trim())}?jobId=${item.jobId}`
         : null;
       if (path) {
         router.push(path);

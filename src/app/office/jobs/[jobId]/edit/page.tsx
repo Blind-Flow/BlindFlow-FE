@@ -3205,6 +3205,7 @@ export default function JobEditPage() {
               </h2>
               <JobHistoryTablePanel
                 jobNo={job.jobNo}
+                jobId={job.jobId}
                 showChangedByFilter
                 showJobNoFilter={false}
                 enableItemNavigation={false}
